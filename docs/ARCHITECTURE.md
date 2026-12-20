@@ -1,0 +1,51 @@
+# Larder architecture
+
+Status: planned (step 0). Update each section as it is built; mark what is
+planned and what exists.
+
+## Components
+```
+browser ──HTTP──▶ larder (one binary)
+  │                ├─ Axum router
+  │                │   ├─ Leptos SSR pages + server functions   (larder-app, ssr)
+  │                │   ├─ /api/v1 JSON: uploads, downloads, links (larder-server)
+  │                │   └─ embedded assets: WASM, JS glue, CSS, icons
+  │                ├─ larder-db ──▶ PostgreSQL 19 (metadata, users, shares, sessions)
+  │                └─ larder-store ──▶ <data>/chunks (file contents)
+  └─ WASM: hydration (larder-app, hydrate) + upload worker (larder-wasm, larder-chunk)
+```
+
+## Data model (Postgres; see D-003 to D-007)
+- `users`, `sessions`, `groups`, `group_members`.
+- `libraries` (owner, name, encrypted flag, wrapped key, head_seq, quota bookkeeping).
+- `library_changes` (library_id, seq, author, time, description): the history list.
+- `nodes` (stable id per file or folder inside a library).
+- `entries` (node_id, parent_node_id, name, kind, file_version_id, valid_from):
+  the live tree only. `entry_history` (same columns plus valid_to): append-only;
+  together they give the tree at any seq (D-003).
+- `file_versions` (id, size, mtime, content id = BLAKE3 over the chunk list).
+- `file_version_chunks` (file_version_id, index, offset, chunk_id, length): ordered;
+  `offset` makes a byte-range read an index lookup.
+- `chunks` (id, size, created_at): what exists in the store, for the GC sweep.
+- `shares` (library or folder → user/group, permission), `share_links`
+  (token, path, password hash, expiry, kind = download/upload).
+
+## Request flows
+- **Browse:** SSR page queries `entries` for one folder (`parent_node_id = ?`),
+  renders the table, then hydrates.
+- **Upload (browser):** worker chunks + hashes → `POST need` (list of chunk ids) →
+  `PUT` missing chunks (parallel, each durable on arrival) → `POST commit` (path,
+  ordered chunk list) → one transaction: new `file_versions` row, move the old
+  entry row to `entry_history`, write the new one, bump `head_seq`.
+- **Download:** look up the version's chunk rows, stream chunks in order; Range
+  requests start at the chunk found by `offset`.
+- **History / snapshot:** the listing query over `entries` and `entry_history`
+  with a seq bound.
+
+## Performance targets (measured on the owner's NVMe machine; set by step 1.3)
+- Large-file upload and download over loopback: limited by disk, not by CPU.
+  BLAKE3 + FastCDC must sustain more than 1 GB/s on one core.
+- Listing a 10,000-entry folder: server time under 50 ms.
+- Rename or move of a folder of any size: one constant-time transaction.
+- 10,000 small files uploaded in one batch: no per-file fsync of metadata beyond
+  the chunk itself and one transaction per batch.

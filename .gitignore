@@ -1,0 +1,4 @@
+.agent-tmp/
+/target/
+/scratch/
+.env

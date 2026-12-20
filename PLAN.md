@@ -1,0 +1,106 @@
+# Larder plan
+
+Read only the section for the current step (`rg -n '^## |^### ' PLAN.md`). Each
+step is one commit on `main` (no branches or PRs, see AGENTS.md). Steps in later
+phases are outlines; detail them in this file (as their own commit or the first
+commit of the step)
+before starting them.
+
+## Phase 0: Planning
+### 0.1 Planning docs
+AGENTS.md, CLAUDE.md, STYLE.md, PLAN.md, PROGRESS.md, HISTORY.md,
+docs/ARCHITECTURE.md, docs/DECISIONS.md, docs/inventory/seafile-features.md.
+
+## Phase 1: Foundations
+### 1.1 Workspace skeleton and single binary
+- Cargo workspace with the crates from AGENTS.md's layout (empty modules are fine).
+  Edition 2024, `resolver = "3"`, latest stable versions of leptos, leptos_axum,
+  axum, tokio, sqlx, cargo-leptos (install user-locally with `cargo install
+  --locked cargo-leptos`; record the version in HISTORY.md).
+- Workspace `[lints]` table and `clippy.toml` implementing every **[lint]** rule in
+  STYLE.md (`unwrap_used`, `missing_assert_message`, `undocumented_unsafe_blocks`,
+  `disallowed-methods` for mutex poison access and `catch_unwind`,
+  `too-many-lines-threshold = 100` as advisory, etc.).
+- `larder serve` renders one SSR Leptos page ("Larder" title bar in the accent colour
+  with an empty side nav) and hydrates it (a counter button proves hydration).
+- Assets embedded into the binary; verify by copying `target/release/larder` alone
+  into an empty temp dir and loading the page plus its `.wasm`.
+- Config: TOML file + `LARDER_*` env overrides (listen address, data dir, database
+  URL). CLI with clap (`serve`, later `admin ...`).
+- Fill in AGENTS.md's build and test commands with what actually works.
+- Done when: fmt, clippy `-D warnings`, the wasm check and `cargo test` pass, and the
+  single-binary check works.
+
+### 1.2 Database plumbing
+- `scripts/dev-db.sh up|down|psql` (podman, `postgres:19`, port 55432, password from
+  untracked `.env`). sqlx pool, migrations embedded with `sqlx::migrate!`, run on
+  startup. `/healthz` checks the database.
+- Test harness: `db-tests` feature + `#[sqlx::test]`; one smoke test.
+- `.sqlx/` offline cache committed; `SQLX_OFFLINE=true` for normal builds.
+
+### 1.3 Chunk store and benchmarks
+- `larder-chunk`: streaming FastCDC + BLAKE3 over `AsyncRead` and over byte slices
+  (for WASM). `larder-store`: write (temp, fsync, rename, dir fsync), read, read
+  range, exists, list-for-GC.
+- Criterion benchmarks: chunk+hash throughput; store write/read of 1×4 GiB, 10,000×
+  16 KiB; edit-in-middle dedup ratio. Pick final chunk sizes from the results and
+  record them in D-004 and the performance targets.
+- Verify the chunker builds for `wasm32-unknown-unknown`.
+
+## Phase 2: Accounts
+### 2.1 Users and sessions
+Argon2id password hashes; sessions table (random token in an HttpOnly, SameSite=Lax
+cookie, only its hash stored); Origin check on state-changing requests; `larder admin
+create-user`; login/logout pages; auth extractor for Axum and server functions.
+### 2.2 App shell
+Seafile-like layout (top bar, side nav, main pane, details panel) per
+docs/inventory/seafile-features.md; user menu; password change.
+
+## Phase 3: Libraries and tree
+### 3.1 Schema and core operations
+Migrations for libraries, library_changes, nodes, entries, entry_history,
+file_versions, file_version_chunks, chunks (D-003). Library create/rename/delete.
+Folder delete moves the whole subtree to history (D-003); measure it on a
+1,000,000-entry subtree and batch inside the transaction if it is too slow.
+### 3.2 Browsing UI
+My Libraries list; folder view with breadcrumbs, list/grid, sorting; empty states.
+Test listing of 10,000 entries against the target.
+
+## Phase 4: Upload and download
+### 4.1 Chunked upload API and plain streaming upload (D-006)
+### 4.2 Browser uploader: Web Worker in WASM, parallel chunk PUTs, resume, progress dialog, folder upload
+### 4.3 Download: streaming, Range, folder/multi-select zip (streamed, no temp file)
+
+## Phase 5: File operations
+mkdir, new file, rename, move, copy (metadata-only), delete, multi-select, conflict
+naming ("name (1).ext").
+
+## Phase 6: History
+Trash with restore; file history with download/restore of old versions; library
+snapshots and restore; retention settings; GC sweep job (D-005).
+
+## Phase 7: Previews
+Image/text/Markdown/PDF/audio/video viewers; thumbnails generated on demand and
+cached (not for encrypted libraries).
+
+## Phase 8: Groups and sharing
+Groups and members; share libraries/folders to users and groups with r/rw;
+Shared with me, Shared with all, Share Admin pages; permission checks centralised in
+larder-core.
+
+## Phase 9: Share links
+Download links (password, expiry, view of folder), upload links (plain streaming
+upload), link management pages.
+
+## Phase 10: Encrypted libraries (D-007)
+WASM crypto (Argon2id, XChaCha20-Poly1305, keyed BLAKE3); create/unlock/change
+password; encrypted upload and download in the browser; encrypted names with a
+keyed-hash lookup column (D-007).
+
+## Phase 11: Admin and quotas
+Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;
+favorites.
+
+## Phase 12: Release hardening
+Benchmarks against targets; security review; static release build; install docs and
+a systemd unit; backup/restore guide (Postgres dump + chunk dir).
