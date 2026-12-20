@@ -105,3 +105,21 @@ longer crushed, and the details panel overlays narrow windows and carries its
 own actions. Added `scripts/clean-builds.sh` after the owner noted that build
 output piles up: `target/` had reached 43 GB of stale per-edit build directories
 and went down to 11 GB. Local session.
+
+## 4.1 Chunked upload API and plain streaming upload (2026-12-20)
+Migration 0003 adds `chunks`, `library_chunks`, `file_versions` and
+`file_version_chunks`. Queries record chunks, check which a library already
+holds, and commit a file version, computing sizes and offsets in SQL. A new
+version keeps the node and moves the old row to history. `ChunkWriter` is a
+group-commit writer thread. The service has `needed_chunks`, `upload_chunk`
+(hash verified), `commit_file` (only chunks uploaded to that library) and
+`upload_stream` (8 chunks in flight). The server opens the store at startup,
+has a `chunk_sync` setting, and serves the `/api/v1` routes with a `SignedIn`
+extractor and JSON errors. Listings show file sizes. Tests: chunk writer unit
+test, service DB tests (round trip, new versions, dedup, cross-library rules),
+HTTP tests (status codes, streaming) and a router test (401). Measured 1 GiB
+uploads: overlapping chunking with writes doubled tmpfs throughput to
+865 MiB/s; the NVMe reached 67 % of a plain copy on a busy machine (D-017).
+The step was interrupted by a failing SATA SSD in the bcachefs volume (ATA
+write timeouts and link resets that froze the dev database). The owner fixed
+the disk and rebooted; the database came back intact.

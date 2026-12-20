@@ -9,26 +9,41 @@ use axum::http::header;
 use larder_db::Database;
 use larder_db::DatabaseUrl;
 use larder_server::Config;
+use larder_service::ChunkWriter;
 use larder_service::CookieScheme;
 use larder_service::Services;
+use larder_store::ChunkStore;
+use larder_store::StoreOptions;
 
 /// Services whose database never connects: nothing listens on port 1, so any
 /// query fails quickly. Requests without a session cookie never query it.
-fn unreachable_services() -> Services {
+fn unreachable_services() -> (Services, tempfile::TempDir) {
     let database = Database::connect_lazy(&DatabaseUrl::new(
         "postgres://larder@127.0.0.1:1/larder".to_owned(),
     ))
     .expect("a syntactically valid URL makes a lazy pool");
-    Services {
+    let (chunks, store) = temp_chunks();
+    let services = Services {
         database,
         cookie_scheme: CookieScheme::Http,
-    }
+        chunks,
+    };
+    (services, store)
+}
+
+/// A chunk writer over a fresh temp folder; the folder is deleted when the
+/// returned `TempDir` is dropped, so keep it alive while the writer is used.
+fn temp_chunks() -> (ChunkWriter, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temp dir can be created");
+    let store = ChunkStore::open(dir.path(), StoreOptions::default()).expect("the store opens");
+    (ChunkWriter::start(store), dir)
 }
 
 async fn send(request: Request<Body>) -> (StatusCode, HeaderMap, String) {
     use tower::ServiceExt;
 
-    let response = larder_server::router(&Config::default(), unreachable_services())
+    let (services, _store) = unreachable_services();
+    let response = larder_server::router(&Config::default(), services)
         .oneshot(request)
         .await
         .expect("the router is infallible");
@@ -119,4 +134,17 @@ async fn healthz_reports_unreachable_database() {
     let (status, body) = get("/healthz").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "body: {body}");
     assert_eq!(body, "database unavailable", "unexpected body");
+}
+
+#[tokio::test]
+async fn api_calls_need_a_session() {
+    let request =
+        Request::put("/api/v1/libraries/00000000-0000-0000-0000-000000000000/upload?path=/x")
+            .header(header::HOST, "localhost:3000")
+            .header(header::ORIGIN, "http://localhost:3000")
+            .body(Body::from("data"))
+            .expect("the request is valid");
+    let (status, _, body) = send(request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "body: {body}");
+    assert_eq!(body, r#"{"error":"not logged in"}"#);
 }

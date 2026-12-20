@@ -56,6 +56,22 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// A size in bytes for people: "512 B", "293.0 KiB", "4.0 MiB", "1.5 GiB".
+pub fn format_size(bytes: i64) -> String {
+    const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    #[expect(clippy::cast_precision_loss, reason = "one decimal is shown")]
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
 /// Link to a folder of a library. The path goes in the query string (`p`),
 /// which the server and the browser decode the same way (D-016).
 pub fn folder_href(library_id: &str, path: &str) -> String {
@@ -102,6 +118,15 @@ mod tests {
             "2000-02-29 00:00 UTC",
             "leap day"
         );
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(1023), "1023 B");
+        assert_eq!(format_size(300_000), "293.0 KiB");
+        assert_eq!(format_size(4 * 1024 * 1024), "4.0 MiB");
+        assert_eq!(format_size(1_610_612_736), "1.5 GiB");
     }
 
     #[test]

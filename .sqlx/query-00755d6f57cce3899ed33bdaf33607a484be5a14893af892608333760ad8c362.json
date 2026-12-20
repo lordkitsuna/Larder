@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) = (SELECT count(DISTINCT id) FROM unnest($2::bytea[]) id) AS \"ok!\"\n               FROM library_chunks\n               WHERE library_id = $1 AND chunk_id = ANY($2::bytea[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ok!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "ByteaArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "00755d6f57cce3899ed33bdaf33607a484be5a14893af892608333760ad8c362"
+}

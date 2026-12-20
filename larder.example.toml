@@ -17,3 +17,9 @@ database_max_connections = 16
 # Address users reach Larder at, scheme and host only (LARDER_PUBLIC_URL).
 # With https:// cookies are marked Secure. Unset: plain HTTP is assumed.
 # public_url = "https://files.example.com"
+
+# How chunk writes are made durable (LARDER_CHUNK_SYNC): "filesystem" (two
+# syncfs calls per batch; fastest, best when data_dir is its own volume) or
+# "per_file" (fsync each file; slower for many small files, but flushes
+# nothing else on a shared filesystem).
+# chunk_sync = "filesystem"

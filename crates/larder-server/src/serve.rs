@@ -5,7 +5,10 @@ use std::net::SocketAddr;
 
 use larder_db::Database;
 use larder_db::DatabaseError;
+use larder_service::ChunkWriter;
 use larder_service::Services;
+use larder_store::ChunkStore;
+use larder_store::StoreOptions;
 use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::SignalKind;
@@ -26,6 +29,11 @@ pub enum ServeError {
         address: SocketAddr,
         source: io::Error,
     },
+    #[error("cannot open the chunk store in {path}: {source}")]
+    Store {
+        path: std::path::PathBuf,
+        source: io::Error,
+    },
     #[error("server failed: {0}")]
     Run(#[from] io::Error),
 }
@@ -35,9 +43,21 @@ pub enum ServeError {
 pub async fn serve(config: Config) -> Result<(), ServeError> {
     let database = connect(&config).await?;
     tracing::info!("database ready");
+    let store = ChunkStore::open(
+        &config.data_dir,
+        StoreOptions {
+            sync: config.chunk_sync.sync_mode(),
+        },
+    )
+    .map_err(|source| ServeError::Store {
+        path: config.data_dir.clone(),
+        source,
+    })?;
+    tracing::info!("chunk store ready in {}", config.data_dir.display());
     let services = Services {
         database,
         cookie_scheme: config.cookie_scheme(),
+        chunks: ChunkWriter::start(store),
     };
 
     let listener = TcpListener::bind(config.listen)

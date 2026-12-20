@@ -13,6 +13,7 @@ use leptos::config::LeptosOptions;
 use leptos::context::provide_context;
 use leptos_axum::generate_route_list;
 
+use crate::api;
 use crate::app_state::AppState;
 use crate::assets;
 use crate::assets::OUTPUT_NAME;
@@ -39,6 +40,7 @@ pub fn router(config: &Config, services: Services) -> Router {
 
     Router::new()
         .route("/healthz", get(health::healthz))
+        .nest("/api/v1", api::routes())
         .leptos_routes_with_context(
             &state,
             routes,

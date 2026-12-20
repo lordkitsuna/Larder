@@ -20,6 +20,8 @@ pub struct EntryInfo {
     pub is_folder: bool,
     /// Seconds since 1970.
     pub changed_at: i64,
+    /// Files only: size in bytes.
+    pub size: Option<i64>,
 }
 
 /// The user's libraries, with the server's clock for relative times.
@@ -153,6 +155,7 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
                 name: entry.name,
                 is_folder: entry.is_folder,
                 changed_at: entry.changed_at,
+                size: entry.size,
             })
             .collect(),
     })

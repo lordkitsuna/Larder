@@ -1,6 +1,7 @@
 //! The `larder` server: configuration, HTTP router and embedded site assets.
 
 mod admin;
+mod api;
 mod app_state;
 mod assets;
 mod cli;
@@ -16,6 +17,7 @@ pub use admin::create_user;
 pub use cli::AdminCommand;
 pub use cli::Cli;
 pub use cli::Command;
+pub use config::ChunkSync;
 pub use config::Config;
 pub use config::ConfigError;
 pub use router::router;

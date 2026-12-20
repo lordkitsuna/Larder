@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT chunk_id FROM library_chunks\n             WHERE library_id = $1 AND chunk_id = ANY($2::bytea[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chunk_id",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "library_chunks",
+            "name": "chunk_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "ByteaArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "323d907be0309967cd6d3557a530eb8b6917012f9ed5ca3809c8a623bbfc4cae"
+}

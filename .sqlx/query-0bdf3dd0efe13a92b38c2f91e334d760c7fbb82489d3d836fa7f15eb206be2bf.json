@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT chunk_offset, chunk_id FROM file_version_chunks\n             WHERE file_version_id = $1 ORDER BY chunk_offset",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chunk_offset",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_version_chunks",
+            "name": "chunk_offset"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "chunk_id",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "file_version_chunks",
+            "name": "chunk_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "0bdf3dd0efe13a92b38c2f91e334d760c7fbb82489d3d836fa7f15eb206be2bf"
+}

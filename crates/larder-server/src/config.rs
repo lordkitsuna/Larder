@@ -30,6 +30,31 @@ pub struct Config {
     /// (`LARDER_PUBLIC_URL`). Decides the cookies' `Secure` flag and is
     /// accepted as request origin; links in share links use it later.
     pub public_url: Option<String>,
+    /// How chunk writes are made durable (`LARDER_CHUNK_SYNC`, D-013).
+    pub chunk_sync: ChunkSync,
+}
+
+/// How chunk writes are made durable (D-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChunkSync {
+    /// Two `syncfs` calls per batch: fastest, but flushes the whole
+    /// filesystem, so best on a volume of its own.
+    #[default]
+    Filesystem,
+    /// `fsync` each file and folder: slower for many small files, but touches
+    /// nothing else on a shared filesystem.
+    PerFile,
+}
+
+impl ChunkSync {
+    /// The store's setting.
+    pub fn sync_mode(self) -> larder_store::SyncMode {
+        match self {
+            Self::Filesystem => larder_store::SyncMode::Filesystem,
+            Self::PerFile => larder_store::SyncMode::PerFile,
+        }
+    }
 }
 
 impl Default for Config {
@@ -40,6 +65,7 @@ impl Default for Config {
             database_url: None,
             database_max_connections: 16,
             public_url: None,
+            chunk_sync: ChunkSync::Filesystem,
         }
     }
 }
@@ -136,6 +162,18 @@ impl Config {
         }
         if let Some(value) = lookup("LARDER_DATABASE_URL") {
             self.database_url = Some(DatabaseUrl::new(value));
+        }
+        if let Some(value) = lookup("LARDER_CHUNK_SYNC") {
+            self.chunk_sync = match value.as_str() {
+                "filesystem" => ChunkSync::Filesystem,
+                "per_file" => ChunkSync::PerFile,
+                _ => {
+                    return Err(ConfigError::Env {
+                        variable: "LARDER_CHUNK_SYNC",
+                        value,
+                    });
+                }
+            };
         }
         if let Some(value) = lookup("LARDER_PUBLIC_URL") {
             self.public_url = Some(value);

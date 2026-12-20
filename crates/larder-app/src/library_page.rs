@@ -13,6 +13,7 @@ use crate::files_api::EntryInfo;
 use crate::files_api::FolderListing;
 use crate::files_api::list_folder;
 use crate::format::folder_href;
+use crate::format::format_size;
 use crate::format::join_path;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
@@ -26,6 +27,7 @@ use crate::modal::Modal;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SortKey {
     Name,
+    Size,
     Modified,
 }
 
@@ -168,6 +170,7 @@ fn FolderView(
         list.sort_by(|a, b| {
             let order = match key {
                 SortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                SortKey::Size => a.size.cmp(&b.size),
                 SortKey::Modified => a.changed_at.cmp(&b.changed_at),
             };
             b.is_folder
@@ -223,6 +226,7 @@ fn FolderView(
                                 <th class="icon-cell"></th>
                                 <th>{header(SortKey::Name, "Name")}</th>
                                 <th class="actions-cell"></th>
+                                <th class="size-cell">{header(SortKey::Size, "Size")}</th>
                                 <th class="time-cell">{header(SortKey::Modified, "Modified")}</th>
                             </tr>
                         </thead>
@@ -259,6 +263,7 @@ fn FolderView(
                                                     "Delete"
                                                 </button>
                                             </td>
+                                            <td class="size-cell">{entry.size.map(format_size)}</td>
                                             <td class="time-cell" title=utc_date_time(entry.changed_at)>
                                                 {relative_time(now, entry.changed_at)}
                                             </td>
@@ -282,6 +287,10 @@ fn FolderView(
                                 <dl>
                                     <dt>"Type"</dt>
                                     <dd>{if entry.is_folder { "Folder" } else { "File" }}</dd>
+                                    {entry.size.map(|size| view! {
+                                        <dt>"Size"</dt>
+                                        <dd title=format!("{size} bytes")>{format_size(size)}</dd>
+                                    })}
                                     <dt>"Modified"</dt>
                                     <dd>{utc_date_time(entry.changed_at)}</dd>
                                 </dl>

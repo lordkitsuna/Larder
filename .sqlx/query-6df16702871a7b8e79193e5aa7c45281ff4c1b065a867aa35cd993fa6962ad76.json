@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO file_version_chunks (file_version_id, chunk_offset, chunk_id)\n               SELECT $1,\n                      coalesce(sum(c.size) OVER (ORDER BY u.ord\n                               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0),\n                      u.id\n               FROM unnest($2::bytea[]) WITH ORDINALITY AS u (id, ord)\n               JOIN chunks c ON c.id = u.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6df16702871a7b8e79193e5aa7c45281ff4c1b065a867aa35cd993fa6962ad76"
+}

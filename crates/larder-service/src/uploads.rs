@@ -1,0 +1,196 @@
+//! Uploading file contents (D-006, D-017): asking which chunks are needed,
+//! storing verified chunks, committing a file version, and a plain streaming
+//! upload that chunks on the server.
+
+use std::collections::HashSet;
+
+use larder_chunk::ChunkId;
+use larder_chunk::ChunkParams;
+use larder_chunk::Chunker;
+use larder_core::EntryPath;
+use larder_core::LibraryId;
+use larder_db::CommittedFile;
+use larder_db::Database;
+use larder_db::NewFileVersion;
+use larder_db::UserRecord;
+
+use crate::chunk_writer::ChunkWriter;
+use crate::libraries::FilesError;
+use crate::libraries::library;
+
+/// Chunks of one streamed upload stored at the same time (at most 16 MiB
+/// each); enough for the writer thread to batch them.
+const CHUNKS_IN_FLIGHT: usize = 8;
+
+/// Largest chunk accepted (the chunker's maximum, D-004).
+pub fn max_chunk_size() -> usize {
+    ChunkParams::default().max_size() as usize
+}
+
+/// Which of `ids` the client must upload to `library_id`: those not uploaded
+/// into this library before, each once, in the order given.
+pub async fn needed_chunks(
+    database: &Database,
+    user: &UserRecord,
+    library_id: LibraryId,
+    ids: &[ChunkId],
+) -> Result<Vec<ChunkId>, FilesError> {
+    library(database, user, library_id).await?;
+    let raw: Vec<[u8; 32]> = ids.iter().map(|id| *id.as_bytes()).collect();
+    let present: HashSet<[u8; 32]> = database
+        .chunks_in_library(library_id, &raw)
+        .await?
+        .into_iter()
+        .collect();
+    let mut seen = HashSet::new();
+    Ok(ids
+        .iter()
+        .filter(|id| !present.contains(id.as_bytes()) && seen.insert(**id))
+        .copied()
+        .collect())
+}
+
+/// Stores a chunk uploaded into `library_id` after checking that `data`
+/// really has the id `claimed`.
+pub async fn upload_chunk(
+    database: &Database,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    library_id: LibraryId,
+    claimed: ChunkId,
+    data: Vec<u8>,
+) -> Result<(), FilesError> {
+    library(database, user, library_id).await?;
+    if data.is_empty() || data.len() > max_chunk_size() {
+        return Err(FilesError::ChunkSize);
+    }
+    let (data, actual) = tokio::task::spawn_blocking(move || {
+        let id = ChunkId::for_data(&data);
+        (data, id)
+    })
+    .await
+    .map_err(|_| FilesError::Storage("hashing the chunk failed".to_owned()))?;
+    if actual != claimed {
+        return Err(FilesError::ChunkMismatch);
+    }
+    store_chunk(database, writer, library_id, actual, data).await
+}
+
+/// Makes a verified chunk durable (unless the store has it) and records it
+/// for the library.
+async fn store_chunk(
+    database: &Database,
+    writer: &ChunkWriter,
+    library_id: LibraryId,
+    id: ChunkId,
+    data: Vec<u8>,
+) -> Result<(), FilesError> {
+    let size = u32::try_from(data.len()).map_err(|_| FilesError::ChunkSize)?;
+    if !database.chunk_exists(id.as_bytes()).await? {
+        writer
+            .write(id, data)
+            .await
+            .map_err(|error| FilesError::Storage(error.to_string()))?;
+    }
+    database
+        .record_chunk(library_id, id.as_bytes(), size)
+        .await?;
+    Ok(())
+}
+
+/// Puts a file made of `chunks` (in order, all uploaded into this library) at
+/// `path`, as a new file or a new version of an existing one.
+pub async fn commit_file(
+    database: &Database,
+    user: &UserRecord,
+    library_id: LibraryId,
+    path: &EntryPath,
+    chunks: &[ChunkId],
+) -> Result<CommittedFile, FilesError> {
+    let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
+    library(database, user, library_id).await?;
+    let parent = database
+        .resolve_path(library_id, parent_path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    let version = NewFileVersion {
+        content_hash: content_hash(chunks),
+        chunk_ids: chunks.iter().map(|id| *id.as_bytes()).collect(),
+    };
+    Ok(database
+        .commit_file(library_id, parent.node_id, name, &version, user.id)
+        .await?)
+}
+
+/// BLAKE3 over the ordered chunk ids: equal contents give equal hashes.
+fn content_hash(chunks: &[ChunkId]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    for id in chunks {
+        hasher.update(id.as_bytes());
+    }
+    *hasher.finalize().as_bytes()
+}
+
+/// Receives a whole file as a stream of byte pieces, chunks it on the server
+/// and commits it at `path`. The access check happens before the body is read.
+pub async fn upload_stream<S, B, E>(
+    database: &Database,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    library_id: LibraryId,
+    path: &EntryPath,
+    mut body: S,
+) -> Result<CommittedFile, FilesError>
+where
+    S: futures::Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
+    use futures::StreamExt;
+
+    if path.is_root() {
+        return Err(FilesError::IsAFolder);
+    }
+    library(database, user, library_id).await?;
+    let mut chunker = Chunker::new(ChunkParams::default());
+    let mut ids = Vec::new();
+    let mut ready: Vec<(ChunkId, Vec<u8>)> = Vec::new();
+    // Chunks being stored while more of the body is read and chunked; the
+    // writer thread commits whatever is queued together (group commit).
+    let mut in_flight = futures::stream::FuturesUnordered::new();
+    let mut finished = false;
+    while !finished {
+        match body.next().await {
+            Some(piece) => {
+                let piece = piece.map_err(|error| FilesError::Body(error.to_string()))?;
+                let Ok(()) = chunker.push(piece.as_ref(), collect_into(&mut ready));
+            }
+            None => {
+                let chunker = std::mem::replace(&mut chunker, Chunker::new(ChunkParams::default()));
+                let Ok(()) = chunker.finish(collect_into(&mut ready));
+                finished = true;
+            }
+        }
+        for (id, data) in ready.drain(..) {
+            ids.push(id);
+            while in_flight.len() >= CHUNKS_IN_FLIGHT {
+                in_flight.next().await.unwrap_or(Ok(()))?;
+            }
+            in_flight.push(store_chunk(database, writer, library_id, id, data));
+        }
+    }
+    while let Some(result) = in_flight.next().await {
+        result?;
+    }
+    commit_file(database, user, library_id, path, &ids).await
+}
+
+/// A chunker callback that copies each chunk into `ready`.
+fn collect_into(
+    ready: &mut Vec<(ChunkId, Vec<u8>)>,
+) -> impl FnMut(larder_chunk::ChunkRef<'_>) -> Result<(), std::convert::Infallible> + '_ {
+    move |chunk| {
+        ready.push((chunk.id, chunk.data.to_vec()));
+        Ok(())
+    }
+}

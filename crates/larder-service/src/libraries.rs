@@ -32,6 +32,18 @@ pub enum FilesError {
     NameTaken,
     #[error("the library's root folder cannot be deleted")]
     IsRoot,
+    #[error("a folder with this name already exists here")]
+    IsAFolder,
+    #[error("some chunks of the file have not been uploaded to this library")]
+    ChunksMissing,
+    #[error("a chunk must be between 1 byte and 16 MiB")]
+    ChunkSize,
+    #[error("the chunk's content does not match its id")]
+    ChunkMismatch,
+    #[error("reading the upload failed: {0}")]
+    Body(String),
+    #[error("storing the data failed: {0}")]
+    Storage(String),
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }
@@ -54,6 +66,8 @@ impl From<TreeError> for FilesError {
             TreeError::NotAFolder => Self::NotAFolder,
             TreeError::NameTaken => Self::NameTaken,
             TreeError::IsRoot => Self::IsRoot,
+            TreeError::IsAFolder => Self::IsAFolder,
+            TreeError::ChunksMissing => Self::ChunksMissing,
             TreeError::Database(error) => Self::Database(error),
         }
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.node_id, e.name, e.is_folder, e.valid_from,\n                      extract(epoch FROM c.created_at)::bigint AS \"changed_at!\"\n               FROM entries e\n               JOIN library_changes c ON c.library_id = e.library_id AND c.seq = e.valid_from\n               WHERE e.library_id = $1 AND e.parent_node_id = $2\n               ORDER BY e.name",
+  "query": "SELECT e.node_id, e.name, e.is_folder, e.valid_from, e.file_version_id,\n                      extract(epoch FROM c.created_at)::bigint AS \"changed_at!\",\n                      v.size AS \"size?\"\n               FROM entries e\n               JOIN library_changes c ON c.library_id = e.library_id AND c.seq = e.valid_from\n               LEFT JOIN file_versions v ON v.id = e.file_version_id\n               WHERE e.library_id = $1 AND e.parent_node_id = $2\n               ORDER BY e.name",
   "describe": {
     "columns": [
       {
@@ -49,9 +49,31 @@
       },
       {
         "ordinal": 4,
+        "name": "file_version_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "file_version_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "changed_at!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "size?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_versions",
+            "name": "size"
+          }
+        }
       }
     ],
     "parameters": {
@@ -65,8 +87,10 @@
       false,
       false,
       false,
-      null
+      true,
+      null,
+      true
     ]
   },
-  "hash": "8c7dc07c8582083f11b60c54e1664a3eba6101b630dcd8b11212c6f5b99e3625"
+  "hash": "1c541f0c932e463a484e5bc762caf3c9cae7a2542d5c71596e853f7b9bfdb029"
 }

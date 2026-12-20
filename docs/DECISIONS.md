@@ -333,3 +333,57 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
   access check, listing joined with library_changes for the times) takes 43 ms,
   fastest of 5, on the busy dev machine. The target is under 50 ms. A DB test
   guards against regressions with a 250 ms bound.
+
+## D-017 Upload storage and API (2026-12-20)
+- **Tables** (migration 0003):
+  - `chunks (id, size, created_at)`: a row exists only after the chunk file is
+    durable.
+  - `library_chunks (library_id, chunk_id)`: chunks whose bytes were uploaded
+    into a library and checked against their BLAKE3 id.
+  - `file_versions (id, library_id, size, content_hash, author_id, created_at)`.
+  - `file_version_chunks (file_version_id, chunk_offset, chunk_id)`: the
+    primary key gives byte-range lookups. There is no length column: a chunk's
+    length is the next offset minus its own.
+  - `entries.file_version_id` now references `file_versions`.
+- **The existence check is one primary-key lookup** in `library_chunks`, not a
+  join through every file version that uses the chunk. A popular chunk (zeros,
+  a common library file) would otherwise scan millions of references.
+- **Proof of possession**: a commit may only use chunks in `library_chunks` for
+  its library, and only uploading the bytes puts a chunk there. Knowing a hash
+  is not enough to put someone else's content into your library. This is the
+  D-006 rule for commits as well as for the existence check.
+- **Sizes and offsets come from the `chunks` rows**, computed in SQL during the
+  commit; the client sends only the ordered chunk ids.
+- **Group commit**: one writer thread owns the store's write side. It takes every
+  chunk queued while the previous batch was flushing and commits them all with
+  one syncfs, rename, syncfs. The queue holds at most 16 chunks (bounded memory).
+  A streamed upload keeps 8 chunks in flight, so chunking overlaps with disk
+  writes and the writer can batch.
+- **HTTP API** under `/api/v1` (JSON errors `{"error": ...}`, 401 without a
+  session):
+  - `POST /libraries/{id}/chunks/needed` `{"chunks": [...]}` returns
+    `{"needed": [...]}`.
+  - `PUT /libraries/{id}/chunks/{chunk}` with the bytes (at most 16 MiB):
+    413 if too large, 422 if the bytes don't match the id.
+  - `POST /libraries/{id}/files` `{"path", "chunks"}` returns `{"size",
+    "replaced"}`; 409 if a chunk wasn't uploaded or the path is a folder.
+  - `PUT /libraries/{id}/upload?path=...` streams the whole file, chunked on
+    the server, with no body limit (quotas in phase 11).
+- **New setting** `chunk_sync = "filesystem" | "per_file"` (`LARDER_CHUNK_SYNC`).
+- **Measured**: 1 GiB of random data streamed through the release server with
+  curl.
+
+  | Where | New data | Same data again (all chunks known) | Plain copy + fsync |
+  |---|---|---|---|
+  | tmpfs, one chunk at a time | 418 MiB/s | 1.2 GB/s | 3.7 GB/s |
+  | tmpfs, 8 in flight | 865 MiB/s | 1.2 GB/s | 3.7 GB/s |
+  | NVMe, one chunk at a time | 34 MiB/s | 1.2 GB/s | 62 MiB/s |
+  | NVMe, 8 in flight, `filesystem` | 43 MiB/s (67 %) | 1.2 GB/s | 64 MiB/s |
+  | NVMe, 8 in flight, `per_file` | 36 MiB/s | 1.3 GB/s | 96 MiB/s |
+
+  The machine was busy with other projects (load average 6 to 22), and plain
+  copies on the same disk varied from 62 to 96 MiB/s between runs, so the two
+  sync modes can't be ranked yet. CPU is not the limit: 865 MiB/s on tmpfs is
+  far above the disk. Large writes stay an open item (D-013, target 80 %). A
+  re-run on an idle machine comes first, then read-ahead, `fallocate` and
+  io_uring.

@@ -350,6 +350,13 @@ a.crumb:hover {
   white-space: nowrap;
 }
 
+.size-cell {
+  width: 1%;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-align: right;
+}
+
 .time-cell {
   width: 1%;
   color: var(--text-muted);

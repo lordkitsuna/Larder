@@ -963,6 +963,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0431c3132902a1bed6fe77dcfa5d03844e083f263b81288246a2d43dd7d4b2ad"
 
 [[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1635,18 +1641,23 @@ name = "larder-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "blake3",
  "clap",
+ "futures",
  "http",
  "larder-app",
+ "larder-chunk",
  "larder-core",
  "larder-db",
  "larder-service",
+ "larder-store",
  "leptos",
  "leptos_axum",
  "rpassword",
  "rust-embed",
  "serde",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml",
@@ -1661,10 +1672,13 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "blake3",
+ "futures",
  "getrandom 0.4.4",
  "http",
+ "larder-chunk",
  "larder-core",
  "larder-db",
+ "larder-store",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -3310,6 +3324,19 @@ dependencies = [
  "throw_error",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.4",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

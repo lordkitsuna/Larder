@@ -15,12 +15,14 @@ larder-chunk = { path = "crates/larder-chunk" }
 larder-core = { path = "crates/larder-core" }
 larder-db = { path = "crates/larder-db" }
 larder-service = { path = "crates/larder-service" }
+larder-store = { path = "crates/larder-store" }
 
 argon2 = "0.6.0"
 axum = "0.8.9"
 blake3 = "1.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 console_error_panic_hook = "0.1.7"
+futures = "0.3.34"
 getrandom = "0.4.4"
 http = "1.6.0"
 leptos = "0.8.23"
@@ -31,6 +33,7 @@ rpassword = "7.5.5"
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "uuid"] }
 serde = { version = "1.0.230", features = ["derive"] }
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 toml = "1.2.3"

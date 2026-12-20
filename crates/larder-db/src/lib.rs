@@ -3,6 +3,7 @@
 
 mod database;
 mod database_url;
+mod files;
 mod libraries;
 mod sessions;
 mod tree;
@@ -12,6 +13,9 @@ pub use database::Database;
 pub use database::DatabaseError;
 pub use database::MIGRATOR;
 pub use database_url::DatabaseUrl;
+pub use files::CommittedFile;
+pub use files::NewFileVersion;
+pub use files::VersionChunk;
 pub use libraries::LibraryError;
 pub use libraries::LibraryRecord;
 pub use tree::EntryRecord;

@@ -8,16 +8,29 @@ use axum::http::Request;
 use axum::http::StatusCode;
 use larder_db::Database;
 use larder_server::Config;
+use larder_service::ChunkWriter;
 use larder_service::CookieScheme;
 use larder_service::Services;
+use larder_store::ChunkStore;
+use larder_store::StoreOptions;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+/// A chunk writer over a fresh temp folder; the folder is deleted when the
+/// returned `TempDir` is dropped, so keep it alive while the writer is used.
+fn temp_chunks() -> (ChunkWriter, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temp dir can be created");
+    let store = ChunkStore::open(dir.path(), StoreOptions::default()).expect("the store opens");
+    (ChunkWriter::start(store), dir)
+}
+
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn healthz_is_ok_with_a_database(pool: PgPool) {
+    let (chunks, _store) = temp_chunks();
     let services = Services {
         database: Database::from_pool(pool),
         cookie_scheme: CookieScheme::Http,
+        chunks,
     };
     let response = larder_server::router(&Config::default(), services)
         .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())

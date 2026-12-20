@@ -25,7 +25,9 @@ browser ──HTTP──▶ larder (one binary)
 - `entries` (node_id, parent_node_id, name, kind, file_version_id, valid_from):
   the live tree only. `entry_history` (same columns plus valid_to): append-only;
   together they give the tree at any seq (D-003).
-- From phase 4: `file_versions` (id, size, mtime, content id = BLAKE3 over the chunk list).
+- `chunks` (id, size), `library_chunks` (library_id, chunk_id: what a library may
+  use without uploading, D-017).
+- `file_versions` (id, size, mtime, content id = BLAKE3 over the chunk list).
 - `file_version_chunks` (file_version_id, index, offset, chunk_id, length): ordered;
   `offset` makes a byte-range read an index lookup.
 - `chunks` (id, size, created_at): what exists in the store, for the GC sweep.

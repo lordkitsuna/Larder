@@ -13,12 +13,15 @@ publish.workspace = true
 [dependencies]
 argon2.workspace = true
 blake3.workspace = true
+futures.workspace = true
 getrandom.workspace = true
 http.workspace = true
+larder-chunk.workspace = true
 larder-core.workspace = true
 larder-db.workspace = true
+larder-store.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 
 [dev-dependencies]

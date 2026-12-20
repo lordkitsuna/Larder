@@ -5,12 +5,14 @@
 pub use larder_db::UserRecord;
 
 mod auth;
+mod chunk_writer;
 mod current_user;
 mod libraries;
 mod password;
 mod services;
 mod session_cookie;
 mod session_token;
+mod uploads;
 
 pub use auth::AuthError;
 pub use auth::SESSION_LIFETIME;
@@ -19,7 +21,10 @@ pub use auth::create_user;
 pub use auth::log_in;
 pub use auth::log_out;
 pub use auth::session_user;
+pub use chunk_writer::ChunkWriter;
 pub use current_user::CurrentUser;
+pub use larder_chunk::ChunkId;
+pub use larder_db::CommittedFile;
 pub use larder_db::EntryRecord;
 pub use larder_db::LibraryRecord;
 pub use libraries::FilesError;
@@ -40,3 +45,8 @@ pub use session_cookie::clear_session_cookie;
 pub use session_cookie::session_cookie;
 pub use session_cookie::session_token_from_headers;
 pub use session_token::SessionToken;
+pub use uploads::commit_file;
+pub use uploads::max_chunk_size;
+pub use uploads::needed_chunks;
+pub use uploads::upload_chunk;
+pub use uploads::upload_stream;

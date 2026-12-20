@@ -1,0 +1,256 @@
+//! File contents: chunks known to the store, which libraries hold them, and
+//! committing a file version into the tree (D-005, D-006, D-017).
+
+use larder_core::EntryName;
+use larder_core::LibraryId;
+use larder_core::NodeId;
+use larder_core::UserId;
+
+use crate::database::Database;
+use crate::database::DatabaseError;
+use crate::tree::TreeError;
+use crate::tree::begin_change;
+use crate::tree::live_entry;
+
+/// A file version to commit: its chunks in order. Sizes and offsets come from
+/// the `chunks` table, not from the client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFileVersion {
+    pub content_hash: [u8; 32],
+    pub chunk_ids: Vec<[u8; 32]>,
+}
+
+/// What a commit did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommittedFile {
+    pub node_id: NodeId,
+    pub file_version_id: i64,
+    pub size: i64,
+    /// Whether an existing file got a new version (its old one is in history).
+    pub replaced: bool,
+}
+
+/// A chunk of a file version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VersionChunk {
+    pub offset: i64,
+    pub chunk_id: [u8; 32],
+}
+
+impl Database {
+    /// Whether the store already holds chunk `id` (it has a `chunks` row).
+    pub async fn chunk_exists(&self, id: &[u8; 32]) -> Result<bool, DatabaseError> {
+        let exists = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM chunks WHERE id = $1) AS "exists!""#,
+            id.as_slice(),
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(exists)
+    }
+
+    /// Records that chunk `id` is durable in the store and that its bytes were
+    /// uploaded into `library_id`. Call only after the chunk file is durable.
+    ///
+    /// # Panics
+    /// If `size` exceeds `i32::MAX`; chunks are at most 16 MiB.
+    pub async fn record_chunk(
+        &self,
+        library_id: LibraryId,
+        id: &[u8; 32],
+        size: u32,
+    ) -> Result<(), DatabaseError> {
+        let size = i32::try_from(size).expect("chunks are at most 16 MiB");
+        let mut transaction = self.pool().begin().await?;
+        sqlx::query!(
+            "INSERT INTO chunks (id, size) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
+            id.as_slice(),
+            size,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "INSERT INTO library_chunks (library_id, chunk_id) VALUES ($1, $2)
+             ON CONFLICT DO NOTHING",
+            library_id.get(),
+            id.as_slice(),
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Which of `ids` were uploaded into `library_id` before (and so need not
+    /// be uploaded again). Chunks held only by other libraries are not
+    /// reported (D-006).
+    pub async fn chunks_in_library(
+        &self,
+        library_id: LibraryId,
+        ids: &[[u8; 32]],
+    ) -> Result<Vec<[u8; 32]>, DatabaseError> {
+        let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+        let rows = sqlx::query_scalar!(
+            "SELECT chunk_id FROM library_chunks
+             WHERE library_id = $1 AND chunk_id = ANY($2::bytea[])",
+            library_id.get(),
+            &ids,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|id| <[u8; 32]>::try_from(id).ok())
+            .collect())
+    }
+
+    /// Puts a new file version at `name` in the folder `parent`: a new file,
+    /// or a new version of an existing one (the old row moves to history).
+    /// Every chunk must have been uploaded into this library.
+    pub async fn commit_file(
+        &self,
+        library_id: LibraryId,
+        parent: NodeId,
+        name: &EntryName,
+        version: &NewFileVersion,
+        author_id: UserId,
+    ) -> Result<CommittedFile, TreeError> {
+        let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        let seq = begin_change(
+            &mut transaction,
+            library_id,
+            author_id,
+            &format!("Saved \"{name}\""),
+        )
+        .await?;
+        match live_entry(&mut transaction, library_id, parent).await? {
+            None => return Err(TreeError::NotFound),
+            Some((_, false, _)) => return Err(TreeError::NotAFolder),
+            Some(_) => {}
+        }
+
+        let chunk_ids: Vec<Vec<u8>> = version.chunk_ids.iter().map(|id| id.to_vec()).collect();
+        let all_uploaded = sqlx::query_scalar!(
+            r#"SELECT count(*) = (SELECT count(DISTINCT id) FROM unnest($2::bytea[]) id) AS "ok!"
+               FROM library_chunks
+               WHERE library_id = $1 AND chunk_id = ANY($2::bytea[])"#,
+            library_id.get(),
+            &chunk_ids,
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !all_uploaded {
+            return Err(TreeError::ChunksMissing);
+        }
+
+        let version_row = sqlx::query!(
+            r#"INSERT INTO file_versions (library_id, size, content_hash, author_id)
+               VALUES ($1,
+                       (SELECT coalesce(sum(c.size), 0)
+                        FROM unnest($2::bytea[]) AS u (id) JOIN chunks c ON c.id = u.id),
+                       $3, $4)
+               RETURNING id, size"#,
+            library_id.get(),
+            &chunk_ids,
+            version.content_hash.as_slice(),
+            author_id.get(),
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        let file_version_id = version_row.id;
+        // Each chunk's offset is the sum of the sizes before it.
+        sqlx::query!(
+            r#"INSERT INTO file_version_chunks (file_version_id, chunk_offset, chunk_id)
+               SELECT $1,
+                      coalesce(sum(c.size) OVER (ORDER BY u.ord
+                               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0),
+                      u.id
+               FROM unnest($2::bytea[]) WITH ORDINALITY AS u (id, ord)
+               JOIN chunks c ON c.id = u.id"#,
+            file_version_id,
+            &chunk_ids,
+        )
+        .execute(&mut *transaction)
+        .await?;
+
+        let existing = sqlx::query!(
+            "SELECT node_id, is_folder FROM entries
+             WHERE library_id = $1 AND parent_node_id = $2 AND name = $3",
+            library_id.get(),
+            parent.get(),
+            name.as_str(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let (node_id, replaced) = match existing {
+            Some(row) if row.is_folder => return Err(TreeError::IsAFolder),
+            Some(row) => {
+                sqlx::query!(
+                    "WITH old AS (
+                         DELETE FROM entries WHERE library_id = $1 AND node_id = $2 RETURNING *
+                     )
+                     INSERT INTO entry_history (library_id, node_id, parent_node_id, name,
+                                                is_folder, file_version_id, valid_from, valid_to)
+                     SELECT library_id, node_id, parent_node_id, name, is_folder,
+                            file_version_id, valid_from, $3
+                     FROM old",
+                    library_id.get(),
+                    row.node_id,
+                    seq,
+                )
+                .execute(&mut *transaction)
+                .await?;
+                (row.node_id, true)
+            }
+            None => {
+                let id = sqlx::query_scalar!(r#"SELECT nextval('node_ids') AS "id!""#)
+                    .fetch_one(&mut *transaction)
+                    .await?;
+                (id, false)
+            }
+        };
+        sqlx::query!(
+            "INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,
+                                  file_version_id, valid_from)
+             VALUES ($1, $2, $3, $4, false, $5, $6)",
+            library_id.get(),
+            node_id,
+            parent.get(),
+            name.as_str(),
+            file_version_id,
+            seq,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await.map_err(DatabaseError::from)?;
+        Ok(CommittedFile {
+            node_id: NodeId::new(node_id),
+            file_version_id,
+            size: version_row.size,
+            replaced,
+        })
+    }
+
+    /// The chunks of a file version, in order.
+    pub async fn version_chunks(
+        &self,
+        file_version_id: i64,
+    ) -> Result<Vec<VersionChunk>, DatabaseError> {
+        let rows = sqlx::query!(
+            "SELECT chunk_offset, chunk_id FROM file_version_chunks
+             WHERE file_version_id = $1 ORDER BY chunk_offset",
+            file_version_id,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                Some(VersionChunk {
+                    offset: row.chunk_offset,
+                    chunk_id: row.chunk_id.try_into().ok()?,
+                })
+            })
+            .collect())
+    }
+}

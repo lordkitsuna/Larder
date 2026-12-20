@@ -12,22 +12,35 @@ use axum::http::header;
 use larder_core::Role;
 use larder_db::Database;
 use larder_server::Config;
+use larder_service::ChunkWriter;
 use larder_service::CookieScheme;
 use larder_service::Services;
+use larder_store::ChunkStore;
+use larder_store::StoreOptions;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-async fn app(pool: PgPool) -> Router {
+async fn app(pool: PgPool) -> (Router, tempfile::TempDir) {
     let database = Database::from_pool(pool);
     let username: larder_core::Username = "alice".parse().expect("test username is valid");
     larder_service::create_user(&database, &username, "Alice", "correct horse", Role::Member)
         .await
         .expect("creating the test user works");
+    let (chunks, store) = temp_chunks();
     let services = Services {
         database,
         cookie_scheme: CookieScheme::Http,
+        chunks,
     };
-    larder_server::router(&Config::default(), services)
+    (larder_server::router(&Config::default(), services), store)
+}
+
+/// A chunk writer over a fresh temp folder; the folder is deleted when the
+/// returned `TempDir` is dropped, so keep it alive while the writer is used.
+fn temp_chunks() -> (ChunkWriter, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("a temp dir can be created");
+    let store = ChunkStore::open(dir.path(), StoreOptions::default()).expect("the store opens");
+    (ChunkWriter::start(store), dir)
 }
 
 async fn post_login(app: &Router, password: &str) -> (StatusCode, HeaderMap) {
@@ -68,7 +81,7 @@ async fn get_with_cookie(app: &Router, path: &str, cookie: &str) -> (StatusCode,
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn login_sets_a_cookie_that_opens_the_home_page(pool: PgPool) {
-    let app = app(pool).await;
+    let (app, _store) = app(pool).await;
     let (status, headers) = post_login(&app, "correct%20horse").await;
     assert!(
         status.is_redirection(),
@@ -99,7 +112,7 @@ async fn login_sets_a_cookie_that_opens_the_home_page(pool: PgPool) {
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn wrong_password_sets_no_cookie(pool: PgPool) {
-    let app = app(pool).await;
+    let (app, _store) = app(pool).await;
     let (status, headers) = post_login(&app, "wrong").await;
     assert!(
         headers.get(header::SET_COOKIE).is_none(),
@@ -109,7 +122,7 @@ async fn wrong_password_sets_no_cookie(pool: PgPool) {
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn forged_cookie_is_treated_as_signed_out(pool: PgPool) {
-    let app = app(pool).await;
+    let (app, _store) = app(pool).await;
     let forged = format!("larder_session={}", "ab".repeat(32));
     let (status, _) = get_with_cookie(&app, "/", &forged).await;
     assert_eq!(
@@ -122,7 +135,7 @@ async fn forged_cookie_is_treated_as_signed_out(pool: PgPool) {
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn folder_pages_are_server_rendered_from_the_query_path(pool: PgPool) {
     let database = Database::from_pool(pool.clone());
-    let app = app(pool).await;
+    let (app, _store) = app(pool).await;
     let alice = larder_service::log_in(&database, "alice", "correct horse")
         .await
         .expect("alice can log in")

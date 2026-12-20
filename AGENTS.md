@@ -41,9 +41,9 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 | `crates/larder-chunk` | FastCDC chunking (`Chunker`, push-based), BLAKE3 `ChunkId`, later chunk encryption. Builds for the server **and** `wasm32-unknown-unknown`. |
 | `crates/larder-store` | Chunk store on disk: `ChunkBatch` durable batched writes, reads, listing for GC. Synchronous: call from `spawn_blocking`. |
 | `crates/larder-db` | sqlx queries and embedded migrations (`crates/larder-db/migrations`). |
-| `crates/larder-service` | Server-side application logic: accounts, password hashing, sessions and their cookie (D-014). Used by `larder-server` and, behind `ssr`, by `larder-app`'s server functions. |
+| `crates/larder-service` | Server-side application logic: accounts, sessions and their cookie (D-014), libraries and trees, uploads and the group-commit `ChunkWriter` (D-017). Used by `larder-server` and, behind `ssr`, by `larder-app`'s server functions. |
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. |
-| `crates/larder-server` | The `larder` binary: Axum router, session and Origin middleware, config, CLI (`serve`, `admin create-user`), embedded assets (`build.rs` prepares `target/site`). |
+| `crates/larder-server` | The `larder` binary: Axum router, the `/api/v1` upload API, session and Origin middleware, config, CLI (`serve`, `admin create-user`), embedded assets (`build.rs` prepares `target/site`). |
 | `crates/larder-e2e` | Headless-Chromium tests against the release binary (feature `e2e`). |
 | `crates/larder-wasm` | Browser entry point: hydration, upload worker (chunk, hash, encrypt). |
 | `crates/larder-app/style/main.css`, `crates/larder-app/public/` | Stylesheet (served as `/pkg/larder.css`) and static files copied to the site root. |
@@ -106,10 +106,11 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-60 tests in `cargo test --workspace` (larder-app 3, larder-chunk 11, larder-core 6,
-larder-db 4, larder-server 16 unit + 6 router, larder-service 9, larder-store 5);
-database suite 15 (larder-db 2, larder-server 1 healthz + 4 login, larder-service 5
-auth + 3 libraries; the command runs 50 including those crates' other tests); e2e 2
+63 tests in `cargo test --workspace` (larder-app 4, larder-chunk 11, larder-core 6,
+larder-db 4, larder-server 16 unit + 7 router, larder-service 10, larder-store 5);
+database suite 19 (larder-db 2, larder-server 1 healthz + 4 login + 2 upload_api,
+larder-service 5 auth + 3 libraries + 2 uploads; the command runs 56 including
+those crates' other tests); e2e 2
 (`tests/browser.rs`: login flow, libraries and folders). Update when the
 counts change.
 

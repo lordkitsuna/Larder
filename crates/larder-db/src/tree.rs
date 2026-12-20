@@ -22,6 +22,9 @@ pub struct EntryRecord {
     pub changed_seq: i64,
     /// When that change happened, in seconds since 1970.
     pub changed_at: i64,
+    /// Files only: the current version's id and size in bytes.
+    pub file_version_id: Option<i64>,
+    pub size: Option<i64>,
 }
 
 /// Why a tree operation failed.
@@ -37,6 +40,10 @@ pub enum TreeError {
     NameTaken,
     #[error("the library's root folder cannot be deleted")]
     IsRoot,
+    #[error("a folder with this name already exists here")]
+    IsAFolder,
+    #[error("some chunks of the file have not been uploaded to this library")]
+    ChunksMissing,
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }
@@ -54,7 +61,7 @@ impl From<sqlx::Error> for TreeError {
 /// Takes the library's next change sequence number and records the change.
 /// Updating the library row locks it until the transaction ends, so changes to
 /// one library are serialised and their numbers follow commit order (D-015).
-async fn begin_change(
+pub(crate) async fn begin_change(
     connection: &mut PgConnection,
     library_id: LibraryId,
     author_id: UserId,
@@ -83,7 +90,7 @@ async fn begin_change(
 }
 
 /// The live entry `node_id`, if any.
-async fn live_entry(
+pub(crate) async fn live_entry(
     connection: &mut PgConnection,
     library_id: LibraryId,
     node_id: NodeId,
@@ -119,11 +126,13 @@ impl Database {
                     AND e.name = ($2::text[])[w.depth + 1]
                    WHERE w.depth < cardinality($2::text[])
                )
-               SELECT e.node_id, e.name, e.is_folder, e.valid_from,
-                      extract(epoch FROM c.created_at)::bigint AS "changed_at!"
+               SELECT e.node_id, e.name, e.is_folder, e.valid_from, e.file_version_id,
+                      extract(epoch FROM c.created_at)::bigint AS "changed_at!",
+                      v.size AS "size?"
                FROM walk w
                JOIN entries e ON e.library_id = $1 AND e.node_id = w.node_id
                JOIN library_changes c ON c.library_id = $1 AND c.seq = e.valid_from
+               LEFT JOIN file_versions v ON v.id = e.file_version_id
                WHERE w.depth = cardinality($2::text[])"#,
             library_id.get(),
             &names as &[&str],
@@ -136,6 +145,8 @@ impl Database {
             is_folder: row.is_folder,
             changed_seq: row.valid_from,
             changed_at: row.changed_at,
+            file_version_id: row.file_version_id,
+            size: row.size,
         }))
     }
 
@@ -146,10 +157,12 @@ impl Database {
         folder: NodeId,
     ) -> Result<Vec<EntryRecord>, DatabaseError> {
         let rows = sqlx::query!(
-            r#"SELECT e.node_id, e.name, e.is_folder, e.valid_from,
-                      extract(epoch FROM c.created_at)::bigint AS "changed_at!"
+            r#"SELECT e.node_id, e.name, e.is_folder, e.valid_from, e.file_version_id,
+                      extract(epoch FROM c.created_at)::bigint AS "changed_at!",
+                      v.size AS "size?"
                FROM entries e
                JOIN library_changes c ON c.library_id = e.library_id AND c.seq = e.valid_from
+               LEFT JOIN file_versions v ON v.id = e.file_version_id
                WHERE e.library_id = $1 AND e.parent_node_id = $2
                ORDER BY e.name"#,
             library_id.get(),
@@ -165,6 +178,8 @@ impl Database {
                 is_folder: row.is_folder,
                 changed_seq: row.valid_from,
                 changed_at: row.changed_at,
+                file_version_id: row.file_version_id,
+                size: row.size,
             })
             .collect())
     }
