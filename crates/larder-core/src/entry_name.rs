@@ -31,6 +31,24 @@ impl EntryName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The `n`th name to try when this one is taken: "report (1).pdf". The
+    /// number goes before the last extension of a file, at the end of a
+    /// folder's name and of names that only start with a dot. The stem is
+    /// shortened if the result would be too long.
+    #[must_use]
+    pub fn numbered(&self, n: u32, is_folder: bool) -> Self {
+        let (stem, extension) = match self.0.rfind('.') {
+            Some(dot) if !is_folder && dot > 0 => self.0.split_at(dot),
+            _ => (self.0.as_str(), ""),
+        };
+        let suffix = format!(" ({n}){extension}");
+        let mut stem_length = stem.len().min(MAX_NAME_BYTES.saturating_sub(suffix.len()));
+        while !stem.is_char_boundary(stem_length) {
+            stem_length -= 1;
+        }
+        Self(format!("{}{suffix}", &stem[..stem_length]))
+    }
 }
 
 impl FromStr for EntryName {
@@ -59,6 +77,26 @@ impl fmt::Display for EntryName {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn numbered_names() {
+        let numbered = |name: &str, n, is_folder| -> String {
+            name.parse::<EntryName>()
+                .expect("a valid name")
+                .numbered(n, is_folder)
+                .to_string()
+        };
+        assert_eq!(numbered("report.pdf", 1, false), "report (1).pdf");
+        assert_eq!(numbered("archive.tar.gz", 2, false), "archive.tar (2).gz");
+        assert_eq!(numbered("README", 1, false), "README (1)");
+        assert_eq!(numbered(".bashrc", 1, false), ".bashrc (1)");
+        assert_eq!(numbered("v1.2", 3, true), "v1.2 (3)", "folders keep dots");
+        let long = format!("{}.txt", "é".repeat(125));
+        let result = numbered(&long, 10, false);
+        assert!(result.len() <= MAX_NAME_BYTES, "{} bytes", result.len());
+        assert!(result.ends_with("é (10).txt"), "{result}");
+        assert!(result.parse::<EntryName>().is_ok());
+    }
     use super::*;
 
     #[test]

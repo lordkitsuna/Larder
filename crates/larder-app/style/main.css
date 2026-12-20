@@ -468,6 +468,7 @@ tr.selected .row-action,
 
 .details-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 16px;
 }
@@ -728,4 +729,86 @@ a.button {
 
 .button.subtle:hover {
   text-decoration: none;
+}
+
+/* The "More" menu of a row. */
+.row-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.row-menu summary {
+  list-style: none;
+}
+
+.row-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.row-menu[open] summary {
+  visibility: visible;
+}
+
+.row-menu .menu {
+  min-width: 140px;
+}
+
+/* Folder tree of the Move and Copy dialogs. */
+.folder-tree,
+.folder-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-tree {
+  max-height: 320px;
+  margin-bottom: 12px;
+  padding: 4px 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.folder-tree ul {
+  padding-left: 20px;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.tree-row.selected {
+  background: #fdf0e4;
+}
+
+.tree-toggle,
+.tree-name {
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tree-toggle {
+  width: 24px;
+  padding: 4px 0;
+  color: var(--text-muted);
+}
+
+.tree-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 0;
+  text-align: left;
+}
+
+.tree-name svg {
+  width: 18px;
+  height: 18px;
 }

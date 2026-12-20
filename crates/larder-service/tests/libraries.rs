@@ -257,3 +257,190 @@ async fn listing_ten_thousand_entries_is_fast(pool: PgPool) {
         "took {fastest:?}"
     );
 }
+
+async fn node_of(database: &Database, id: LibraryId, at: &str) -> Option<i64> {
+    database
+        .resolve_path(id, path(at).names())
+        .await
+        .expect("paths resolve")
+        .map(|entry| entry.node_id.get())
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn entries_are_renamed_moved_and_copied(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    for folder in ["/A", "/A/B", "/C"] {
+        larder_service::create_folder(&database, &alice, id, &path(folder))
+            .await
+            .expect("the folder can be created");
+    }
+    for file in ["/A/B/f.txt", "/f.txt"] {
+        larder_service::commit_file(&database, &alice, id, &path(file), &[])
+            .await
+            .expect("an empty file can be committed");
+    }
+    let name = |text: &str| text.parse::<larder_core::EntryName>().expect("valid name");
+
+    // Rename keeps the node; the old name stays in history.
+    let a = node_of(&database, id, "/A").await;
+    larder_service::rename_path(&database, &alice, id, &path("/A"), &name("Alpha"))
+        .await
+        .expect("renaming works");
+    assert_eq!(node_of(&database, id, "/Alpha").await, a, "same node");
+    assert_eq!(node_of(&database, id, "/A").await, None);
+    let old: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM entry_history WHERE library_id = $1 AND node_id = $2 AND name = 'A'",
+    )
+    .bind(id.get())
+    .bind(a.expect("A existed"))
+    .fetch_one(&pool)
+    .await
+    .expect("history can be read");
+    assert_eq!(old, 1, "the old name is in history");
+    let result =
+        larder_service::rename_path(&database, &alice, id, &path("/Alpha"), &name("C")).await;
+    assert!(matches!(result, Err(FilesError::NameTaken)), "{result:?}");
+    let result = larder_service::rename_path(&database, &alice, id, &path("/"), &name("x")).await;
+    assert!(matches!(result, Err(FilesError::IsRoot)), "{result:?}");
+
+    // Moving a folder takes what is inside along.
+    let moved = larder_service::move_path(&database, &alice, id, &path("/Alpha/B"), &path("/C"))
+        .await
+        .expect("moving works");
+    assert_eq!(moved.as_str(), "B");
+    assert_eq!(names(&database, &alice, id, "/C/B").await, ["f.txt"]);
+    assert!(names(&database, &alice, id, "/Alpha").await.is_empty());
+    for (from, into) in [("/C", "/C/B"), ("/C", "/C")] {
+        let result =
+            larder_service::move_path(&database, &alice, id, &path(from), &path(into)).await;
+        assert!(
+            matches!(result, Err(FilesError::IntoItself)),
+            "{from} into {into}: {result:?}"
+        );
+    }
+    let result =
+        larder_service::move_path(&database, &alice, id, &path("/C"), &path("/f.txt")).await;
+    assert!(matches!(result, Err(FilesError::NotAFolder)), "{result:?}");
+    let moved = larder_service::move_path(&database, &alice, id, &path("/C/B/f.txt"), &path("/"))
+        .await
+        .expect("moving a file works");
+    assert_eq!(moved.as_str(), "f (1).txt", "the taken name is numbered");
+
+    // A copy gets new nodes, shares the file versions and lives on its own.
+    larder_service::commit_file(&database, &alice, id, &path("/C/B/g.txt"), &[])
+        .await
+        .expect("an empty file can be committed");
+    let copied = larder_service::copy_path(&database, &alice, id, &path("/C"), &path("/"))
+        .await
+        .expect("copying works");
+    assert_eq!(copied.as_str(), "C (1)");
+    assert_eq!(names(&database, &alice, id, "/C (1)/B").await, ["g.txt"]);
+    assert_ne!(
+        node_of(&database, id, "/C (1)/B").await,
+        node_of(&database, id, "/C/B").await
+    );
+    let version = |at: &'static str| {
+        let database = database.clone();
+        async move {
+            database
+                .resolve_path(id, path(at).names())
+                .await
+                .expect("paths resolve")
+                .and_then(|entry| entry.file_version_id)
+        }
+    };
+    assert_eq!(
+        version("/C (1)/B/g.txt").await,
+        version("/C/B/g.txt").await,
+        "content is shared"
+    );
+    larder_service::delete_path(&database, &alice, id, &path("/C/B"))
+        .await
+        .expect("deleting works");
+    assert_eq!(
+        names(&database, &alice, id, "/C (1)/B").await,
+        ["g.txt"],
+        "the copy stays"
+    );
+    let copied = larder_service::copy_path(&database, &alice, id, &path("/f.txt"), &path("/"))
+        .await
+        .expect("copying a file into its own folder works");
+    assert_eq!(copied.as_str(), "f (2).txt");
+    let result =
+        larder_service::copy_path(&database, &alice, id, &path("/C (1)"), &path("/C (1)/B")).await;
+    assert!(matches!(result, Err(FilesError::IntoItself)), "{result:?}");
+    assert_eq!(orphans(&pool).await, 0);
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn copying_a_big_folder_is_one_statement(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/big"))
+        .await
+        .expect("the folder can be created");
+    // 100 folders with 100 entries each: 10,100 entries.
+    sqlx::query(
+        "INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, valid_from)
+         SELECT $1, nextval('node_ids'), p.node_id, 'folder ' || n, true, p.valid_from
+         FROM entries p, generate_series(1, 100) n
+         WHERE p.library_id = $1 AND p.name = 'big'",
+    )
+    .bind(id.get())
+    .execute(&pool)
+    .await
+    .expect("the folders can be inserted");
+    sqlx::query(
+        "INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, valid_from)
+         SELECT $1, nextval('node_ids'), p.node_id, 'item ' || n, true, p.valid_from
+         FROM entries p, generate_series(1, 100) n
+         WHERE p.library_id = $1 AND p.name LIKE 'folder %'",
+    )
+    .bind(id.get())
+    .execute(&pool)
+    .await
+    .expect("the items can be inserted");
+    sqlx::query("ANALYZE entries")
+        .execute(&pool)
+        .await
+        .expect("statistics can be updated");
+
+    let start = std::time::Instant::now();
+    larder_service::copy_path(&database, &alice, id, &path("/big"), &path("/"))
+        .await
+        .expect("copying works");
+    let copy = start.elapsed();
+    let start = std::time::Instant::now();
+    larder_service::move_path(
+        &database,
+        &alice,
+        id,
+        &path("/big (1)"),
+        &path("/big/folder 7"),
+    )
+    .await
+    .expect("moving works");
+    let r#move = start.elapsed();
+    eprintln!("copying 10,101 entries: {copy:?}; moving them: {move:?}", move = r#move);
+    assert_eq!(
+        names(&database, &alice, id, "/big/folder 7/big (1)/folder 99")
+            .await
+            .len(),
+        100
+    );
+    assert_eq!(orphans(&pool).await, 0);
+    assert!(
+        copy < std::time::Duration::from_secs(5),
+        "copy took {copy:?}"
+    );
+    assert!(r#move < std::time::Duration::from_millis(250), "move took {move:?}", move = r#move);
+}

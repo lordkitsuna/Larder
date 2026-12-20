@@ -336,7 +336,7 @@ async fn manage_libraries_and_folders() {
     click(page, ".item-table tbody tr .time-cell").await;
     wait_for_text(page, ".details-panel h2", folder).await;
     screenshot(page, "folder-details").await;
-    click(page, ".details-actions button").await;
+    click_text(page, ".details-actions button", "Delete").await;
     wait_until(page, "document.querySelector('.modal') !== null").await;
     screenshot(page, "delete-dialog").await;
     click(page, ".modal button[type=submit]").await;
@@ -563,6 +563,88 @@ async fn wait_for_file(path: &Path) -> Vec<u8> {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+#[tokio::test]
+async fn rename_move_and_copy() {
+    let harness = Harness::start("organize").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    for folder in ["A", "B"] {
+        click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+        type_into(page, ".modal input[name=name]", folder).await;
+        click(page, ".modal button[type=submit]").await;
+        wait_for_text(page, "a.item-name", folder).await;
+        wait_until(page, "document.querySelector('.modal') === null").await;
+    }
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['note'], 'note.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(page, ".item-name", "note.txt").await;
+
+    // Rename through the row's More menu.
+    row_menu(page, "note.txt", "Rename").await;
+    page.evaluate("document.querySelector('.modal input[name=name]').value = 'memo.txt'")
+        .await
+        .expect("the name field can be set");
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".item-name", "memo.txt").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+
+    // Move it into A with the folder tree.
+    row_menu(page, "memo.txt", "Move").await;
+    click_text(page, ".modal .tree-name", "A").await;
+    screenshot(page, "move-dialog").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    wait_until(
+        page,
+        "![...document.querySelectorAll('.item-name')].some(e => e.textContent.trim() === 'memo.txt')",
+    )
+    .await;
+
+    // Copy A into B from the details panel.
+    click_text(page, ".item-table tbody td", "A").await;
+    wait_for_text(page, ".details-panel h2", "A").await;
+    click_text(page, ".details-actions button", "Copy").await;
+    click_text(page, ".modal .tree-name", "B").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    // And A into the folder it is in: the copy is numbered.
+    click_text(page, ".details-actions button", "Copy").await;
+    wait_for_text(page, ".modal .tree-name", "A").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "A (1)").await;
+
+    click_text(page, "a.item-name", "B").await;
+    wait_for_text(page, "a.item-name", "A").await;
+    click_text(page, "a.item-name", "A").await;
+    wait_for_text(page, ".item-name", "memo.txt").await;
+    assert_eq!(texts(page, ".crumb").await, ["Files", "B", "A"]);
+    harness.finish().await;
+}
+
+/// Opens the More menu of the row named `name` and picks `item`.
+async fn row_menu(page: &Page, name: &str, item: &str) {
+    page.evaluate(format!(
+        "[...document.querySelectorAll('.item-table tbody tr')]
+            .find(row => row.querySelector('.item-name').textContent.trim() === {})
+            .querySelector('details.row-menu').open = true",
+        js_string(name)
+    ))
+    .await
+    .expect("the row's menu opens");
+    click_text(page, ".row-menu[open] .menu-item", item).await;
+    wait_until(page, "document.querySelector('.modal') !== null").await;
 }
 
 /// Size of the multi-chunk test file: 40 MiB.

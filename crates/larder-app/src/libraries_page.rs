@@ -235,9 +235,12 @@ pub fn LibrariesPage() -> impl IntoView {
 
 /// The error of the last attempt, if it failed.
 #[component]
-pub fn ActionError(
-    #[prop(into)] value: Signal<Option<Result<(), ServerFnError>>>,
-) -> impl IntoView {
+pub fn ActionError<T>(
+    #[prop(into)] value: Signal<Option<Result<T, ServerFnError>>>,
+) -> impl IntoView
+where
+    T: Clone + Send + Sync + 'static,
+{
     move || {
         value
             .get()

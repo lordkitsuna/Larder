@@ -11,6 +11,8 @@ use crate::files_api::CreateFolder;
 use crate::files_api::DeleteEntry;
 use crate::files_api::EntryInfo;
 use crate::files_api::FolderListing;
+use crate::files_api::RenameEntry;
+use crate::files_api::TransferEntry;
 use crate::files_api::list_folder;
 use crate::format::download_href;
 use crate::format::folder_href;
@@ -41,6 +43,9 @@ enum SortKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Dialog {
     NewFolder,
+    Rename(EntryInfo),
+    Move(EntryInfo),
+    Copy(EntryInfo),
     Delete(EntryInfo),
 }
 
@@ -54,14 +59,20 @@ pub fn LibraryPage() -> impl IntoView {
 
     let create = ServerAction::<CreateFolder>::new();
     let delete = ServerAction::<DeleteEntry>::new();
+    let rename = ServerAction::<RenameEntry>::new();
+    let transfer = ServerAction::<TransferEntry>::new();
     let uploads = expect_context::<Uploads>();
     let listing = Resource::new(
         move || {
             (
                 library_id(),
                 path(),
-                create.version().get(),
-                delete.version().get(),
+                [
+                    create.version().get(),
+                    delete.version().get(),
+                    rename.version().get(),
+                    transfer.version().get(),
+                ],
                 uploads.landed.get(),
             )
         },
@@ -81,7 +92,9 @@ pub fn LibraryPage() -> impl IntoView {
 
     Effect::new(move |_| {
         let succeeded = create.value().with(|value| matches!(value, Some(Ok(()))))
-            || delete.value().with(|value| matches!(value, Some(Ok(()))));
+            || delete.value().with(|value| matches!(value, Some(Ok(()))))
+            || rename.value().with(|value| matches!(value, Some(Ok(()))))
+            || transfer.value().with(|value| matches!(value, Some(Ok(_))));
         if succeeded {
             dialog.set(None);
         }
@@ -94,6 +107,8 @@ pub fn LibraryPage() -> impl IntoView {
     let open = move |next: Dialog| {
         create.value().set(None);
         delete.value().set(None);
+        rename.value().set(None);
+        transfer.value().set(None);
         dialog.set(Some(next));
     };
 
@@ -152,6 +167,29 @@ pub fn LibraryPage() -> impl IntoView {
                             <DialogButtons submit="Create" on_cancel=close pending=create.pending()/>
                         </ActionForm>
                     </Modal>
+                }
+                .into_any(),
+                Dialog::Rename(entry) => view! {
+                    <Modal title="Rename".to_owned() on_close=close>
+                        <ActionForm action=rename>
+                            <input type="hidden" name="library_id" value=id/>
+                            <input type="hidden" name="path" value=join_path(&path(), &entry.name)/>
+                            <label class="field">
+                                <span>"New name"</span>
+                                <input type="text" name="name" required autofocus value=entry.name.clone()/>
+                            </label>
+                            <ActionError value=rename.value()/>
+                            <DialogButtons submit="Rename" on_cancel=close pending=rename.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
+                Dialog::Move(entry) => view! {
+                    <TransferDialog verb="Move" action=transfer library_id=id folder=path() entry on_close=close/>
+                }
+                .into_any(),
+                Dialog::Copy(entry) => view! {
+                    <TransferDialog verb="Copy" action=transfer library_id=id folder=path() entry on_close=close/>
                 }
                 .into_any(),
                 Dialog::Delete(entry) => {
@@ -308,12 +346,16 @@ fn FolderView(
                                                     "Download"
                                                 </a>
                                                 <button type="button" class="row-action" title="Delete"
-                                                    on:click=move |event| {
-                                                        event.stop_propagation();
-                                                        open(Dialog::Delete(target.clone()));
+                                                    on:click={
+                                                        let target = target.clone();
+                                                        move |event| {
+                                                            event.stop_propagation();
+                                                            open(Dialog::Delete(target.clone()));
+                                                        }
                                                     }>
                                                     "Delete"
                                                 </button>
+                                                <RowMenu entry=target open/>
                                             </td>
                                             <td class="size-cell">{entry.size.map(format_size)}</td>
                                             <td class="time-cell" title=utc_date_time(entry.changed_at)>
@@ -349,10 +391,20 @@ fn FolderView(
                                 </dl>
                                 <div class="details-actions">
                                     <a class="button subtle" href=download download rel="external">"Download"</a>
-                                    <button type="button" class="button subtle"
-                                        on:click=move |_| open(Dialog::Delete(entry.clone()))>
-                                        "Delete"
-                                    </button>
+                                    {[
+                                        ("Rename", Dialog::Rename(entry.clone())),
+                                        ("Move", Dialog::Move(entry.clone())),
+                                        ("Copy", Dialog::Copy(entry.clone())),
+                                        ("Delete", Dialog::Delete(entry)),
+                                    ]
+                                    .into_iter()
+                                    .map(|(label, next)| view! {
+                                        <button type="button" class="button subtle"
+                                            on:click=move |_| open(next.clone())>
+                                            {label}
+                                        </button>
+                                    })
+                                    .collect_view()}
                                 </div>
                             </aside>
                         })
@@ -362,6 +414,155 @@ fn FolderView(
             .into_any()
         }}
     }
+}
+
+/// The "More" menu of a row: Rename, Move and Copy.
+#[component]
+fn RowMenu(
+    entry: EntryInfo,
+    open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let menu = NodeRef::<leptos::html::Details>::new();
+    let items = [
+        ("Rename", Dialog::Rename(entry.clone())),
+        ("Move", Dialog::Move(entry.clone())),
+        ("Copy", Dialog::Copy(entry)),
+    ];
+    view! {
+        <details class="row-menu" node_ref=menu on:click=|event| event.stop_propagation()>
+            <summary class="row-action" title="More">"More"</summary>
+            <div class="menu" role="menu">
+                {items
+                    .into_iter()
+                    .map(|(label, next)| view! {
+                        <button type="button" class="menu-item" role="menuitem"
+                            on:click=move |_| {
+                                if let Some(menu) = menu.get() {
+                                    menu.set_open(false);
+                                }
+                                open(next.clone());
+                            }>
+                            {label}
+                        </button>
+                    })
+                    .collect_view()}
+            </div>
+        </details>
+    }
+}
+
+/// The Move and Copy dialog: pick a folder of the library.
+#[component]
+fn TransferDialog(
+    verb: &'static str,
+    action: ServerAction<TransferEntry>,
+    library_id: String,
+    folder: String,
+    entry: EntryInfo,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let target = RwSignal::new(folder.clone());
+    let path = join_path(&folder, &entry.name);
+    view! {
+        <Modal title=format!("{verb} \"{}\"", entry.name) on_close>
+            <ActionForm action>
+                <input type="hidden" name="library_id" value=library_id.clone()/>
+                <input type="hidden" name="path" value=path/>
+                <input type="hidden" name="target" prop:value=move || target.get()/>
+                <input type="hidden" name="mode" value=verb.to_lowercase()/>
+                <p class="muted">"Choose the folder to " {verb.to_lowercase()} " it to:"</p>
+                <FolderPicker library_id selected=target/>
+                <ActionError value=action.value()/>
+                <DialogButtons submit=verb on_cancel=on_close pending=action.pending()/>
+            </ActionForm>
+        </Modal>
+    }
+}
+
+/// A library's folders as a tree that loads each level when it is opened;
+/// clicking a folder selects it.
+#[component]
+fn FolderPicker(library_id: String, selected: RwSignal<String>) -> impl IntoView {
+    view! {
+        <ul class="folder-tree" role="tree">
+            <FolderNode library_id name="(library root)".to_owned() path="/".to_owned() selected open=true/>
+        </ul>
+    }
+}
+
+#[component]
+fn FolderNode(
+    library_id: String,
+    name: String,
+    path: String,
+    selected: RwSignal<String>,
+    #[prop(default = false)] open: bool,
+) -> AnyView {
+    let expanded = RwSignal::new(open);
+    let place = StoredValue::new((library_id.clone(), path.clone()));
+    let children = {
+        let (library_id, path) = (library_id, path.clone());
+        Resource::new(
+            move || expanded.get(),
+            move |expanded| {
+                let (library_id, path) = (library_id.clone(), path.clone());
+                async move {
+                    if !expanded {
+                        return None;
+                    }
+                    list_folder(library_id, path).await.ok().map(|listing| {
+                        listing
+                            .entries
+                            .into_iter()
+                            .filter(|entry| entry.is_folder)
+                            .map(|entry| entry.name)
+                            .collect::<Vec<_>>()
+                    })
+                }
+            },
+        )
+    };
+    let is_selected = {
+        let path = path.clone();
+        move || selected.get() == path
+    };
+    let choose = { move |_| selected.set(path.clone()) };
+    view! {
+        <li role="treeitem" aria-expanded=move || expanded.get().to_string()>
+            <div class="tree-row" class:selected=is_selected>
+                <button type="button" class="tree-toggle" aria-label="Open or close"
+                    on:click=move |_| expanded.update(|value| *value = !*value)>
+                    {move || if expanded.get() { "▾" } else { "▸" }}
+                </button>
+                <button type="button" class="tree-name" on:click=choose>
+                    <FolderIcon/>
+                    {name}
+                </button>
+            </div>
+            <Show when=move || expanded.get()>
+                <Transition fallback=|| ()>
+                    {move || {
+                        let (library_id, path) = place.get_value();
+                        children.get().flatten().map(move |names| view! {
+                            <ul role="group">
+                                {names
+                                    .into_iter()
+                                    .map(|child| {
+                                        let child_path = join_path(&path, &child);
+                                        view! {
+                                            <FolderNode library_id=library_id.clone() name=child
+                                                path=child_path selected/>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </ul>
+                        })
+                    }}
+                </Transition>
+            </Show>
+        </li>
+    }
+    .into_any()
 }
 
 /// Where an entry of the folder `parent` downloads from: the file itself, or

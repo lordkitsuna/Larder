@@ -27,6 +27,15 @@ pub struct EntryRecord {
     pub size: Option<i64>,
 }
 
+/// What a move or copy does when the name is taken in the target folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnConflict {
+    /// Fail with [`TreeError::NameTaken`] (renaming).
+    Fail,
+    /// Use the first free "name (n).ext" (moving and copying).
+    Number,
+}
+
 /// Why a tree operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum TreeError {
@@ -38,12 +47,14 @@ pub enum TreeError {
     NotAFolder,
     #[error("an item with this name already exists here")]
     NameTaken,
-    #[error("the library's root folder cannot be deleted")]
+    #[error("this cannot be done to the library's root folder")]
     IsRoot,
     #[error("a folder with this name already exists here")]
     IsAFolder,
     #[error("some chunks of the file have not been uploaded to this library")]
     ChunksMissing,
+    #[error("a folder cannot be moved or copied into itself")]
+    IntoItself,
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }
@@ -184,6 +195,126 @@ impl Database {
             .collect())
     }
 
+    /// Moves the entry `node_id` into the folder `target`, renamed to `name`
+    /// if given: one row, however big a folder is. Returns the name it got.
+    pub async fn move_entry(
+        &self,
+        library_id: LibraryId,
+        node_id: NodeId,
+        target: NodeId,
+        name: Option<&EntryName>,
+        on_conflict: OnConflict,
+        author_id: UserId,
+    ) -> Result<EntryName, TreeError> {
+        let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        let source = source_entry(&mut transaction, library_id, node_id).await?;
+        check_target(&mut transaction, library_id, &source, target).await?;
+        let wanted = name.cloned().unwrap_or_else(|| source.name.clone());
+        if source.parent == target && wanted == source.name {
+            return Ok(wanted);
+        }
+        let description = if source.parent == target {
+            format!("Renamed \"{}\" to \"{wanted}\"", source.name)
+        } else {
+            format!("Moved \"{}\"", source.name)
+        };
+        let seq = begin_change(&mut transaction, library_id, author_id, &description).await?;
+        let name = free_name(
+            &mut transaction,
+            library_id,
+            target,
+            &wanted,
+            source.is_folder,
+            on_conflict,
+        )
+        .await?;
+        sqlx::query!(
+            "WITH old AS (
+                 SELECT * FROM entries WHERE library_id = $1 AND node_id = $2
+             ), history AS (
+                 INSERT INTO entry_history (library_id, node_id, parent_node_id, name, is_folder,
+                                            file_version_id, valid_from, valid_to)
+                 SELECT library_id, node_id, parent_node_id, name, is_folder, file_version_id,
+                        valid_from, $5
+                 FROM old
+             )
+             UPDATE entries SET parent_node_id = $3, name = $4, valid_from = $5
+             WHERE library_id = $1 AND node_id = $2",
+            library_id.get(),
+            node_id.get(),
+            target.get(),
+            name.as_str(),
+            seq,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await.map_err(DatabaseError::from)?;
+        Ok(name)
+    }
+
+    /// Copies the entry `node_id` with everything below it into the folder
+    /// `target` with one statement; copied files share their versions (no
+    /// content is copied). Returns the name it got and how many entries were
+    /// created.
+    pub async fn copy_entry(
+        &self,
+        library_id: LibraryId,
+        node_id: NodeId,
+        target: NodeId,
+        author_id: UserId,
+    ) -> Result<(EntryName, u64), TreeError> {
+        let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        let source = source_entry(&mut transaction, library_id, node_id).await?;
+        check_target(&mut transaction, library_id, &source, target).await?;
+        let seq = begin_change(
+            &mut transaction,
+            library_id,
+            author_id,
+            &format!("Copied \"{}\"", source.name),
+        )
+        .await?;
+        let name = free_name(
+            &mut transaction,
+            library_id,
+            target,
+            &source.name,
+            source.is_folder,
+            OnConflict::Number,
+        )
+        .await?;
+        // `mapped` is materialized, so each row draws its new id once and
+        // the self-join maps every old parent to its copy.
+        let copied = sqlx::query!(
+            "WITH RECURSIVE tree AS (
+                 SELECT node_id, parent_node_id, name, is_folder, file_version_id
+                 FROM entries WHERE library_id = $1 AND node_id = $2
+                 UNION ALL
+                 SELECT e.node_id, e.parent_node_id, e.name, e.is_folder, e.file_version_id
+                 FROM entries e JOIN tree t ON e.library_id = $1 AND e.parent_node_id = t.node_id
+                 WHERE t.is_folder
+             ), mapped AS MATERIALIZED (
+                 SELECT tree.*, nextval('node_ids') AS new_id FROM tree
+             )
+             INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,
+                                  file_version_id, valid_from)
+             SELECT $1, m.new_id,
+                    CASE WHEN m.node_id = $2 THEN $3::bigint ELSE p.new_id END,
+                    CASE WHEN m.node_id = $2 THEN $4::text ELSE m.name END,
+                    m.is_folder, m.file_version_id, $5
+             FROM mapped m LEFT JOIN mapped p ON p.node_id = m.parent_node_id",
+            library_id.get(),
+            node_id.get(),
+            target.get(),
+            name.as_str(),
+            seq,
+        )
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        transaction.commit().await.map_err(DatabaseError::from)?;
+        Ok((name, copied))
+    }
+
     /// Creates an empty folder `name` in the folder `parent`.
     pub async fn create_folder(
         &self,
@@ -276,4 +407,112 @@ impl Database {
         transaction.commit().await.map_err(DatabaseError::from)?;
         Ok(moved)
     }
+}
+
+/// The entry a move or copy starts from.
+struct Source {
+    node: NodeId,
+    name: EntryName,
+    is_folder: bool,
+    parent: NodeId,
+}
+
+async fn source_entry(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    node_id: NodeId,
+) -> Result<Source, TreeError> {
+    let row = sqlx::query!(
+        "SELECT name, is_folder, parent_node_id FROM entries
+         WHERE library_id = $1 AND node_id = $2",
+        library_id.get(),
+        node_id.get(),
+    )
+    .fetch_optional(connection)
+    .await?
+    .ok_or(TreeError::NotFound)?;
+    let parent = row.parent_node_id.ok_or(TreeError::IsRoot)?;
+    Ok(Source {
+        node: node_id,
+        // Stored names were valid when they were written.
+        name: row.name.parse().map_err(|_| TreeError::NotFound)?,
+        is_folder: row.is_folder,
+        parent: NodeId::new(parent),
+    })
+}
+
+/// `target` must be a live folder, and not `source` or a folder inside it.
+async fn check_target(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    source: &Source,
+    target: NodeId,
+) -> Result<(), TreeError> {
+    let row = sqlx::query!(
+        r#"WITH RECURSIVE up (node_id, parent_node_id) AS (
+               SELECT node_id, parent_node_id FROM entries
+               WHERE library_id = $1 AND node_id = $2
+               UNION ALL
+               SELECT e.node_id, e.parent_node_id
+               FROM entries e JOIN up ON e.library_id = $1 AND e.node_id = up.parent_node_id
+           )
+           SELECT t.is_folder,
+                  EXISTS (SELECT 1 FROM up WHERE up.node_id = $3) AS "inside!"
+           FROM entries t WHERE t.library_id = $1 AND t.node_id = $2"#,
+        library_id.get(),
+        target.get(),
+        source.node.get(),
+    )
+    .fetch_optional(connection)
+    .await?
+    .ok_or(TreeError::NotFound)?;
+    if !row.is_folder {
+        return Err(TreeError::NotAFolder);
+    }
+    if row.inside {
+        return Err(TreeError::IntoItself);
+    }
+    Ok(())
+}
+
+/// The name an entry called `wanted` gets in the folder `parent`: `wanted`
+/// itself if free, else per `on_conflict`. Runs after `begin_change`, whose
+/// library row lock keeps other changes from taking the name meanwhile.
+async fn free_name(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    parent: NodeId,
+    wanted: &EntryName,
+    is_folder: bool,
+    on_conflict: OnConflict,
+) -> Result<EntryName, TreeError> {
+    // Every numbered form starts with the part before the number.
+    let stem = wanted.numbered(1, is_folder);
+    let stem = stem
+        .as_str()
+        .split(" (1)")
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let taken: std::collections::HashSet<String> = sqlx::query_scalar!(
+        "SELECT name FROM entries
+         WHERE library_id = $1 AND parent_node_id = $2 AND starts_with(name, $3)",
+        library_id.get(),
+        parent.get(),
+        stem,
+    )
+    .fetch_all(connection)
+    .await?
+    .into_iter()
+    .collect();
+    if !taken.contains(wanted.as_str()) {
+        return Ok(wanted.clone());
+    }
+    if on_conflict == OnConflict::Fail {
+        return Err(TreeError::NameTaken);
+    }
+    (1..=u32::MAX)
+        .map(|n| wanted.numbered(n, is_folder))
+        .find(|candidate| !taken.contains(candidate.as_str()))
+        .ok_or(TreeError::NameTaken)
 }

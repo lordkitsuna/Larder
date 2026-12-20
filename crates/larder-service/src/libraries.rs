@@ -5,11 +5,13 @@ use larder_core::EntryName;
 use larder_core::EntryPath;
 use larder_core::InvalidName;
 use larder_core::LibraryId;
+use larder_core::NodeId;
 use larder_db::Database;
 use larder_db::DatabaseError;
 use larder_db::EntryRecord;
 use larder_db::LibraryError;
 use larder_db::LibraryRecord;
+use larder_db::OnConflict;
 use larder_db::TreeError;
 use larder_db::UserRecord;
 
@@ -30,12 +32,14 @@ pub enum FilesError {
     LibraryNameTaken,
     #[error("an item with this name already exists here")]
     NameTaken,
-    #[error("the library's root folder cannot be deleted")]
+    #[error("this cannot be done to the library's root folder")]
     IsRoot,
     #[error("a folder with this name already exists here")]
     IsAFolder,
     #[error("some chunks of the file have not been uploaded to this library")]
     ChunksMissing,
+    #[error("a folder cannot be moved or copied into itself")]
+    IntoItself,
     #[error("a chunk must be between 1 byte and 16 MiB")]
     ChunkSize,
     #[error("the chunk's content does not match its id")]
@@ -68,6 +72,7 @@ impl From<TreeError> for FilesError {
             TreeError::IsRoot => Self::IsRoot,
             TreeError::IsAFolder => Self::IsAFolder,
             TreeError::ChunksMissing => Self::ChunksMissing,
+            TreeError::IntoItself => Self::IntoItself,
             TreeError::Database(error) => Self::Database(error),
         }
     }
@@ -161,6 +166,84 @@ pub async fn create_folder(
         .create_folder(id, parent.node_id, name, user.id)
         .await?;
     Ok(())
+}
+
+/// Renames the entry at `path` to `name`; fails if the name is taken.
+pub async fn rename_path(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    name: &EntryName,
+) -> Result<(), FilesError> {
+    let (entry, parent) = entry_and_parent(database, user, id, path).await?;
+    database
+        .move_entry(id, entry, parent, Some(name), OnConflict::Fail, user.id)
+        .await?;
+    Ok(())
+}
+
+/// Moves the entry at `path` into the folder `target`; a taken name becomes
+/// "name (1).ext". Returns the name it got.
+pub async fn move_path(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    target: &EntryPath,
+) -> Result<EntryName, FilesError> {
+    let (entry, _) = entry_and_parent(database, user, id, path).await?;
+    let target = folder_node(database, id, target).await?;
+    Ok(database
+        .move_entry(id, entry, target, None, OnConflict::Number, user.id)
+        .await?)
+}
+
+/// Copies the entry at `path` with everything in it into the folder `target`;
+/// a taken name becomes "name (1).ext". Returns the name it got.
+pub async fn copy_path(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    target: &EntryPath,
+) -> Result<EntryName, FilesError> {
+    let (entry, _) = entry_and_parent(database, user, id, path).await?;
+    let target = folder_node(database, id, target).await?;
+    let (name, _) = database.copy_entry(id, entry, target, user.id).await?;
+    Ok(name)
+}
+
+/// The node of the entry at `path` and of its folder, after the access check.
+async fn entry_and_parent(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<(NodeId, NodeId), FilesError> {
+    let (parent_path, _) = path.split_last().ok_or(FilesError::IsRoot)?;
+    library(database, user, id).await?;
+    let entry = database
+        .resolve_path(id, path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    let parent = folder_node(database, id, &parent_path).await?;
+    Ok((entry.node_id, parent))
+}
+
+async fn folder_node(
+    database: &Database,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<NodeId, FilesError> {
+    let folder = database
+        .resolve_path(id, path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    if !folder.is_folder {
+        return Err(FilesError::NotAFolder);
+    }
+    Ok(folder.node_id)
 }
 
 /// Makes sure a folder exists at `path`, creating it and any missing folders

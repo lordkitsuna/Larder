@@ -197,3 +197,52 @@ pub async fn delete_entry(library_id: String, path: String) -> Result<(), Server
     .map(|_| ())
     .map_err(server::files_error)
 }
+
+/// Renames a file or folder in its folder.
+#[server(endpoint = "rename_entry")]
+pub async fn rename_entry(
+    library_id: String,
+    path: String,
+    name: String,
+) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let name: larder_core::EntryName = name
+        .trim()
+        .parse()
+        .map_err(|error| server::files_error(larder_service::FilesError::InvalidName(error)))?;
+    larder_service::rename_path(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        &server::entry_path(&path)?,
+        &name,
+    )
+    .await
+    .map_err(server::files_error)
+}
+
+/// Moves (`mode` "move") or copies (`mode` "copy") a file or folder into the
+/// folder `target`; returns the name it got there ("name (1).ext" if the
+/// name was taken).
+#[server(endpoint = "transfer_entry")]
+pub async fn transfer_entry(
+    library_id: String,
+    path: String,
+    target: String,
+    mode: String,
+) -> Result<String, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let (id, path, target) = (
+        server::library_id(&library_id)?,
+        server::entry_path(&path)?,
+        server::entry_path(&target)?,
+    );
+    let result = match mode.as_str() {
+        "move" => larder_service::move_path(&services.database, &user, id, &path, &target).await,
+        "copy" => larder_service::copy_path(&services.database, &user, id, &path, &target).await,
+        _ => return Err(ServerFnError::new("Unknown operation.")),
+    };
+    result
+        .map(|name| name.to_string())
+        .map_err(server::files_error)
+}

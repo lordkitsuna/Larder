@@ -20,6 +20,7 @@ pub use files::VersionChunk;
 pub use libraries::LibraryError;
 pub use libraries::LibraryRecord;
 pub use tree::EntryRecord;
+pub use tree::OnConflict;
 pub use tree::TreeError;
 pub use users::CreateUserError;
 pub use users::UserRecord;
