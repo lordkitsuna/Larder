@@ -8,8 +8,11 @@ use crate::files_api::CreateLibrary;
 use crate::files_api::DeleteLibrary;
 use crate::files_api::LibraryInfo;
 use crate::files_api::RenameLibrary;
+use crate::files_api::SetLibraryHistory;
+use crate::files_api::library_settings;
 use crate::files_api::list_libraries;
 use crate::format::folder_href;
+use crate::format::format_size;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
 use crate::icons::LibraryIcon;
@@ -21,6 +24,7 @@ enum Dialog {
     Create,
     Rename(LibraryInfo),
     Delete(LibraryInfo),
+    History(LibraryInfo),
 }
 
 /// The start page.
@@ -29,12 +33,14 @@ pub fn LibrariesPage() -> impl IntoView {
     let create = ServerAction::<CreateLibrary>::new();
     let rename = ServerAction::<RenameLibrary>::new();
     let delete = ServerAction::<DeleteLibrary>::new();
+    let set_history = ServerAction::<SetLibraryHistory>::new();
     let libraries = Resource::new(
         move || {
             (
                 create.version().get(),
                 rename.version().get(),
                 delete.version().get(),
+                set_history.version().get(),
             )
         },
         |_| list_libraries(),
@@ -46,7 +52,10 @@ pub fn LibrariesPage() -> impl IntoView {
     Effect::new(move |_| {
         let succeeded = create.value().with(|value| matches!(value, Some(Ok(_))))
             || rename.value().with(|value| matches!(value, Some(Ok(()))))
-            || delete.value().with(|value| matches!(value, Some(Ok(()))));
+            || delete.value().with(|value| matches!(value, Some(Ok(()))))
+            || set_history
+                .value()
+                .with(|value| matches!(value, Some(Ok(()))));
         if succeeded {
             dialog.set(None);
         }
@@ -55,6 +64,7 @@ pub fn LibrariesPage() -> impl IntoView {
         create.value().set(None);
         rename.value().set(None);
         delete.value().set(None);
+        set_history.value().set(None);
         dialog.set(Some(next));
     };
 
@@ -106,6 +116,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                                 };
                                                 let rename_target = library.clone();
                                                 let delete_target = library.clone();
+                                                let history_target = library.clone();
                                                 view! {
                                                     <tr
                                                         class:selected=is_selected
@@ -140,6 +151,17 @@ pub fn LibrariesPage() -> impl IntoView {
                                                             >
                                                                 "Delete"
                                                             </button>
+                                                            <button
+                                                                type="button"
+                                                                class="row-action"
+                                                                title="History settings"
+                                                                on:click=move |event| {
+                                                                    event.stop_propagation();
+                                                                    open(Dialog::History(history_target.clone()));
+                                                                }
+                                                            >
+                                                                "Settings"
+                                                            </button>
                                                         </td>
                                                         <td class="time-cell" title=utc_date_time(library.updated_at)>
                                                             {relative_time(now, library.updated_at)}
@@ -155,6 +177,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                     let library = details.iter().find(|library| library.id == id)?.clone();
                                     let rename_target = library.clone();
                                     let delete_target = library.clone();
+                                    let history_target = library.clone();
                                     Some(view! {
                                         <aside class="details-panel" aria-label="Details">
                                             <div class="details-header">
@@ -175,6 +198,10 @@ pub fn LibrariesPage() -> impl IntoView {
                                                 <button type="button" class="button subtle"
                                                     on:click=move |_| open(Dialog::Delete(delete_target.clone()))>
                                                     "Delete"
+                                                </button>
+                                                <button type="button" class="button subtle"
+                                                    on:click=move |_| open(Dialog::History(history_target.clone()))>
+                                                    "History settings"
                                                 </button>
                                             </div>
                                         </aside>
@@ -228,8 +255,62 @@ pub fn LibrariesPage() -> impl IntoView {
                     </Modal>
                 }
                 .into_any(),
+                Dialog::History(library) => view! {
+                    <HistoryDialog library action=set_history on_close=close/>
+                }
+                .into_any(),
             }
         })}
+    }
+}
+
+/// How long the library keeps history, and the space it takes (D-027).
+#[component]
+fn HistoryDialog(
+    library: LibraryInfo,
+    action: ServerAction<SetLibraryHistory>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let id = library.id.clone();
+    let settings = Resource::new(move || id.clone(), library_settings);
+    let keep_all = library.history_days.is_none();
+    view! {
+        <Modal title="History Settings".to_owned() on_close=on_close>
+            <ActionForm action>
+                <input type="hidden" name="id" value=library.id.clone()/>
+                <p>"How long " <strong>{library.name.clone()}</strong> " keeps earlier versions and deleted items:"</p>
+                <label class="choice">
+                    <input type="radio" name="keep" value="year" checked=!keep_all/>
+                    <span>
+                        "One year"
+                        <span class="choice-note">
+                            "Earlier versions and snapshots for a year (the version before the current one always), deleted items for 30 days."
+                        </span>
+                    </span>
+                </label>
+                <label class="choice">
+                    <input type="radio" name="keep" value="all" checked=keep_all/>
+                    <span>
+                        "Keep everything"
+                        <span class="choice-note">"Every version, snapshot and deleted item, until the library is deleted."</span>
+                    </span>
+                </label>
+                <Transition fallback=|| view! { <p class="muted space-used">"Measuring space…"</p> }>
+                    {move || settings.get().map(|result| match result {
+                        Ok(settings) => view! {
+                            <p class="muted space-used">
+                                "Space used: " {format_size(settings.current_bytes)} " by current files, "
+                                {format_size(settings.history_bytes)} " more by history."
+                            </p>
+                        }
+                        .into_any(),
+                        Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                    })}
+                </Transition>
+                <ActionError value=action.value()/>
+                <DialogButtons submit="Save" on_cancel=on_close pending=action.pending()/>
+            </ActionForm>
+        </Modal>
     }
 }
 

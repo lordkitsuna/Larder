@@ -45,6 +45,7 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
         items,
     } = trash;
     let library_id = StoredValue::new(library.id.clone());
+    let keep_all = library.history_days.is_none();
     let outcome = move || {
         restore.value().get().map(|result| match result {
             Ok(path) => {
@@ -72,6 +73,13 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
             </nav>
         </div>
         {outcome}
+        <p class="muted trash-note">
+            {if keep_all {
+                "This library keeps deleted items until it is deleted."
+            } else {
+                "Deleted items can be restored for 30 days."
+            }}
+        </p>
         {if items.is_empty() {
             view! {
                 <div class="empty-state">
@@ -81,7 +89,6 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
             .into_any()
         } else {
             view! {
-                <p class="muted trash-note">"Deleted items can be restored for 30 days."</p>
                 <table class="item-table trash-table">
                     <thead>
                         <tr>

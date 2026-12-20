@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, owner_id, name, head_seq, root_node_id,\n                      extract(epoch FROM updated_at)::bigint AS \"updated_at!\"\n               FROM libraries WHERE owner_id = $1 AND deleted_at IS NULL\n               ORDER BY name",
+  "query": "SELECT id, owner_id, name, head_seq, root_node_id, history_days,\n                      extract(epoch FROM updated_at)::bigint AS \"updated_at!\"\n               FROM libraries WHERE owner_id = $1 AND deleted_at IS NULL\n               ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "history_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "history_days"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -76,8 +87,9 @@
       false,
       false,
       false,
+      true,
       null
     ]
   },
-  "hash": "3bc5d4582908a75abd0ef143857f748d9f219d5455c848c7ebd34e7cb03e7ad3"
+  "hash": "154d6dce01803013047850d55130c408d6120044f86811bcad94bea04cd16390"
 }

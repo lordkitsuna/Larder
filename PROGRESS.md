@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-5 and steps 6.1-6.4 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-6 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -21,15 +21,14 @@ startup, and opens the chunk store in `data_dir`. What works:
   from it, restore an entry or the whole library (D-025).
 - Chunks are stored zstd-compressed when that saves space (D-026).
 - Retention: the trash keeps 30 days, history a year (the previous version
-  always), or everything per library; an hourly job prunes, then deletes
-  unused file versions, chunks and chunk files (D-027).
+  always), or everything per library, chosen in History settings with the
+  space history takes; an hourly job prunes, then deletes unused file
+  versions, chunks and chunk files (D-027).
 
 Decisions: docs/DECISIONS.md D-001 to D-027.
 
 ## Next
-Step 6.5, the rest (PLAN.md "6.5"), committed to `main`: the library history
-setting in the UI (1 year or unlimited, `set_history_days`) with the space
-the library and its history take (`chunks.stored_size`, falling back to
-`size`), and the trash and history notes following the setting. Deletes
-stay synchronous: 100,101 entries take under a second (D-021). Then phase 7
-(encrypted libraries).
+Phase 7, previews (PLAN.md "Phase 7"): first break it into steps in PLAN.md
+(each one commit on `main`), then build them: image, text, Markdown, PDF,
+audio and video viewers, and thumbnails generated on demand and cached (not
+for encrypted libraries).

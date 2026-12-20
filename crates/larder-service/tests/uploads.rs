@@ -1004,6 +1004,15 @@ async fn gc_deletes_what_nothing_uses(pool: PgPool) {
             .await
             .expect("deleting works");
     }
+    // a.bin's chunk is still used by c.bin; b.bin's is only in history.
+    let (current, history) = larder_service::library_space(&database, &alice, id)
+        .await
+        .expect("the space is measured");
+    assert_eq!(history, 200_000, "b.bin's chunk, stored raw");
+    assert!(
+        current > 300_000 && current < 400_000,
+        "shared once, text compressed: {current}"
+    );
     larder_service::delete_library(&database, &alice, gone)
         .await
         .expect("the library can be deleted");

@@ -916,3 +916,26 @@ tr.checked {
   margin: 12px 0;
   text-align: center;
 }
+
+/* Library history settings. */
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 10px 0;
+  cursor: pointer;
+}
+
+.choice input {
+  margin-top: 3px;
+}
+
+.choice-note {
+  display: block;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.space-used {
+  margin: 14px 0 0;
+}

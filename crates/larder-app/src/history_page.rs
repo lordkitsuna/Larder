@@ -69,7 +69,13 @@ fn HistoryView(history: FileVersions, restore: ServerAction<RestoreFileVersion>)
             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
         </div>
         {outcome}
-        <p class="muted trash-note">"Earlier versions are kept for a year; the one before the current version is always kept."</p>
+        <p class="muted trash-note">
+            {if library.history_days.is_none() {
+                "This library keeps every version."
+            } else {
+                "Earlier versions are kept for a year; the one before the current version is always kept."
+            }}
+        </p>
         <table class="item-table history-table">
             <thead>
                 <tr>

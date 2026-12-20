@@ -701,4 +701,12 @@ Carries out D-022.
   that names chunks the client was told were present, and that a sweep
   removed meanwhile, fails cleanly (foreign key and library check): the
   client uploads again.
+- **UI**: "History settings" in the library's details panel (and a row
+  action) chooses one year or keep everything, and shows the space the
+  library's chunk files take: what current files use and what only history
+  uses, each chunk counted once, at its stored size (`stored_size`, else the
+  plain size for chunks from before 6.5). The trash, file history and
+  library history pages say what the library keeps.
+- **Big deletes stay synchronous**: deleting 100,101 entries takes under a
+  second (D-021), so the planned background delete was not needed.
 

@@ -941,6 +941,55 @@ async fn library_snapshots() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn library_history_settings() {
+    let harness = Harness::start("settings").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    wait_until(page, "document.querySelector('.empty-state') !== null").await;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Files").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // One year by default; switch to keeping everything.
+    click(page, ".item-table tbody tr .time-cell").await;
+    click_text(page, ".details-actions button", "History settings").await;
+    wait_until(page, "document.querySelector('.space-used') !== null && document.querySelector('.space-used').innerText.startsWith('Space used')").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[value=year]').checked",
+    )
+    .await;
+    screenshot(page, "history-settings").await;
+    click(page, ".modal input[value=all]").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click(page, ".item-table tbody tr .time-cell").await;
+    click_text(page, ".details-actions button", "History settings").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[value=all]').checked",
+    )
+    .await;
+    click(page, ".modal-close").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+
+    // The trash says so.
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, ".pane-title .toolbar a", "Trash").await;
+    wait_for_text(
+        page,
+        ".trash-note",
+        "This library keeps deleted items until it is deleted.",
+    )
+    .await;
+    harness.finish().await;
+}
+
 /// Ticks the checkbox of the row named `name`.
 async fn check_row(page: &Page, name: &str) {
     page.evaluate(format!(

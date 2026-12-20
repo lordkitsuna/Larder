@@ -516,6 +516,17 @@ pub async fn restore_library(
     Ok(database.restore_library(id, seq, user.id).await?)
 }
 
+/// Bytes a library of `user` takes in the store: (current files, history
+/// only).
+pub async fn library_space(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<(i64, i64), FilesError> {
+    library(database, user, id).await?;
+    Ok(database.library_space(id).await?)
+}
+
 /// Sets how many days a library of `user` keeps history: `None` keeps
 /// everything, deleted entries too; otherwise at least [`TRASH_DAYS`].
 pub async fn set_history_days(

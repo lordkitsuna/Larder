@@ -11,6 +11,8 @@ pub struct LibraryInfo {
     pub name: String,
     /// Seconds since 1970.
     pub updated_at: i64,
+    /// Days history is kept; `None` keeps everything.
+    pub history_days: Option<i32>,
 }
 
 /// A file or folder in a listing.
@@ -62,6 +64,7 @@ mod server {
             id: library.id.to_string(),
             name: library.name.to_string(),
             updated_at: library.updated_at,
+            history_days: library.history_days,
         }
     }
 
@@ -596,4 +599,47 @@ pub async fn restore_library(library_id: String, at: i64) -> Result<bool, Server
     )
     .await
     .map_err(server::files_error)
+}
+
+/// A library's history setting and the space it takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorySettings {
+    pub library: LibraryInfo,
+    /// Bytes the current files take in the store.
+    pub current_bytes: i64,
+    /// Bytes only earlier versions and deleted files take.
+    pub history_bytes: i64,
+}
+
+/// The history setting and space of one of the signed-in user's libraries.
+#[server(endpoint = "library_settings")]
+pub async fn library_settings(id: String) -> Result<HistorySettings, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&id)?;
+    let library = larder_service::library(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    let (current_bytes, history_bytes) =
+        larder_service::library_space(&services.database, &user, id)
+            .await
+            .map_err(server::files_error)?;
+    Ok(HistorySettings {
+        library: server::library_info(&library),
+        current_bytes,
+        history_bytes,
+    })
+}
+
+/// Sets how long a library keeps history: `keep` is `year` or `all`.
+#[server(endpoint = "set_library_history")]
+pub async fn set_library_history(id: String, keep: String) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let days = match keep.as_str() {
+        "year" => Some(365),
+        "all" => None,
+        _ => return Err(ServerFnError::new("Choose how long to keep history.")),
+    };
+    larder_service::set_history_days(&services.database, &user, server::library_id(&id)?, days)
+        .await
+        .map_err(server::files_error)
 }

@@ -327,3 +327,19 @@ Tests:
   under its row is written back when uploaded again;
 - the 100,101-entry purge now also runs the sweep (0.9 s).
 
+## 6.5c History settings in the UI (2026-12-20)
+`LibraryRecord` and the app's `LibraryInfo` carry `history_days`.
+`Database::library_space` and the service's `library_space` measure the
+chunk files a library's current files and its history use. The app has the
+`library_settings` and `set_library_history` server functions and a History
+Settings dialog on the libraries page (details panel and row action). The
+trash note shows even when the trash is empty, and the trash, file history
+and library history pages follow the setting. Phase 6 is done; deletes
+stayed synchronous (measured fast enough).
+
+Tests:
+- DB: the GC test checks the space split (a shared chunk counted once in
+  current files, a deleted file's chunk in history);
+- e2e: the dialog opens with one year chosen and the space measured,
+  switching to keep everything sticks, and the trash says so.
+

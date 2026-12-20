@@ -127,6 +127,36 @@ impl Database {
         })
     }
 
+    /// Bytes the library's chunk files take: those its current files use,
+    /// and those only its history uses. A chunk counts once per library
+    /// however many versions use it; chunks recorded before sizes were
+    /// stored count at their plain size.
+    pub async fn library_space(&self, library_id: LibraryId) -> Result<(i64, i64), DatabaseError> {
+        let row = sqlx::query!(
+            r#"WITH live AS (
+                   SELECT DISTINCT f.chunk_id FROM entries e
+                   JOIN file_version_chunks f ON f.file_version_id = e.file_version_id
+                   WHERE e.library_id = $1
+               ), every AS (
+                   SELECT DISTINCT f.chunk_id FROM (
+                       SELECT file_version_id FROM entries WHERE library_id = $1
+                       UNION
+                       SELECT file_version_id FROM entry_history WHERE library_id = $1
+                   ) v
+                   JOIN file_version_chunks f ON f.file_version_id = v.file_version_id
+               )
+               SELECT
+                   (SELECT COALESCE(sum(COALESCE(c.stored_size, c.size)), 0)::bigint
+                    FROM live JOIN chunks c ON c.id = live.chunk_id) AS "current!",
+                   (SELECT COALESCE(sum(COALESCE(c.stored_size, c.size)), 0)::bigint
+                    FROM every JOIN chunks c ON c.id = every.chunk_id) AS "total!""#,
+            library_id.get(),
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok((row.current, row.total - row.current))
+    }
+
     /// Sets how many days the library keeps history (`None`: everything).
     pub async fn set_history_days(
         &self,

@@ -92,7 +92,12 @@ fn ChangesView(changes: LibraryChanges) -> impl IntoView {
         </div>
         <p class="muted trash-note">
             "Every change to the library. View a snapshot to see the library as it was after it, "
-            "and to restore files, folders or the whole library from it."
+            "and to restore files, folders or the whole library from it. "
+            {if library.history_days.is_none() {
+                "This library keeps all of its history."
+            } else {
+                "Snapshots go back a year; files deleted more than 30 days ago are not in them."
+            }}
         </p>
         <table class="item-table changes-table">
             <thead>

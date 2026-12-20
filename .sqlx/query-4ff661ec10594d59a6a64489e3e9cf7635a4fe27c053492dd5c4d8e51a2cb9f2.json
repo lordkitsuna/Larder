@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH live AS (\n                   SELECT DISTINCT f.chunk_id FROM entries e\n                   JOIN file_version_chunks f ON f.file_version_id = e.file_version_id\n                   WHERE e.library_id = $1\n               ), every AS (\n                   SELECT DISTINCT f.chunk_id FROM (\n                       SELECT file_version_id FROM entries WHERE library_id = $1\n                       UNION\n                       SELECT file_version_id FROM entry_history WHERE library_id = $1\n                   ) v\n                   JOIN file_version_chunks f ON f.file_version_id = v.file_version_id\n               )\n               SELECT\n                   (SELECT COALESCE(sum(COALESCE(c.stored_size, c.size)), 0)::bigint\n                    FROM live JOIN chunks c ON c.id = live.chunk_id) AS \"current!\",\n                   (SELECT COALESCE(sum(COALESCE(c.stored_size, c.size)), 0)::bigint\n                    FROM every JOIN chunks c ON c.id = every.chunk_id) AS \"total!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "current!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "4ff661ec10594d59a6a64489e3e9cf7635a4fe27c053492dd5c4d8e51a2cb9f2"
+}

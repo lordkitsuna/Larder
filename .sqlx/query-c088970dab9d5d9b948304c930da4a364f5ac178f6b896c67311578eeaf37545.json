@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO libraries (owner_id, name, head_seq, root_node_id)\n               VALUES ($1, $2, 1, nextval('node_ids'))\n               RETURNING id, root_node_id, extract(epoch FROM updated_at)::bigint AS \"updated_at!\"",
+  "query": "INSERT INTO libraries (owner_id, name, head_seq, root_node_id)\n               VALUES ($1, $2, 1, nextval('node_ids'))\n               RETURNING id, root_node_id, history_days,\n                         extract(epoch FROM updated_at)::bigint AS \"updated_at!\"",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "history_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "history_days"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -41,8 +52,9 @@
     "nullable": [
       false,
       false,
+      true,
       null
     ]
   },
-  "hash": "e792b19eadfa9ed7d483d0520f7ef67bfd2bf9d51ca8acfa892cc62feb156586"
+  "hash": "c088970dab9d5d9b948304c930da4a364f5ac178f6b896c67311578eeaf37545"
 }

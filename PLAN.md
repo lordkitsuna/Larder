@@ -111,7 +111,7 @@ zstd per chunk, kept only when it saves enough space; a header flag in the
 chunk file (D-012), so old chunks stay readable. Measure that uploads and
 downloads keep their speed, and the saving on text.
 
-### 6.5 Retention, jobs and GC (in progress: retention, the job loop and GC done, D-027)
+### 6.5 Retention, jobs and GC (done, D-027)
 A background job runner in the server. Jobs: trash purge after 30 days,
 history pruning by the D-022 rules, the GC sweep of unreferenced versions
 and chunks (D-005; versions are shared by copies, D-020), and deletes of

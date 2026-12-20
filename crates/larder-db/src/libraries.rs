@@ -20,6 +20,8 @@ pub struct LibraryRecord {
     pub root_node_id: NodeId,
     /// Last change to the library's tree or name, in seconds since 1970.
     pub updated_at: i64,
+    /// Days history is kept; `None` keeps everything (D-027).
+    pub history_days: Option<i32>,
 }
 
 /// Why a library operation failed.
@@ -51,6 +53,7 @@ fn library_record(
     head_seq: i64,
     root_node_id: i64,
     updated_at: i64,
+    history_days: Option<i32>,
 ) -> LibraryRecord {
     LibraryRecord {
         id: LibraryId::new(id),
@@ -61,6 +64,7 @@ fn library_record(
         head_seq,
         root_node_id: NodeId::new(root_node_id),
         updated_at,
+        history_days,
     }
 }
 
@@ -76,7 +80,8 @@ impl Database {
         let row = sqlx::query!(
             r#"INSERT INTO libraries (owner_id, name, head_seq, root_node_id)
                VALUES ($1, $2, 1, nextval('node_ids'))
-               RETURNING id, root_node_id, extract(epoch FROM updated_at)::bigint AS "updated_at!""#,
+               RETURNING id, root_node_id, history_days,
+                         extract(epoch FROM updated_at)::bigint AS "updated_at!""#,
             owner_id.get(),
             name.as_str(),
         )
@@ -106,13 +111,14 @@ impl Database {
             1,
             row.root_node_id,
             row.updated_at,
+            row.history_days,
         ))
     }
 
     /// A live library by id.
     pub async fn library(&self, id: LibraryId) -> Result<Option<LibraryRecord>, DatabaseError> {
         let row = sqlx::query!(
-            r#"SELECT id, owner_id, name, head_seq, root_node_id,
+            r#"SELECT id, owner_id, name, head_seq, root_node_id, history_days,
                       extract(epoch FROM updated_at)::bigint AS "updated_at!"
                FROM libraries WHERE id = $1 AND deleted_at IS NULL"#,
             id.get(),
@@ -127,6 +133,7 @@ impl Database {
                 row.head_seq,
                 row.root_node_id,
                 row.updated_at,
+                row.history_days,
             )
         }))
     }
@@ -137,7 +144,7 @@ impl Database {
         owner_id: UserId,
     ) -> Result<Vec<LibraryRecord>, DatabaseError> {
         let rows = sqlx::query!(
-            r#"SELECT id, owner_id, name, head_seq, root_node_id,
+            r#"SELECT id, owner_id, name, head_seq, root_node_id, history_days,
                       extract(epoch FROM updated_at)::bigint AS "updated_at!"
                FROM libraries WHERE owner_id = $1 AND deleted_at IS NULL
                ORDER BY name"#,
@@ -155,6 +162,7 @@ impl Database {
                     row.head_seq,
                     row.root_node_id,
                     row.updated_at,
+                    row.history_days,
                 )
             })
             .collect())

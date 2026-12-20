@@ -52,6 +52,7 @@ pub use libraries::delete_paths;
 pub use libraries::ensure_folder;
 pub use libraries::file_history;
 pub use libraries::library;
+pub use libraries::library_space;
 pub use libraries::list_changes;
 pub use libraries::list_folder;
 pub use libraries::list_folder_at;
