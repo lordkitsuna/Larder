@@ -1,3 +1,11 @@
-//! The on-disk chunk store: atomic writes, reads, range reads and the GC sweep.
-//!
-//! Empty until its step in PLAN.md (step 1.3).
+//! The on-disk chunk store: content-addressed chunk files, written durably in
+//! batches (D-005, D-013), read whole or by range, listed and removed for
+//! garbage collection.
+
+mod chunk_store;
+
+pub use chunk_store::ChunkBatch;
+pub use chunk_store::ChunkStore;
+pub use chunk_store::StoreOptions;
+pub use chunk_store::SyncMode;
+pub use chunk_store::WriteOutcome;

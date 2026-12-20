@@ -65,23 +65,26 @@ latency to every listing; GC has to walk every reachable commit and object.
   are queries.
 
 ## D-004 Content: content-defined chunks, BLAKE3, files on disk (user decision 2026-12-19)
-- FastCDC with large chunks (start at min 1 MiB / avg 4 MiB / max 16 MiB; tune
-  with the step 1.3 benchmarks). Chunk id = BLAKE3 of the plaintext (unencrypted
+- FastCDC 2020 (normalization level 1) with min 1 MiB / avg 4 MiB / max 16 MiB,
+  kept after the step 1.3 benchmarks (D-013); these are fastcdc 5.0's upper limits.
+  Changing them changes every boundary: treat it as a data-format change. Chunk id = BLAKE3 of the plaintext (unencrypted
   libraries) or keyed BLAKE3 with the library key (encrypted libraries).
 - A file smaller than the minimum chunk is a single chunk, so small files behave
   like whole-file blobs.
 - Hashing happens in one pass while streaming; nothing is written twice.
 - No compression in v1: most large files are already compressed, and zlib was part of
   Seafile's cost. Can be added per chunk later with a header flag.
-- Layout: `<data>/chunks/<2 hex>/<2 hex>/<64 hex>`.
+- Layout: `<data>/chunks/<2 hex>/<64 hex>` (one folder level, D-013).
 - Rejected: whole-file blobs (a 1-byte edit to a 10 GB file stores 10 GB again;
   encryption needs chunk framing anyway). Deferred: pack files as a second backend
   if millions of small files become a problem.
 
 ## D-005 Durability ordering and garbage collection
-- A chunk is written to a temp file in the same filesystem, fsynced, renamed into
-  place, and its directory fsynced before the database transaction that references it
-  commits. A crash can leave unreferenced chunks, never dangling references.
+- A chunk is written to a temp file in the same filesystem, made durable, renamed
+  into place, and the rename made durable before the database transaction that
+  references it commits (batched since step 1.3, D-013). A file under `chunks/`
+  always holds complete data. A crash can leave unreferenced chunks, never
+  dangling references.
 - GC is a sweep: chunks not referenced by any retained file version and older than a
   grace period (covers in-flight uploads) are deleted. No reference-count columns,
   which would make shared chunks a write hotspot.
@@ -181,3 +184,47 @@ Gotchas:
   the volume at `/var/lib/postgresql` (as `dev-db.sh` does), not at `.../data`.
 - The first `#[sqlx::test]` run on a fresh server took 35 s (it sets up its
   `_sqlx_test` bookkeeping schema); later runs take under a second.
+
+## D-013 Chunk store write path, from the step 1.3 benchmarks (2026-12-19)
+Measured with `store_bench` (4 GiB of incompressible data, 10,000 × 16 KiB files)
+on the owner's machine: NVMe = xfs root (Samsung MZVLV256, 88 % full), SATA =
+bcachefs over three SATA SSDs (`/mnt`, 91 % full). Both disks sustain only about
+100-120 MiB/s for one plain file with one fsync, so ratios matter more than
+absolute numbers.
+
+| What | NVMe | SATA |
+|---|---|---|
+| plain file write + one fsync | 117 MiB/s | 99 MiB/s |
+| plain file read, cold | 1229 MiB/s | 950 MiB/s |
+| large: commit per chunk (2 flushes per chunk) | 41 MiB/s | 40 MiB/s |
+| large: one batch per file, `syncfs` | **68 MiB/s** | - |
+| large: one batch per file, fsync per file | 42 MiB/s | - |
+| large: read chunks back, cold | 704 MiB/s | 581 MiB/s |
+| small: commit per file | 79 files/s | 99 files/s |
+| small: batches of 1000, fsync per file | 112 files/s | 160 files/s |
+| small: batches of 1000, `syncfs` | **2429 files/s** | **2811 files/s** |
+| small, two folder levels, batches, `syncfs` | 211 files/s | 261 files/s |
+
+Chunking + BLAKE3 (Criterion, one core, 7900X3D): 2.0 GiB/s with 1/4/16 MiB,
+2.2 GiB/s with 256K/1M/4M; BLAKE3 alone 6.1 GiB/s. Dedup after one edit in the
+middle of a 1 GiB file: 11 MiB new data with 1/4/16 MiB, 1.8-5 MiB with
+256K/1M/4M.
+
+Decisions:
+- **Batches.** Writers add chunks to a `ChunkBatch` (written to `tmp/`, not
+  flushed, file closed at once) and `commit` it before the database commit: one
+  `syncfs`, rename everything into place, one more `syncfs`. An upload is one batch;
+  many small files share one. Even an empty batch flushes once, because a chunk
+  found "already present" may have been renamed by a concurrent batch whose last
+  flush hasn't run.
+- **`SyncMode::Filesystem` (syncfs) is the default**; `PerFile` (fsync each file,
+  then each affected folder) stays for filesystems shared with heavy unrelated
+  writers, where `syncfs` would also wait for their dirty data. Expose it in the
+  config when uploads are wired up (phase 4).
+- **One folder level** (256 folders): two levels were 9-11× slower for small files
+  because of folder creation and flushes.
+- **Chunk sizes stay 1/4/16 MiB**: 4× fewer chunks and rows than 256K/1M/4M,
+  faster reads, and the extra ~6-9 MiB per edit doesn't matter for web uploads.
+Open (phase 4 and phase 12): batched large writes reach 58 % of a plain file and
+cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
+`fallocate`, and io_uring before changing the format.

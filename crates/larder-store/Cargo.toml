@@ -7,6 +7,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+larder-chunk.workspace = true
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [lints]
 workspace = true

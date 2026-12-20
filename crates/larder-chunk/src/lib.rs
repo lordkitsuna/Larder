@@ -1,3 +1,13 @@
-//! Content-defined chunking (FastCDC), BLAKE3 chunk ids and chunk encryption. Builds for the server and for `wasm32-unknown-unknown`.
-//!
-//! Empty until its step in PLAN.md (step 1.3).
+//! Content-defined chunking (FastCDC) and BLAKE3 chunk ids, shared by the server
+//! and the browser (`wasm32-unknown-unknown`). Chunk encryption joins in phase 10.
+
+mod chunk_id;
+mod chunk_params;
+mod chunker;
+
+pub use chunk_id::ChunkId;
+pub use chunk_id::ParseChunkIdError;
+pub use chunk_params::ChunkParams;
+pub use chunk_params::InvalidChunkParams;
+pub use chunker::ChunkRef;
+pub use chunker::Chunker;

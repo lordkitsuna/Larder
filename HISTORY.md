@@ -40,3 +40,14 @@ sqlx 0.9.1 with the `.sqlx/` offline cache; `db-tests` features with
 `#[sqlx::test]`; the e2e test now creates and drops a throwaway database.
 `larder.example.toml` documents the config. Installed sqlx-cli 0.9.1
 (`~/.cargo/bin`). Local session.
+
+## 1.3 Chunk store and benchmarks (2026-12-19)
+`larder-chunk`: push-based `Chunker` over fastcdc 5.0 `cut` (same boundaries
+however the input is split, verified against fastcdc's own chunker), BLAKE3
+`ChunkId`, `ChunkParams` (default 1/4/16 MiB); builds for wasm32. `larder-store`:
+one-level layout, `ChunkBatch` staging in `tmp/` with commit by syncfs → rename →
+syncfs (or per-file fsync mode), reads, range reads, listing, removal. Criterion
+benchmark and `store_bench` example; results and choices in D-013 (two-level
+layout and per-chunk flushing rejected). Benchmarks ran on the owner's NVMe root
+(in `~/.cache/larder-bench`, removed afterwards) and on `/mnt` (bcachefs SATA).
+Local session.

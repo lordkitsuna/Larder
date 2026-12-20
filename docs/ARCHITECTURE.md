@@ -27,6 +27,8 @@ browser ──HTTP──▶ larder (one binary)
 - `file_version_chunks` (file_version_id, index, offset, chunk_id, length): ordered;
   `offset` makes a byte-range read an index lookup.
 - `chunks` (id, size, created_at): what exists in the store, for the GC sweep.
+- Chunk files: `<data_dir>/chunks/<2 hex>/<64 hex>`, written in batches through
+  `<data_dir>/tmp` (D-013).
 - `shares` (library or folder → user/group, permission), `share_links`
   (token, path, password hash, expiry, kind = download/upload).
 
@@ -42,9 +44,13 @@ browser ──HTTP──▶ larder (one binary)
 - **History / snapshot:** the listing query over `entries` and `entry_history`
   with a seq bound.
 
-## Performance targets (measured on the owner's NVMe machine; set by step 1.3)
+## Performance targets (owner's machine; baseline numbers in D-013)
 - Large-file upload and download over loopback: limited by disk, not by CPU.
-  BLAKE3 + FastCDC must sustain more than 1 GB/s on one core.
+  BLAKE3 + FastCDC: measured 2.0 GiB/s on one core (target > 1 GB/s, met).
+- Chunk store, large file: at least 80 % of a plain file write + fsync on the same
+  disk (now 58 %), and 80 % of a plain cold read (now 57 %).
+- Chunk store, small files: at least 2,000 files/s for 16 KiB files in batches
+  (now 2,429 on NVMe).
 - Listing a 10,000-entry folder: server time under 50 ms.
 - Rename or move of a folder of any size: one constant-time transaction.
 - 10,000 small files uploaded in one batch: no per-file fsync of metadata beyond

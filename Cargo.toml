@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 larder-app = { path = "crates/larder-app" }
+larder-chunk = { path = "crates/larder-chunk" }
 larder-db = { path = "crates/larder-db" }
 
 axum = "0.8.9"

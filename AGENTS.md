@@ -38,8 +38,8 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 | Path | Job |
 |---|---|
 | `crates/larder-core` | Domain types and rules, no I/O: ids, path names, permissions, errors. |
-| `crates/larder-chunk` | FastCDC chunking, BLAKE3 ids, chunk encryption. Builds for the server **and** `wasm32-unknown-unknown`. |
-| `crates/larder-store` | Chunk store on disk (atomic writes, reads, GC sweep). |
+| `crates/larder-chunk` | FastCDC chunking (`Chunker`, push-based), BLAKE3 `ChunkId`, later chunk encryption. Builds for the server **and** `wasm32-unknown-unknown`. |
+| `crates/larder-store` | Chunk store on disk: `ChunkBatch` durable batched writes, reads, listing for GC. Synchronous: call from `spawn_blocking`. |
 | `crates/larder-db` | sqlx queries and embedded migrations (`crates/larder-db/migrations`). |
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. |
 | `crates/larder-server` | The `larder` binary: Axum router, config, CLI, embedded assets (`build.rs` prepares `target/site`). |
@@ -73,6 +73,9 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   `LARDER_DATABASE_URL="$(scripts/dev-db.sh url)" ~/.cargo/bin/cargo-leptos watch`
   → http://127.0.0.1:3000
 - Advisory long-function check: `cargo clippy --workspace -- -W clippy::too_many_lines`.
+- Benchmarks (only when touching chunking or the store): `cargo bench -p larder-chunk`;
+  `cargo run --release -p larder-store --example store_bench -- <new empty dir> [GiB]`
+  (writes and deletes several GiB there; results in D-013).
 
 ### Database
 - Dev PostgreSQL 19: `scripts/dev-db.sh up|down|url|psql|destroy` (podman,
@@ -90,8 +93,8 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-18 tests in `cargo test --workspace` (larder-db 4 unit; larder-server 10 unit,
-4 router); database suite 3 (larder-db 2, larder-server 1); e2e 1. Update when the
+34 tests in `cargo test --workspace` (larder-chunk 11, larder-db 4, larder-server
+10 unit + 4 router, larder-store 5); database suite 3 (larder-db 2, larder-server 1); e2e 1. Update when the
 counts change.
 
 ## Rules specific to this project
