@@ -31,11 +31,12 @@ pub struct ChangeRecord {
 }
 
 impl Database {
-    /// The library's changes, newest first: at most `limit`, all before
-    /// `before` if given.
+    /// The library's changes from `since` on, newest first: at most `limit`,
+    /// all before `before` if given.
     pub async fn list_changes(
         &self,
         library_id: LibraryId,
+        since: i64,
         before: Option<i64>,
         limit: i64,
     ) -> Result<Vec<ChangeRecord>, DatabaseError> {
@@ -45,12 +46,13 @@ impl Database {
                       COALESCE(NULLIF(u.display_name, ''), u.username) AS "author?"
                FROM library_changes c
                LEFT JOIN users u ON u.id = c.author_id
-               WHERE c.library_id = $1 AND ($2::bigint IS NULL OR c.seq < $2)
+               WHERE c.library_id = $1 AND ($2::bigint IS NULL OR c.seq < $2) AND c.seq >= $4
                ORDER BY c.seq DESC
                LIMIT $3"#,
             library_id.get(),
             before,
             limit,
+            since,
         )
         .fetch_all(self.pool())
         .await?;

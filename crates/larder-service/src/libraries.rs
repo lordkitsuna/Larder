@@ -13,6 +13,7 @@ use larder_db::EntryRecord;
 use larder_db::LibraryError;
 use larder_db::LibraryRecord;
 use larder_db::OnConflict;
+use larder_db::TRASH_DAYS;
 use larder_db::TrashRecord;
 use larder_db::TreeError;
 use larder_db::UserRecord;
@@ -47,6 +48,8 @@ pub enum FilesError {
     ChunkSize,
     #[error("the chunk's content does not match its id")]
     ChunkMismatch,
+    #[error("history must be kept for at least 30 days")]
+    HistoryTooShort,
     #[error("reading the upload failed: {0}")]
     Body(String),
     #[error("storing the data failed: {0}")]
@@ -427,7 +430,21 @@ pub async fn list_changes(
     limit: i64,
 ) -> Result<Vec<ChangeRecord>, FilesError> {
     library(database, user, id).await?;
-    Ok(database.list_changes(id, before, limit).await?)
+    let since = database.oldest_snapshot(id).await?;
+    Ok(database.list_changes(id, since, before, limit).await?)
+}
+
+/// Fails with `NotFound` unless the snapshot after change `seq` is still
+/// whole: within the library's history period (D-027).
+pub(crate) async fn snapshot_kept(
+    database: &Database,
+    id: LibraryId,
+    seq: i64,
+) -> Result<(), FilesError> {
+    if seq < database.oldest_snapshot(id).await? {
+        return Err(FilesError::NotFound);
+    }
+    Ok(())
 }
 
 /// The change `seq` of the library.
@@ -438,6 +455,7 @@ pub async fn change(
     seq: i64,
 ) -> Result<ChangeRecord, FilesError> {
     library(database, user, id).await?;
+    snapshot_kept(database, id, seq).await?;
     database.change(id, seq).await?.ok_or(FilesError::NotFound)
 }
 
@@ -450,6 +468,7 @@ pub async fn list_folder_at(
     path: &EntryPath,
 ) -> Result<Vec<EntryRecord>, FilesError> {
     library(database, user, id).await?;
+    snapshot_kept(database, id, seq).await?;
     let folder = database
         .resolve_path_at(id, seq, path.names())
         .await?
@@ -473,6 +492,7 @@ pub async fn restore_from_snapshot(
         return Err(FilesError::IsRoot);
     }
     library(database, user, id).await?;
+    snapshot_kept(database, id, seq).await?;
     let entry = database
         .resolve_path_at(id, seq, path.names())
         .await?
@@ -492,7 +512,27 @@ pub async fn restore_library(
     seq: i64,
 ) -> Result<bool, FilesError> {
     library(database, user, id).await?;
+    snapshot_kept(database, id, seq).await?;
     Ok(database.restore_library(id, seq, user.id).await?)
+}
+
+/// Sets how many days a library of `user` keeps history: `None` keeps
+/// everything, deleted entries too; otherwise at least [`TRASH_DAYS`].
+pub async fn set_history_days(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    days: Option<i32>,
+) -> Result<(), FilesError> {
+    library(database, user, id).await?;
+    if days.is_some_and(|days| days < TRASH_DAYS) {
+        return Err(FilesError::HistoryTooShort);
+    }
+    if database.set_history_days(id, days).await? {
+        Ok(())
+    } else {
+        Err(FilesError::LibraryNotFound)
+    }
 }
 
 /// The path of the live folder `folder`.

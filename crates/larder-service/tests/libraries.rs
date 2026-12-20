@@ -700,6 +700,26 @@ async fn deleting_a_huge_folder(pool: PgPool) {
         1000
     );
     assert_eq!(orphans(&pool).await, 0);
+
+    // Deleted 40 days ago: retention purges it from the trash and history.
+    larder_service::delete_path(&database, &alice, id, &path("/huge"))
+        .await
+        .expect("deleting again works");
+    sqlx::query(
+        "UPDATE library_changes SET created_at = created_at - interval '40 days'
+         WHERE library_id = $1",
+    )
+    .bind(id.get())
+    .execute(&pool)
+    .await
+    .expect("the changes can be aged");
+    let start = std::time::Instant::now();
+    let report = larder_service::run_maintenance(&database)
+        .await
+        .expect("maintenance runs");
+    eprintln!("retention purged {report:?} in {:?}", start.elapsed());
+    assert!(report.pruned.trash_rows >= 100_101, "{report:?}");
+    assert!(trash(&database, &alice, id).await.is_empty());
     assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
 }
 

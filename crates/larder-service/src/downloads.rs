@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::libraries::FilesError;
 use crate::libraries::library;
+use crate::libraries::snapshot_kept;
 
 /// Largest piece read from the store at once.
 const READ_PIECE: u64 = 4 << 20;
@@ -152,9 +153,12 @@ async fn resolve(
     path: &EntryPath,
 ) -> Result<EntryRecord, FilesError> {
     match at {
-        None => database.resolve_path(id, path.names()).await,
-        Some(seq) => database.resolve_path_at(id, seq, path.names()).await,
-    }?
+        None => database.resolve_path(id, path.names()).await?,
+        Some(seq) => {
+            snapshot_kept(database, id, seq).await?;
+            database.resolve_path_at(id, seq, path.names()).await?
+        }
+    }
     .ok_or(FilesError::NotFound)
 }
 

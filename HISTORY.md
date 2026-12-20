@@ -288,3 +288,21 @@ Tests:
   reads back as it is;
 - writer: a compressible chunk written through the queue is compressed.
 
+## 6.5a Retention and the job loop (2026-12-20)
+Migration 0004 (`libraries.history_days`, `chunks.stored_size`, an index on
+`entry_history (library_id, valid_to)`). New `retention.rs` in larder-db:
+`apply_retention`, `oldest_snapshot`, `set_history_days`,
+`libraries_with_retention`. The service has `run_maintenance` and
+`set_history_days`; snapshot listing, downloads and restores refuse changes
+older than the history period, and the change list hides them. `larder
+serve` runs maintenance hourly (`jobs.rs`).
+
+Tests:
+- DB: a library with old history keeps the current and previous versions
+  and only the recent trash item, one aged 40 days keeps all versions but
+  loses the old trash item, an unlimited one keeps everything; the oldest
+  kept snapshot lists whole and older ones are refused; a second run prunes
+  nothing; history under 30 days is refused;
+- the 100,101-entry test purges the deleted folder after 40 days (300,303
+  rows in 0.5 s).
+

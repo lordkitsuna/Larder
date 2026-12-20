@@ -54,6 +54,7 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         source,
     })?;
     tracing::info!("chunk store ready in {}", config.data_dir.display());
+    crate::jobs::spawn(database.clone());
     let services = Services {
         database,
         cookie_scheme: config.cookie_scheme(),

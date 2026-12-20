@@ -736,3 +736,169 @@ async fn head_description(
         .remove(0)
         .description
 }
+
+/// Moves every change of the library so far `days` into the past.
+async fn age(pool: &PgPool, id: larder_core::LibraryId, days: i32) {
+    sqlx::query(
+        "UPDATE library_changes SET created_at = created_at - make_interval(days => $2)
+         WHERE library_id = $1",
+    )
+    .bind(id.get())
+    .bind(days)
+    .execute(pool)
+    .await
+    .expect("the changes can be aged");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn retention_prunes_old_history_and_the_trash(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("retention");
+    let alice = user(&database, "alice").await;
+    let library = |name: &'static str| {
+        let (database, alice) = (&database, &alice);
+        async move {
+            larder_service::create_library(database, alice, name)
+                .await
+                .expect("the library can be created")
+                .id
+        }
+    };
+    let (limited, unlimited, recent) = (
+        library("Limited").await,
+        library("Unlimited").await,
+        library("Recent").await,
+    );
+    larder_service::set_history_days(&database, &alice, unlimited, None)
+        .await
+        .expect("the setting can be changed");
+    let too_short = larder_service::set_history_days(&database, &alice, limited, Some(7)).await;
+    assert!(
+        matches!(too_short, Err(FilesError::HistoryTooShort)),
+        "{too_short:?}"
+    );
+
+    // Three versions of a.txt, a deleted b.txt and a folder, all old.
+    for id in [limited, unlimited, recent] {
+        for data in [&b"one"[..], b"two", b"three"] {
+            larder_service::upload_stream(
+                &database,
+                &store.writer,
+                &alice,
+                id,
+                &path("/a.txt"),
+                body(data),
+            )
+            .await
+            .expect("the upload works");
+        }
+        for name in ["/b.txt", "/c.txt"] {
+            larder_service::upload_stream(
+                &database,
+                &store.writer,
+                &alice,
+                id,
+                &path(name),
+                body(b"x"),
+            )
+            .await
+            .expect("the upload works");
+        }
+        larder_service::delete_path(&database, &alice, id, &path("/b.txt"))
+            .await
+            .expect("deleting works");
+    }
+    age(&pool, limited, 400).await;
+    age(&pool, unlimited, 400).await;
+    age(&pool, recent, 40).await;
+    // Then a new version and a fresh delete.
+    for id in [limited, unlimited, recent] {
+        larder_service::upload_stream(
+            &database,
+            &store.writer,
+            &alice,
+            id,
+            &path("/a.txt"),
+            body(b"four"),
+        )
+        .await
+        .expect("the upload works");
+        larder_service::delete_path(&database, &alice, id, &path("/c.txt"))
+            .await
+            .expect("deleting works");
+    }
+    let report = larder_service::run_maintenance(&database)
+        .await
+        .expect("maintenance runs");
+    assert_eq!(report.libraries, 2, "the unlimited library is skipped");
+
+    let versions = |id| {
+        let (database, alice) = (&database, &alice);
+        async move {
+            larder_service::file_history(database, alice, id, &path("/a.txt"))
+                .await
+                .expect("the history loads")
+                .into_iter()
+                .map(|version| version.size)
+                .collect::<Vec<_>>()
+        }
+    };
+    let trash = |id| {
+        let (database, alice) = (&database, &alice);
+        async move {
+            larder_service::list_trash(database, alice, id)
+                .await
+                .expect("the trash loads")
+                .into_iter()
+                .map(|item| item.name)
+                .collect::<Vec<_>>()
+        }
+    };
+    // A year: versions older than it go, but the previous one stays; the
+    // trash keeps 30 days.
+    assert_eq!(
+        versions(limited).await,
+        [4, 5],
+        "four, then three (kept as the previous one)"
+    );
+    assert_eq!(trash(limited).await, ["c.txt"]);
+    // 40 days: every version stays; b.txt's delete is past the trash's 30.
+    assert_eq!(versions(recent).await, [4, 5, 3, 3]);
+    assert_eq!(trash(recent).await, ["c.txt"]);
+    // Unlimited keeps everything.
+    assert_eq!(versions(unlimited).await, [4, 5, 3, 3]);
+    assert_eq!(trash(unlimited).await, ["c.txt", "b.txt"]);
+    assert_eq!(
+        download(&database, &store, &alice, limited, "/a.txt", None)
+            .await
+            .expect("found"),
+        b"four"
+    );
+
+    // Snapshots: only within the year, and the oldest kept one is whole.
+    let changes = larder_service::list_changes(&database, &alice, limited, None, 100)
+        .await
+        .expect("the changes load");
+    let oldest = changes.last().expect("some changes are kept").seq;
+    assert!(oldest > 1, "the oldest changes are hidden");
+    assert_eq!(changes.len(), 3, "the last old change and the two new ones");
+    let names_then = larder_service::list_folder_at(&database, &alice, limited, oldest, &path("/"))
+        .await
+        .expect("the oldest kept snapshot lists");
+    let names_then: Vec<String> = names_then.into_iter().map(|entry| entry.name).collect();
+    assert_eq!(names_then, ["a.txt", "c.txt"]);
+    let hidden =
+        larder_service::list_folder_at(&database, &alice, limited, oldest - 1, &path("/")).await;
+    assert!(matches!(hidden, Err(FilesError::NotFound)), "{hidden:?}");
+    let hidden = larder_service::restore_library(&database, &alice, limited, oldest - 1).await;
+    assert!(matches!(hidden, Err(FilesError::NotFound)), "{hidden:?}");
+
+    let again = larder_service::run_maintenance(&database)
+        .await
+        .expect("maintenance runs again");
+    assert_eq!(
+        again.pruned,
+        larder_service::Pruned::default(),
+        "nothing more to prune"
+    );
+}

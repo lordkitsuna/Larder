@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                   COALESCE((SELECT max(seq) FROM library_changes\n                             WHERE library_id = l.id\n                               AND created_at <= now() - make_interval(days => $2)), 0)\n                       AS \"trash!\",\n                   COALESCE((SELECT max(seq) FROM library_changes\n                             WHERE library_id = l.id\n                               AND created_at <= now() - make_interval(days => l.history_days)), 0)\n                       AS \"history!\"\n               FROM libraries l\n               WHERE l.id = $1 AND l.history_days IS NOT NULL AND l.deleted_at IS NULL\n               FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "trash!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "history!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1e4a6a1fb179befde65166b823bd802abfbebfc13fb9d5935417305518400c79"
+}

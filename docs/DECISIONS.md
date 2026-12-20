@@ -654,3 +654,29 @@ Decided with the user.
 - `chunks.size` stays the plain size. Showing the space a library really
   takes (6.5) will need the stored size.
 
+## D-027 Retention, the job loop and GC (2026-12-20)
+Carries out D-022.
+- **Setting**: `libraries.history_days`, 365 by default, at least 30; NULL
+  is "unlimited" and keeps everything, deleted entries too (migration 0004).
+- **Cutoffs are change numbers**: the newest change older than 30 days (the
+  trash) and the newest older than `history_days`. Rows are compared by the
+  change that ended them (`valid_to`, newly indexed).
+- **Trash purge**: every history row of a node that is not live and whose
+  last row ended at or before the trash cutoff.
+- **History pruning**: rows that ended at or before the history cutoff,
+  except a trash item's last row and, for a live file, the latest row with a
+  version other than the current one (the previous version is always kept).
+- **Snapshots** are listed and served from the history cutoff on: the
+  snapshot at the cutoff change is still whole, since every row live then
+  ended later. Older changes are hidden, and asking for one is NotFound.
+  Files deleted more than 30 days ago are gone from every snapshot, so the
+  trash frees space after 30 days as decided. The `library_changes` rows
+  themselves are kept: live rows still join them for their times.
+- **Locking**: each library is pruned in one transaction holding its row
+  lock (`FOR UPDATE`), so no change, restore or other pruning runs on it
+  meanwhile.
+- **Job loop**: `larder serve` runs maintenance a minute after startup, then
+  hourly (`jobs.rs`); stopping mid-run loses nothing.
+- Measured: purging 300,303 history rows (a 100,101-entry folder deleted
+  three times, 40 days ago) took 0.5 s.
+

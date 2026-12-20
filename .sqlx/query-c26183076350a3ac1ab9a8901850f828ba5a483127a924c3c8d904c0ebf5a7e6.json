@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.seq, c.description,\n                      extract(epoch FROM c.created_at)::bigint AS \"created_at!\",\n                      COALESCE(NULLIF(u.display_name, ''), u.username) AS \"author?\"\n               FROM library_changes c\n               LEFT JOIN users u ON u.id = c.author_id\n               WHERE c.library_id = $1 AND ($2::bigint IS NULL OR c.seq < $2)\n               ORDER BY c.seq DESC\n               LIMIT $3",
+  "query": "SELECT c.seq, c.description,\n                      extract(epoch FROM c.created_at)::bigint AS \"created_at!\",\n                      COALESCE(NULLIF(u.display_name, ''), u.username) AS \"author?\"\n               FROM library_changes c\n               LEFT JOIN users u ON u.id = c.author_id\n               WHERE c.library_id = $1 AND ($2::bigint IS NULL OR c.seq < $2) AND c.seq >= $4\n               ORDER BY c.seq DESC\n               LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -42,6 +42,7 @@
       "Left": [
         "Uuid",
         "Int8",
+        "Int8",
         "Int8"
       ]
     },
@@ -52,5 +53,5 @@
       null
     ]
   },
-  "hash": "3d6af7039885519d51f39fb8641da37938e619759b00b7bc90f0d9b65a8c50a4"
+  "hash": "c26183076350a3ac1ab9a8901850f828ba5a483127a924c3c8d904c0ebf5a7e6"
 }

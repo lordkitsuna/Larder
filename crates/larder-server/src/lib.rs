@@ -8,6 +8,7 @@ mod cli;
 mod config;
 mod download_headers;
 mod health;
+mod jobs;
 mod origin_check;
 mod router;
 mod serve;
