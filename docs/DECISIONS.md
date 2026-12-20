@@ -473,3 +473,35 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
   which needs root, so that measurement is part of the phase 12 benchmarks.
   `unzip -t` accepts the zip. Chunk contents are not re-hashed on download;
   bit rot is the job of a scrub, planned with GC.
+
+## D-020 Rename, move and copy (2026-12-20)
+- **Rename and move** are one `Database::move_entry`: the old row goes to
+  `entry_history` with `valid_to` set to the change, and the live row gets
+  its new parent and name. A folder's contents are untouched (their parent
+  id doesn't change), so a move costs the same for any folder size.
+  Renaming within the same folder fails on a taken name. Moving picks the
+  first free "name (n).ext". Moving or renaming to where an entry already
+  is does nothing and records no change.
+- **Copy** is one statement: a recursive CTE collects the subtree, and a
+  `MATERIALIZED` CTE draws one new id from `node_ids` per row. A self-join
+  maps every old parent to its copy, and the copy's top row goes into the
+  target under its free name. Copied files point at the same
+  `file_versions`: no chunks or versions are copied. GC (phase 6) must
+  count every entry and history row that references a version, not assume
+  one entry per version.
+- **Guards**: the target must be a live folder. A folder cannot go into
+  itself or anything below it: one recursive walk up from the target. The
+  root cannot be renamed, moved or copied.
+- **Free names**: `EntryName::numbered` (larder-core) puts " (n)" before a
+  file's last extension. Folders and names that only start with a dot get it
+  at the end, and the stem is shortened to keep 255 bytes. The free number
+  is picked after `begin_change`, whose library row lock keeps other changes
+  in the library from taking it meanwhile.
+- **UI**:
+  - A row's "More" menu and the details panel offer Rename, Move and Copy.
+  - Rename is a dialog with the name prefilled.
+  - Move and Copy share one dialog and one server function
+    (`transfer_entry`, mode "move" or "copy"). It shows a folder tree that
+    loads each level when it is opened.
+- **Measured**: copying a folder of 10,101 entries takes 106 ms, and moving
+  it takes 59 ms (most of it resolving paths).

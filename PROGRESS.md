@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-4 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-4 and step 5.1 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -11,28 +11,27 @@ startup, and opens the chunk store in `data_dir`. What works:
   progress panel (D-018).
 - Downloads: file downloads stream with Range and ETag support, and folders
   download as streamed zips (D-019).
+- Rename, move and copy, with conflict names and a folder-tree picker
+  (D-020).
 
-Decisions: docs/DECISIONS.md D-001 to D-019.
+Decisions: docs/DECISIONS.md D-001 to D-020.
 
 ## Next
-Step 5.1, rename, move and copy (PLAN.md "5.1"), committed to `main`.
-- DB:
-  - `rename_entry`: one row update, plus history of the old row.
-  - `move_entry`: change parent and name. Refuse to move a folder into itself
-    or below itself (check the target's ancestors with a recursive query).
-  - `copy_entry`: copy a folder with one recursive statement that gives every
-    copied entry a new node id from `node_ids` and maps parents. Copied files
-    share the file versions (no chunk work). The target library may be a
-    different one later (phase 8); keep the copy within one library for now.
-  - Each is one change in `library_changes`. Time the copy of a 10,000-entry
-    folder and record it.
-- Conflicts: on a name clash, moving and copying pick "name (1).ext",
-  "name (2).ext" and so on (Seafile's rule; the extension stays last;
-  folders get no extension split). Renaming onto an existing name is an
-  error.
-- Server functions plus UI:
-  - Rename action in rows and in the details panel (inline edit or dialog).
-  - Move and Copy dialogs with a lazily loaded folder tree of the library.
-- Tests: DB tests (rename keeps the node id, history snapshots see the old
-  name, moving into itself fails, a copy is independent of later changes to
-  the original, conflict names), and an e2e test of rename, move and copy.
+Step 5.2, multi-select and batch actions (PLAN.md "5.2"), committed to `main`.
+- A checkbox column with select-all in the folder view. The details panel
+  shows the selection's count and total size when more than one entry is
+  selected.
+- Toolbar actions for the selection:
+  - Download, as one zip through `/zip?names=`.
+  - Move and Copy, in the same dialog as for one entry.
+  - Delete, with one confirmation.
+  - Batch server functions that do all entries in one transaction and one
+    change ("Moved 12 items"), so history and snapshots see one step.
+- "New File": an empty file, committed with no chunks. Pick a name with the
+  same conflict rule.
+- Measure deleting a folder of 100,000 entries. If it takes over a second
+  or two, move large deletes to a background job (D-015 follow-up) and show
+  the folder as being deleted.
+- Tests: DB tests for the batch operations (all or nothing, one change),
+  and an e2e test that selects several entries, downloads them as a zip,
+  moves them and deletes them.

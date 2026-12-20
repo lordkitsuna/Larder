@@ -163,3 +163,27 @@ The e2e harness now also cleans up after a failed test, so no work folder
 or database is left behind. My failed runs had left 8 of each, now removed.
 Measured with a hot cache: downloads at 2.1 GiB/s and zips at 2.4 GiB/s,
 against 3.2 GiB/s for a plain read (D-019).
+
+## 5.1 Rename, move and copy (2026-12-20)
+`Database::move_entry` renames or moves in one row update, with history.
+`Database::copy_entry` copies a subtree in one statement: a materialized CTE
+draws new node ids, and the copies share the file versions.
+`EntryName::numbered` gives conflict names ("report (1).pdf"). There are
+guards against moving into itself, non-folder targets and the root. The
+service has `rename_path`, `move_path` and `copy_path`; the app has the
+`rename_entry` and `transfer_entry` server functions, a row "More" menu,
+details-panel actions, and Move/Copy dialogs with a lazily loading folder
+tree. `ActionError` is now generic over the action's result.
+
+Tests:
+- a unit test for numbered names;
+- DB tests: a rename keeps the node and puts the old name in history, a
+  folder moves with its contents, moves into itself are refused, copies
+  are independent and share their versions, and taken names are numbered;
+- a timed copy and move of 10,101 entries (106 ms and 59 ms);
+- e2e: rename, move and copy through the UI.
+
+The step's commit (94d87c4) went out without these doc updates: the
+script that writes them failed, and the commit ran anyway. They came in a
+follow-up commit. Lesson: chain doc scripts and the commit with `&&`, or
+run them as separate steps and check the result first.

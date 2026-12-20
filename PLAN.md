@@ -77,7 +77,7 @@ foreign key from entries.file_version_id.
 ## Phase 5: File operations
 mkdir, new file, rename, move, copy (metadata-only), delete, multi-select, conflict
 naming ("name (1).ext").
-### 5.1 Rename, move and copy
+### 5.1 Rename, move and copy (done, D-020)
 Rename in place; move and copy of files and folders into another folder of the same
 library (D-003: a move is one row update, a copy is new entries that point at the
 same file versions, one statement for a whole folder); conflict naming
