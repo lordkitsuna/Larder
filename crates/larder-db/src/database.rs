@@ -61,6 +61,10 @@ impl Database {
         Self { pool }
     }
 
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// Applies any migrations the database doesn't have yet.
     pub async fn migrate(&self) -> Result<(), DatabaseError> {
         MIGRATOR.run(&self.pool).await?;

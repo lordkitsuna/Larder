@@ -98,3 +98,84 @@ body {
   color: #fff;
   cursor: pointer;
 }
+
+.top-bar {
+  justify-content: space-between;
+}
+
+.user-menu {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.user-menu form {
+  margin: 0;
+}
+
+.button.subtle {
+  border-color: var(--border);
+  background: #fff;
+  color: var(--text);
+}
+
+.button.wide {
+  width: 100%;
+  padding: 8px 12px;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.login-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  background: var(--side-bg);
+}
+
+.login-card {
+  width: 360px;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.login-card .logo {
+  display: block;
+  margin: 0 0 24px;
+  text-align: center;
+}
+
+.field {
+  display: block;
+  margin-bottom: 16px;
+}
+
+.field span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+}
+
+.field input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.field input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.form-error {
+  margin: 0 0 16px;
+  color: #c62828;
+}

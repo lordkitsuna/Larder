@@ -8,6 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use larder_db::DatabaseUrl;
+use larder_service::CookieScheme;
 use serde::Deserialize;
 
 /// File read when no `--config` is given, if it exists.
@@ -25,6 +26,10 @@ pub struct Config {
     pub database_url: Option<DatabaseUrl>,
     /// Upper bound of the connection pool (`LARDER_DATABASE_MAX_CONNECTIONS`).
     pub database_max_connections: u32,
+    /// Address users reach Larder at, e.g. `https://files.example.com`
+    /// (`LARDER_PUBLIC_URL`). Decides the cookies' `Secure` flag and is
+    /// accepted as request origin; links in share links use it later.
+    pub public_url: Option<String>,
 }
 
 impl Default for Config {
@@ -34,6 +39,7 @@ impl Default for Config {
             data_dir: PathBuf::from("data"),
             database_url: None,
             database_max_connections: 16,
+            public_url: None,
         }
     }
 }
@@ -53,6 +59,8 @@ pub enum ConfigError {
         variable: &'static str,
         value: String,
     },
+    #[error("public_url must look like https://host[:port] with no path, got {0:?}")]
+    PublicUrl(String),
 }
 
 impl Config {
@@ -68,7 +76,39 @@ impl Config {
             None => Self::default(),
         };
         config.apply_env(|name| std::env::var(name).ok())?;
+        config.validate()?;
         Ok(config)
+    }
+
+    /// The origin (`scheme://host[:port]`) of `public_url`, if set.
+    pub fn public_origin(&self) -> Option<&str> {
+        self.public_url
+            .as_deref()
+            .map(|url| url.trim_end_matches('/'))
+    }
+
+    /// HTTPS when `public_url` says so.
+    pub fn cookie_scheme(&self) -> CookieScheme {
+        match self.public_origin() {
+            Some(origin) if origin.starts_with("https://") => CookieScheme::Https,
+            _ => CookieScheme::Http,
+        }
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(url) = &self.public_url {
+            let rest = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"));
+            let valid = rest.is_some_and(|host| {
+                let host = host.trim_end_matches('/');
+                !host.is_empty() && !host.contains(['/', '?', '#', '@', ' '])
+            });
+            if !valid {
+                return Err(ConfigError::PublicUrl(url.clone()));
+            }
+        }
+        Ok(())
     }
 
     fn from_file(path: &Path) -> Result<Self, ConfigError> {
@@ -96,6 +136,9 @@ impl Config {
         }
         if let Some(value) = lookup("LARDER_DATABASE_URL") {
             self.database_url = Some(DatabaseUrl::new(value));
+        }
+        if let Some(value) = lookup("LARDER_PUBLIC_URL") {
+            self.public_url = Some(value);
         }
         if let Some(value) = lookup("LARDER_DATABASE_MAX_CONNECTIONS") {
             self.database_max_connections = match value.parse() {
@@ -138,6 +181,33 @@ mod tests {
             Config::default(),
             "the example documents the defaults"
         );
+    }
+
+    #[test]
+    fn public_url_decides_cookie_scheme_and_origin() {
+        let mut config = Config::default();
+        assert_eq!(config.cookie_scheme(), CookieScheme::Http);
+        config.public_url = Some("https://files.example.com/".to_owned());
+        config.validate().unwrap();
+        assert_eq!(config.cookie_scheme(), CookieScheme::Https);
+        assert_eq!(config.public_origin(), Some("https://files.example.com"));
+    }
+
+    #[test]
+    fn bad_public_urls_are_rejected() {
+        for bad in [
+            "files.example.com",
+            "ftp://x",
+            "https://",
+            "https://x/sub",
+            "https://u@x",
+        ] {
+            let config = Config {
+                public_url: Some(bad.to_owned()),
+                ..Config::default()
+            };
+            assert!(config.validate().is_err(), "{bad:?} must be rejected");
+        }
     }
 
     #[test]

@@ -24,4 +24,27 @@ pub struct Cli {
 pub enum Command {
     /// Run the web server.
     Serve,
+    /// Administrative tasks.
+    Admin {
+        #[command(subcommand)]
+        command: AdminCommand,
+    },
+}
+
+/// `larder admin ...` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AdminCommand {
+    /// Create an account. The password is read from the terminal (asked twice)
+    /// or, when piped, from the first line of standard input; never from the
+    /// command line, where other users could see it.
+    CreateUser {
+        /// Login name (lowercased).
+        username: String,
+        /// Name shown in the interface.
+        #[arg(long, default_value = "")]
+        display_name: String,
+        /// Make the account an administrator.
+        #[arg(long)]
+        admin: bool,
+    },
 }

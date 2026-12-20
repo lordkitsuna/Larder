@@ -1,0 +1,131 @@
+//! Accounts and sessions: creating users, logging in and out, and finding the
+//! user behind a session cookie (D-014).
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use larder_core::InvalidUsername;
+use larder_core::Role;
+use larder_core::UserId;
+use larder_core::Username;
+use larder_db::CreateUserError;
+use larder_db::Database;
+use larder_db::DatabaseError;
+use larder_db::UserRecord;
+
+use crate::password::MAX_PASSWORD_LENGTH;
+use crate::password::MIN_PASSWORD_LENGTH;
+use crate::password::hash_password;
+use crate::password::verify_password;
+use crate::session_token::SessionToken;
+
+/// A session expires after this long without use (D-014).
+pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// A session's expiry is pushed back at most this often, to avoid a database
+/// write on every request.
+const SESSION_TOUCH_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// Verified against when a login names an unknown user, so that the answer
+/// takes as long as for a known user with a wrong password.
+static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| hash_password("no such user"));
+
+/// Why an account operation failed.
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    /// Unknown user or wrong password; deliberately not saying which.
+    #[error("wrong username or password")]
+    InvalidCredentials,
+    #[error(transparent)]
+    InvalidUsername(#[from] InvalidUsername),
+    #[error("a password needs at least {MIN_PASSWORD_LENGTH} characters")]
+    PasswordTooShort,
+    #[error("a password may be at most {MAX_PASSWORD_LENGTH} bytes long")]
+    PasswordTooLong,
+    #[error("the username is already taken")]
+    UsernameTaken,
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+}
+
+/// Creates an account.
+///
+/// # Panics
+/// If the blocking hashing task panics, which would be a bug.
+pub async fn create_user(
+    database: &Database,
+    username: &Username,
+    display_name: &str,
+    password: &str,
+    role: Role,
+) -> Result<UserId, AuthError> {
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
+        return Err(AuthError::PasswordTooShort);
+    }
+    if password.len() > MAX_PASSWORD_LENGTH {
+        return Err(AuthError::PasswordTooLong);
+    }
+    let password = password.to_owned();
+    let hash = tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .expect("password hashing does not panic");
+    match database
+        .create_user(username, display_name, &hash, role)
+        .await
+    {
+        Ok(id) => Ok(id),
+        Err(CreateUserError::UsernameTaken) => Err(AuthError::UsernameTaken),
+        Err(CreateUserError::Database(error)) => Err(AuthError::Database(error)),
+    }
+}
+
+/// Checks a username and password and starts a session. Unknown users,
+/// invalid usernames and wrong passwords all give
+/// [`AuthError::InvalidCredentials`] after the same amount of work.
+///
+/// # Panics
+/// If the blocking verification task panics, which would be a bug.
+pub async fn log_in(
+    database: &Database,
+    username: &str,
+    password: &str,
+) -> Result<(SessionToken, UserRecord), AuthError> {
+    if password.len() > MAX_PASSWORD_LENGTH {
+        return Err(AuthError::InvalidCredentials);
+    }
+    let found = match username.parse::<Username>() {
+        Ok(username) => database.user_with_password_hash(&username).await?,
+        Err(_) => None,
+    };
+    let (user, hash) = match found {
+        Some((user, hash)) => (Some(user), hash),
+        None => (None, DUMMY_HASH.clone()),
+    };
+    let password = password.to_owned();
+    let matches = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+        .await
+        .expect("password verification does not panic");
+    let Some(user) = user.filter(|_| matches) else {
+        return Err(AuthError::InvalidCredentials);
+    };
+    let token = SessionToken::generate();
+    database
+        .create_session(&token.hash(), user.id, SESSION_LIFETIME)
+        .await?;
+    Ok((token, user))
+}
+
+/// The user a session token belongs to, if the session is live.
+pub async fn session_user(
+    database: &Database,
+    token: &SessionToken,
+) -> Result<Option<UserRecord>, DatabaseError> {
+    database
+        .session_user(&token.hash(), SESSION_LIFETIME, SESSION_TOUCH_AFTER)
+        .await
+}
+
+/// Ends a session.
+pub async fn log_out(database: &Database, token: &SessionToken) -> Result<(), DatabaseError> {
+    database.delete_session(&token.hash()).await
+}

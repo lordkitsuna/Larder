@@ -2,50 +2,67 @@
 
 use axum::body::Body;
 use axum::body::to_bytes;
+use axum::http::HeaderMap;
 use axum::http::Request;
 use axum::http::StatusCode;
+use axum::http::header;
 use larder_db::Database;
 use larder_db::DatabaseUrl;
 use larder_server::Config;
+use larder_service::CookieScheme;
+use larder_service::Services;
 
-/// A database handle that never connects: nothing listens on port 1, so any
-/// query fails quickly.
-fn unreachable_database() -> Database {
-    Database::connect_lazy(&DatabaseUrl::new(
+/// Services whose database never connects: nothing listens on port 1, so any
+/// query fails quickly. Requests without a session cookie never query it.
+fn unreachable_services() -> Services {
+    let database = Database::connect_lazy(&DatabaseUrl::new(
         "postgres://larder@127.0.0.1:1/larder".to_owned(),
     ))
-    .expect("a syntactically valid URL makes a lazy pool")
+    .expect("a syntactically valid URL makes a lazy pool");
+    Services {
+        database,
+        cookie_scheme: CookieScheme::Http,
+    }
 }
 
-async fn get(path: &str) -> (StatusCode, String) {
+async fn send(request: Request<Body>) -> (StatusCode, HeaderMap, String) {
     use tower::ServiceExt;
 
-    let response = larder_server::router(&Config::default(), unreachable_database())
-        .oneshot(
-            Request::get(path)
-                .body(Body::empty())
-                .expect("a GET request with an empty body is valid"),
-        )
+    let response = larder_server::router(&Config::default(), unreachable_services())
+        .oneshot(request)
         .await
         .expect("the router is infallible");
     let status = response.status();
+    let headers = response.headers().clone();
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("an in-memory body can be read");
-    (status, String::from_utf8_lossy(&body).into_owned())
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
+}
+
+async fn get(path: &str) -> (StatusCode, String) {
+    let request = Request::get(path)
+        .body(Body::empty())
+        .expect("a GET request with an empty body is valid");
+    let (status, _, body) = send(request).await;
+    (status, body)
 }
 
 #[tokio::test]
-async fn home_page_is_server_rendered_with_hydration_scripts() {
-    let (status, html) = get("/").await;
+async fn login_page_is_server_rendered_with_hydration_scripts() {
+    let (status, html) = get("/login").await;
     assert_eq!(status, StatusCode::OK, "body: {html}");
     assert!(
-        html.contains("My Libraries"),
-        "page content missing: {html}"
+        html.contains("<title>Log in · Larder</title>"),
+        "title missing: {html}"
     );
     assert!(
-        html.contains("<title>Larder</title>"),
-        "title missing: {html}"
+        html.contains(r#"name="username""#),
+        "username field missing: {html}"
+    );
+    assert!(
+        html.contains(r#"name="password""#),
+        "password field missing: {html}"
     );
     assert!(
         html.contains("/pkg/larder.js"),
@@ -59,6 +76,26 @@ async fn home_page_is_server_rendered_with_hydration_scripts() {
         html.contains("/pkg/larder.css"),
         "stylesheet not referenced: {html}"
     );
+}
+
+#[tokio::test]
+async fn signed_out_visitors_are_sent_to_login() {
+    let request = Request::get("/").body(Body::empty()).unwrap();
+    let (status, headers, _) = send(request).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "pages need a session");
+    assert_eq!(headers.get(header::LOCATION).unwrap(), "/login");
+}
+
+#[tokio::test]
+async fn cross_origin_post_is_rejected() {
+    let request = Request::post("/api/login")
+        .header(header::HOST, "localhost:3000")
+        .header(header::ORIGIN, "https://evil.example")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("username=a&password=b"))
+        .unwrap();
+    let (status, _, body) = send(request).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body: {body}");
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ e2e = []
 chromiumoxide = "0.9.1"
 futures = "0.3"
 sqlx.workspace = true
-tokio = { workspace = true, features = ["process", "time"] }
+tokio = { workspace = true, features = ["io-util", "process", "time"] }
 
 [lints]
 workspace = true

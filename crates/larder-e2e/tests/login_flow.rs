@@ -1,5 +1,6 @@
-//! The release binary, run alone in an empty directory, serves a page that
-//! hydrates in a real browser and logs no errors.
+//! The release binary, run alone in an empty directory, in a real browser:
+//! an account made with `larder admin create-user` can log in, see the home
+//! page and log out, the pages hydrate, and the browser logs no errors.
 //!
 //! Needs `cargo leptos build --release --precompress` first, Chromium
 //! (`chromium` on PATH, or `LARDER_CHROME`) and `DATABASE_URL` pointing at a
@@ -36,10 +37,11 @@ use tokio::sync::mpsc;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[tokio::test]
-async fn home_page_hydrates_and_counter_responds() {
+async fn log_in_see_home_and_log_out() {
     let work_dir = std::env::temp_dir().join(format!("larder-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&work_dir).unwrap();
     let database = ThrowawayDatabase::create().await;
+    create_user(&work_dir, &database.url, "alice", "Alice", "correct horse").await;
     let (_server, url) = start_server(&work_dir, &database.url).await;
 
     let (mut browser, mut handler) = Browser::launch(
@@ -55,34 +57,137 @@ async fn home_page_hydrates_and_counter_responds() {
 
     let page = browser.new_page("about:blank").await.unwrap();
     let mut problems = collect_problems(&page).await;
-    page.goto(url.as_str()).await.unwrap();
 
+    // Signed out: the home page sends us to the login page.
+    page.goto(url.as_str()).await.unwrap();
+    wait_until(&page, "location.pathname === '/login'").await;
     wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
-    let button = page.find_element("button.button").await.unwrap();
+
+    // A wrong password shows an error and stays on the page. The failed server
+    // function answers 500, which the browser logs; that one is expected.
+    fill_login(&page, "alice", "wrong horse").await;
+    wait_until(&page, "document.querySelector('.form-error') !== null").await;
+    let error = page.find_element(".form-error").await.unwrap();
     assert_eq!(
-        button.inner_text().await.unwrap().as_deref(),
-        Some("Hydration check: 0"),
-        "counter must start at 0"
+        error.inner_text().await.unwrap().as_deref(),
+        Some("Wrong username or password.")
     );
-    button.click().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let unexpected: Vec<String> = drain(&mut problems)
+        .into_iter()
+        .filter(|problem| !(problem.contains("500") && problem.contains("/api/login")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+
+    // The right password lands on the home page with the user's name shown.
+    fill_login(&page, "alice", "correct horse").await;
+    wait_until(&page, "location.pathname === '/'").await;
     wait_until(
         &page,
-        "document.querySelector('button.button').innerText === 'Hydration check: 1'",
+        "document.querySelector('.user-name')?.innerText === 'Alice'",
     )
     .await;
+    wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // Logging out ends the session: the home page is closed again.
+    page.find_element(".user-menu button")
+        .await
+        .unwrap()
+        .click()
+        .await
+        .unwrap();
+    wait_until(&page, "location.pathname === '/login'").await;
+    page.goto(url.as_str()).await.unwrap();
+    wait_until(&page, "location.pathname === '/login'").await;
 
     // Late console messages (e.g. a failed request) arrive asynchronously.
     tokio::time::sleep(Duration::from_millis(300)).await;
+    let seen = drain(&mut problems);
+    assert!(seen.is_empty(), "browser reported problems: {seen:#?}");
+
+    browser.close().await.unwrap();
+    // Chromium writes to its profile until it exits; wait before removing it.
+    browser.wait().await.unwrap();
+    handler_task.abort();
+    std::fs::remove_dir_all(&work_dir).expect("the test's work directory can be removed");
+    database.drop().await;
+}
+
+/// Types into the login form and submits it.
+async fn fill_login(page: &Page, username: &str, password: &str) {
+    // Clear what an earlier attempt left in the fields.
+    page.evaluate("document.querySelectorAll('.login-card input').forEach(i => i.value = '')")
+        .await
+        .expect("clearing the fields works");
+    for (selector, text) in [
+        ("input[name=username]", username),
+        ("input[name=password]", password),
+    ] {
+        page.find_element(selector)
+            .await
+            .expect("the login form has this field")
+            .click()
+            .await
+            .expect("the field can be focused")
+            .type_str(text)
+            .await
+            .expect("typing into the field works");
+    }
+    page.find_element(".login-card button[type=submit]")
+        .await
+        .expect("the login form has a submit button")
+        .click()
+        .await
+        .expect("the submit button can be clicked");
+}
+
+/// Everything collected so far.
+fn drain(problems: &mut mpsc::UnboundedReceiver<String>) -> Vec<String> {
     let mut seen = Vec::new();
     while let Ok(problem) = problems.try_recv() {
         seen.push(problem);
     }
-    assert!(seen.is_empty(), "browser reported problems: {seen:#?}");
+    seen
+}
 
-    browser.close().await.unwrap();
-    handler_task.abort();
-    std::fs::remove_dir_all(&work_dir).ok();
-    database.drop().await;
+/// Runs `larder admin create-user`, giving the password on standard input.
+async fn create_user(
+    work_dir: &Path,
+    database_url: &str,
+    username: &str,
+    display_name: &str,
+    password: &str,
+) {
+    use tokio::io::AsyncWriteExt;
+
+    let mut child = Command::new(larder_binary())
+        .args([
+            "admin",
+            "create-user",
+            username,
+            "--display-name",
+            display_name,
+        ])
+        .env("LARDER_DATABASE_URL", database_url)
+        .current_dir(work_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("the larder binary must start");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    stdin
+        .write_all(format!("{password}\n").as_bytes())
+        .await
+        .expect("the password can be written");
+    drop(stdin);
+    let status = child.wait().await.expect("create-user must finish");
+    assert!(
+        status.success(),
+        "larder admin create-user failed: {status}"
+    );
 }
 
 /// A database created for one test run and dropped at its end.
@@ -162,10 +267,8 @@ fn chrome_executable() -> PathBuf {
         .expect("Chromium not found: install it or set LARDER_CHROME")
 }
 
-/// Starts the release binary against `database_url` on a free port with `work_dir` as its working
-/// directory, and waits until it accepts connections. The server is killed when
-/// the returned `Child` is dropped.
-async fn start_server(work_dir: &Path, database_url: &str) -> (Child, String) {
+/// `LARDER_BIN`, or the release build in `target/`.
+fn larder_binary() -> PathBuf {
     let binary = std::env::var_os("LARDER_BIN").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release/larder"),
         PathBuf::from,
@@ -175,6 +278,14 @@ async fn start_server(work_dir: &Path, database_url: &str) -> (Child, String) {
         "{} is missing: run `cargo leptos build --release --precompress` first",
         binary.display()
     );
+    binary
+}
+
+/// Starts the release binary against `database_url` on a free port with `work_dir` as its working
+/// directory, and waits until it accepts connections. The server is killed when
+/// the returned `Child` is dropped.
+async fn start_server(work_dir: &Path, database_url: &str) -> (Child, String) {
+    let binary = larder_binary();
     let port = TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("the OS must hand out a free port")

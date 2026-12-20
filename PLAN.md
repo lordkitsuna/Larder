@@ -48,7 +48,7 @@ docs/ARCHITECTURE.md, docs/DECISIONS.md, docs/inventory/seafile-features.md.
 - Verify the chunker builds for `wasm32-unknown-unknown`.
 
 ## Phase 2: Accounts
-### 2.1 Users and sessions
+### 2.1 Users and sessions (done, D-014)
 Argon2id password hashes; sessions table (random token in an HttpOnly, SameSite=Lax
 cookie, only its hash stored); Origin check on state-changing requests; `larder admin
 create-user`; login/logout pages; auth extractor for Axum and server functions.

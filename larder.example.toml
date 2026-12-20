@@ -13,3 +13,7 @@ data_dir = "data"
 
 # Maximum pooled database connections (LARDER_DATABASE_MAX_CONNECTIONS).
 database_max_connections = 16
+
+# Address users reach Larder at, scheme and host only (LARDER_PUBLIC_URL).
+# With https:// cookies are marked Secure. Unset: plain HTTP is assumed.
+# public_url = "https://files.example.com"

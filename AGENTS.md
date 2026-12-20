@@ -37,12 +37,13 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 ## Layout (crates exist since step 1.1; most are stubs until their step)
 | Path | Job |
 |---|---|
-| `crates/larder-core` | Domain types and rules, no I/O: ids, path names, permissions, errors. |
+| `crates/larder-core` | Domain types and rules, no I/O: ids, `Username`, `Role`, later path names and permissions. |
 | `crates/larder-chunk` | FastCDC chunking (`Chunker`, push-based), BLAKE3 `ChunkId`, later chunk encryption. Builds for the server **and** `wasm32-unknown-unknown`. |
 | `crates/larder-store` | Chunk store on disk: `ChunkBatch` durable batched writes, reads, listing for GC. Synchronous: call from `spawn_blocking`. |
 | `crates/larder-db` | sqlx queries and embedded migrations (`crates/larder-db/migrations`). |
+| `crates/larder-service` | Server-side application logic: accounts, password hashing, sessions and their cookie (D-014). Used by `larder-server` and, behind `ssr`, by `larder-app`'s server functions. |
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. |
-| `crates/larder-server` | The `larder` binary: Axum router, config, CLI, embedded assets (`build.rs` prepares `target/site`). |
+| `crates/larder-server` | The `larder` binary: Axum router, session and Origin middleware, config, CLI (`serve`, `admin create-user`), embedded assets (`build.rs` prepares `target/site`). |
 | `crates/larder-e2e` | Headless-Chromium tests against the release binary (feature `e2e`). |
 | `crates/larder-wasm` | Browser entry point: hydration, upload worker (chunk, hash, encrypt). |
 | `crates/larder-app/style/main.css`, `crates/larder-app/public/` | Stylesheet (served as `/pkg/larder.css`) and static files copied to the site root. |
@@ -81,8 +82,12 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
 - Dev PostgreSQL 19: `scripts/dev-db.sh up|down|url|psql|destroy` (podman,
   127.0.0.1:55432, database `larder`; password generated into the untracked `.env`).
   Never print `scripts/dev-db.sh url` into logs or commits: pass it inline as below.
+  `psql` is interactive (no arguments); for a one-off query from a script use
+  `podman exec larder-dev-db psql -U postgres -d larder -Atc '...'`.
+- A local account for the dev server: `LARDER_DATABASE_URL="$(scripts/dev-db.sh url)"
+  target/release/larder admin create-user <name> [--admin]` (asks for the password).
 - Database tests (never at the same time as the regular suite):
-  `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-db -p larder-server --features larder-db/db-tests,larder-server/db-tests`.
+  `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-db -p larder-server -p larder-service --features larder-db/db-tests,larder-server/db-tests,larder-service/db-tests`.
   `#[sqlx::test]` creates and drops a database per test. Add each new crate with
   a `db-tests` feature to this command.
 - Queries use `sqlx::query!`-style macros checked against the committed `.sqlx/`
@@ -93,8 +98,10 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-34 tests in `cargo test --workspace` (larder-chunk 11, larder-db 4, larder-server
-10 unit + 4 router, larder-store 5); database suite 3 (larder-db 2, larder-server 1); e2e 1. Update when the
+53 tests in `cargo test --workspace` (larder-chunk 11, larder-core 2, larder-db 4,
+larder-server 16 unit + 6 router, larder-service 9, larder-store 5); database suite
+10 (larder-db 2, larder-server 1 healthz + 3 login, larder-service 4; the command
+runs 45 including those crates' other tests); e2e 1 (`login_flow`). Update when the
 counts change.
 
 ## Rules specific to this project
@@ -109,5 +116,5 @@ counts change.
   committed; regenerate with `cargo sqlx prepare --workspace` after changing a query.
 - Never commit database URLs or passwords. The dev database password lives in an
   untracked `.env`.
-- Server-only crates (`larder-db`, `larder-store`, `tokio` I/O) must never become
+- Server-only crates (`larder-db`, `larder-service`, `larder-store`, `tokio` I/O) must never become
   dependencies of the `hydrate`/WASM build.

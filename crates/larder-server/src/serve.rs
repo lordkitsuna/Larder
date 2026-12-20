@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 
 use larder_db::Database;
 use larder_db::DatabaseError;
+use larder_service::Services;
 use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::SignalKind;
@@ -32,10 +33,12 @@ pub enum ServeError {
 /// Connects to the database and applies pending migrations, then listens on
 /// `config.listen` and serves until Ctrl-C or SIGTERM.
 pub async fn serve(config: Config) -> Result<(), ServeError> {
-    let url = config.database_url.as_ref().ok_or(ServeError::NoDatabase)?;
-    let database = Database::connect(url, config.database_max_connections).await?;
-    database.migrate().await?;
+    let database = connect(&config).await?;
     tracing::info!("database ready");
+    let services = Services {
+        database,
+        cookie_scheme: config.cookie_scheme(),
+    };
 
     let listener = TcpListener::bind(config.listen)
         .await
@@ -50,10 +53,18 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         );
     }
     tracing::info!("listening on http://{}", config.listen);
-    axum::serve(listener, router(&config, database))
+    axum::serve(listener, router(&config, services))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+/// Connects to the configured database and applies pending migrations.
+pub(crate) async fn connect(config: &Config) -> Result<Database, ServeError> {
+    let url = config.database_url.as_ref().ok_or(ServeError::NoDatabase)?;
+    let database = Database::connect(url, config.database_max_connections).await?;
+    database.migrate().await?;
+    Ok(database)
 }
 
 /// Resolves on Ctrl-C or, on Unix, SIGTERM (what systemd and podman send).

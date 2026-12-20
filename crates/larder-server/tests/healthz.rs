@@ -8,12 +8,18 @@ use axum::http::Request;
 use axum::http::StatusCode;
 use larder_db::Database;
 use larder_server::Config;
+use larder_service::CookieScheme;
+use larder_service::Services;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn healthz_is_ok_with_a_database(pool: PgPool) {
-    let response = larder_server::router(&Config::default(), Database::from_pool(pool))
+    let services = Services {
+        database: Database::from_pool(pool),
+        cookie_scheme: CookieScheme::Http,
+    };
+    let response = larder_server::router(&Config::default(), services)
         .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
         .await
         .unwrap();

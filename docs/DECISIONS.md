@@ -228,3 +228,37 @@ Decisions:
 Open (phase 4 and phase 12): batched large writes reach 58 % of a plain file and
 cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
 `fallocate`, and io_uring before changing the format.
+
+## D-014 Accounts, sessions and request forgery protection (2026-12-19)
+- **Passwords**: Argon2id with the `argon2` crate defaults, m = 19 MiB, t = 2,
+  p = 1 (OWASP's first recommended setting), stored as PHC strings so the
+  parameters can be raised later without a migration. Hashing runs on a blocking
+  thread. 8 characters minimum (NIST SP 800-63B), 1024 bytes maximum (bounds the
+  work one request can force). Unknown usernames are checked against a dummy hash,
+  so a failed login takes the same time whether or not the user exists, and the
+  error never says which part was wrong.
+- **Usernames**: `[a-z0-9][a-z0-9._-]{0,63}`, lowercased on input, enforced by
+  `larder_core::Username` and a `CHECK` constraint. Lowercasing on input instead
+  of a `citext`/`lower()` index keeps one spelling in the table and one plain
+  unique index.
+- **Sessions**: 32 random bytes from the OS as the cookie value (64 hex digits);
+  the table stores only its BLAKE3 hash, so a database leak gives no live
+  sessions. Sliding expiry of 30 days; `last_seen_at`/`expires_at` are updated at
+  most once an hour per session, so ordinary requests do no write.
+  `delete_expired_sessions` exists; a periodic sweep comes with the other
+  background jobs. Server-side sessions instead of signed tokens, so logout and
+  account removal take effect at once.
+- **Cookie**: `larder_session`, `Path=/; HttpOnly; SameSite=Lax`, `Secure` when
+  the new `public_url` setting starts with `https://`.
+- **Forgery protection**: every request other than GET/HEAD/OPTIONS must carry an
+  `Origin` equal to its own `Host` or to `public_url`. Without `Origin`, a
+  `Sec-Fetch-Site: cross-site` is refused and anything else passes (non-browser
+  clients); SameSite=Lax already keeps browsers from sending the cookie on
+  cross-site POSTs. No CSRF tokens: every supported browser sends `Origin` on
+  POST.
+- **Access**: one middleware resolves the cookie into a `CurrentUser` request
+  extension. Signed-out GETs of anything but `/login`, `/healthz`, `/favicon.svg`,
+  `/pkg/*` and `/api/*` redirect to `/login`. Server functions check the user
+  themselves, because server functions like login must work signed out.
+- **Not yet**: login rate limiting (phase 12), password change (2.2), admin user
+  management in the web UI (phase 9).

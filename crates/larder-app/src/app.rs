@@ -1,17 +1,21 @@
-//! The root component: page metadata, the app frame and the router.
+//! The root component: page metadata and the routes.
 
 use leptos::prelude::*;
 use leptos_meta::Stylesheet;
 use leptos_meta::Title;
 use leptos_meta::provide_meta_context;
+use leptos_router::components::ParentRoute;
 use leptos_router::components::Route;
 use leptos_router::components::Router;
 use leptos_router::components::Routes;
 use leptos_router::path;
 
+use crate::frame::Frame;
 use crate::home_page::HomePage;
+use crate::login_page::LoginPage;
 
-/// The whole application: top bar, side navigation and the routed main pane.
+/// The whole application. Signed-out visitors only ever see the login page:
+/// the server redirects everything else there.
 #[component]
 pub fn App() -> impl IntoView {
     provide_meta_context();
@@ -20,20 +24,12 @@ pub fn App() -> impl IntoView {
         <Stylesheet id="larder" href="/pkg/larder.css"/>
         <Title text="Larder"/>
         <Router>
-            <div class="frame">
-                <header class="top-bar">
-                    <a class="logo" href="/">"Larder"</a>
-                </header>
-                <nav class="side-nav" aria-label="Main">
-                    <h2 class="side-nav-heading">"Files"</h2>
-                    <a class="side-nav-item active" href="/">"My Libraries"</a>
-                </nav>
-                <main class="main-pane">
-                    <Routes fallback=|| view! { <p class="empty">"Page not found."</p> }>
-                        <Route path=path!("/") view=HomePage/>
-                    </Routes>
-                </main>
-            </div>
+            <Routes fallback=|| view! { <p class="empty">"Page not found."</p> }>
+                <Route path=path!("/login") view=LoginPage/>
+                <ParentRoute path=path!("") view=Frame>
+                    <Route path=path!("") view=HomePage/>
+                </ParentRoute>
+            </Routes>
         </Router>
     }
 }

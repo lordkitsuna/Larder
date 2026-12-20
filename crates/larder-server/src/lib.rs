@@ -1,13 +1,19 @@
 //! The `larder` server: configuration, HTTP router and embedded site assets.
 
+mod admin;
 mod app_state;
 mod assets;
 mod cli;
 mod config;
 mod health;
+mod origin_check;
 mod router;
 mod serve;
+mod session;
 
+pub use admin::AdminError;
+pub use admin::create_user;
+pub use cli::AdminCommand;
 pub use cli::Cli;
 pub use cli::Command;
 pub use config::Config;

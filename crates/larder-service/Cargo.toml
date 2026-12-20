@@ -1,0 +1,32 @@
+[package]
+name = "larder-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Server-side application logic shared by the HTTP layer (larder-server) and
+# Leptos server functions (larder-app with `ssr`). Never a dependency of the
+# browser build.
+
+[dependencies]
+argon2.workspace = true
+blake3.workspace = true
+getrandom.workspace = true
+http.workspace = true
+larder-core.workspace = true
+larder-db.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+sqlx.workspace = true
+
+[features]
+# Tests that need PostgreSQL (DATABASE_URL); see AGENTS.md.
+db-tests = []
+
+[lints]
+workspace = true

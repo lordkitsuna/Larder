@@ -12,7 +12,7 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 
 /// `200 ok` when the database answers within [`TIMEOUT`], `503` otherwise.
 pub async fn healthz(State(state): State<AppState>) -> (StatusCode, &'static str) {
-    match tokio::time::timeout(TIMEOUT, state.database.ping()).await {
+    match tokio::time::timeout(TIMEOUT, state.services.database.ping()).await {
         Ok(Ok(())) => (StatusCode::OK, "ok"),
         Ok(Err(error)) => {
             tracing::warn!("health check failed: {error}");

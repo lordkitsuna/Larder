@@ -51,3 +51,16 @@ benchmark and `store_bench` example; results and choices in D-013 (two-level
 layout and per-chunk flushing rejected). Benchmarks ran on the owner's NVMe root
 (in `~/.cache/larder-bench`, removed afterwards) and on `/mnt` (bcachefs SATA).
 Local session.
+
+## 2.1 Users and sessions (2026-12-19)
+Migration `0001_users.sql` (`users`, `sessions`). `larder-core`: `Username`,
+`UserId`, `Role`. `larder-db`: user and session queries. New `larder-service`
+crate: Argon2id hashing, `SessionToken` (random, stored as its BLAKE3 hash),
+cookie helpers, `log_in`/`log_out`/`session_user`/`create_user`. `larder-server`:
+session middleware (redirect to `/login`), Origin check, `public_url` setting,
+`larder admin create-user` (password from the terminal or stdin). `larder-app`:
+login page, frame with user name and Log out, `log_in`/`log_out`/`current_user`
+server functions; the hydration counter is gone. The e2e test became the login
+flow and now waits for Chromium to exit before removing its folder (earlier runs
+had left `/tmp/larder-e2e-*` folders behind; removed). Parameters in D-014.
+Local session.

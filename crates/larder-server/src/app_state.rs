@@ -1,14 +1,19 @@
 //! State shared by every request handler.
 
+use std::sync::Arc;
+
 use axum::extract::FromRef;
-use larder_db::Database;
+use larder_service::Services;
 use leptos::config::LeptosOptions;
 
 /// What handlers can reach through axum's `State` extractor.
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub leptos_options: LeptosOptions,
-    pub database: Database,
+    pub services: Services,
+    /// `public_url`'s origin, accepted by the Origin check besides the request's
+    /// own host.
+    pub public_origin: Option<Arc<str>>,
 }
 
 impl FromRef<AppState> for LeptosOptions {

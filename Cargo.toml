@@ -12,16 +12,22 @@ publish = false
 [workspace.dependencies]
 larder-app = { path = "crates/larder-app" }
 larder-chunk = { path = "crates/larder-chunk" }
+larder-core = { path = "crates/larder-core" }
 larder-db = { path = "crates/larder-db" }
+larder-service = { path = "crates/larder-service" }
 
+argon2 = "0.6.0"
 axum = "0.8.9"
+blake3 = "1.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 console_error_panic_hook = "0.1.7"
+getrandom = "0.4.4"
 http = "1.6.0"
 leptos = "0.8.23"
 leptos_axum = "0.8.10"
 leptos_meta = "0.8.7"
 leptos_router = "0.8.17"
+rpassword = "7.5.5"
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate"] }
 serde = { version = "1.0.230", features = ["derive"] }

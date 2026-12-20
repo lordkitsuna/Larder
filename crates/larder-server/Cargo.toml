@@ -15,9 +15,12 @@ axum.workspace = true
 clap.workspace = true
 http.workspace = true
 larder-app = { workspace = true, features = ["ssr"] }
+larder-core.workspace = true
 larder-db.workspace = true
+larder-service.workspace = true
 leptos = { workspace = true, features = ["ssr"] }
 leptos_axum.workspace = true
+rpassword.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 thiserror.workspace = true
