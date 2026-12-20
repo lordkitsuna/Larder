@@ -17,13 +17,15 @@ browser ──HTTP──▶ larder (one binary)
 
 ## Data model (Postgres; see D-003 to D-007)
 - `users`, `sessions`, `groups`, `group_members`.
-- `libraries` (owner, name, encrypted flag, wrapped key, head_seq, quota bookkeeping).
+- `libraries` (owner, name, head_seq, root_node_id, deleted_at; encryption fields
+  in phase 10, quota bookkeeping in phase 11). Deleting sets `deleted_at`; a purge
+  removes the rows later.
 - `library_changes` (library_id, seq, author, time, description): the history list.
-- `nodes` (stable id per file or folder inside a library).
+- `node_ids`: a sequence giving each file or folder a stable id (no table, D-015).
 - `entries` (node_id, parent_node_id, name, kind, file_version_id, valid_from):
   the live tree only. `entry_history` (same columns plus valid_to): append-only;
   together they give the tree at any seq (D-003).
-- `file_versions` (id, size, mtime, content id = BLAKE3 over the chunk list).
+- From phase 4: `file_versions` (id, size, mtime, content id = BLAKE3 over the chunk list).
 - `file_version_chunks` (file_version_id, index, offset, chunk_id, length): ordered;
   `offset` makes a byte-range read an index lookup.
 - `chunks` (id, size, created_at): what exists in the store, for the GC sweep.

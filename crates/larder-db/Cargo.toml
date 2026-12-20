@@ -11,6 +11,7 @@ larder-core.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

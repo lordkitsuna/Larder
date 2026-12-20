@@ -75,3 +75,17 @@ menu and logs in with the new one, and can save screenshots
 (`LARDER_E2E_SCREENSHOTS`); checked them for the login, home-with-menu and
 settings pages. The details panel moved to step 3.2, and side nav entries are
 added when their pages exist (no dead links). Local session.
+
+## 3.1 Library schema and core operations (2026-12-19)
+Migration `0002_libraries.sql`: `libraries` (UUID ids, unique live names per
+owner, `head_seq`, soft delete), `library_changes`, `entries`, `entry_history`,
+`node_ids` sequence. `larder-core`: `EntryName`, `EntryPath`, `LibraryId`,
+`NodeId`. `larder-db`: library CRUD and purge; tree queries (resolve path in one
+recursive query, list folder, create folder, delete subtree), each change taking
+the next number from the locked library row. `larder-service`: owner-only
+access checks (`FilesError`). Measured the subtree delete on 1,000,000 rows: the
+first version was cancelled after 13 minutes; walking only folders and dropping
+two per-row foreign keys brought it to 38 s (4.7 s for 200,000 rows) on the busy
+dev machine (D-015). The owner switched the machine's disks to the bfq I/O
+scheduler during this step, because other projects share the disks. File tables
+moved to step 4.1. Local session.

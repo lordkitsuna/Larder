@@ -57,7 +57,7 @@ Seafile-like layout (top bar, side nav, main pane, details panel) per
 docs/inventory/seafile-features.md; user menu; password change.
 
 ## Phase 3: Libraries and tree
-### 3.1 Schema and core operations
+### 3.1 Schema and core operations (done, D-015; file tables moved to 4.1)
 Migrations for libraries, library_changes, nodes, entries, entry_history,
 file_versions, file_version_chunks, chunks (D-003). Library create/rename/delete.
 Folder delete moves the whole subtree to history (D-003); measure it on a
@@ -69,6 +69,8 @@ Test listing of 10,000 entries against the target.
 
 ## Phase 4: Upload and download
 ### 4.1 Chunked upload API and plain streaming upload (D-006)
+Migration for file_versions, file_version_chunks and chunks (D-015), and the
+foreign key from entries.file_version_id.
 ### 4.2 Browser uploader: Web Worker in WASM, parallel chunk PUTs, resume, progress dialog, folder upload
 ### 4.3 Download: streaming, Range, folder/multi-select zip (streamed, no temp file)
 

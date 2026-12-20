@@ -1,24 +1,25 @@
 # Progress
 
 ## State
-Phase 2 (accounts) is done. One `larder` binary server-renders the Seafile-style
-shell with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
-startup. Accounts are made with `larder admin create-user`; signed-out visitors
-are sent to `/login`; login sets an HttpOnly session cookie (only its BLAKE3 hash
-is stored); the top bar's user menu (a `<details>` dropdown) leads to Settings,
-where the password can be changed (the user's other sessions end), and to Log
-out. State-changing requests must come from Larder's own origin (D-014).
-`larder-chunk` and `larder-store` exist with benchmarks (D-013) but are not wired
-into the server yet. Decisions: docs/DECISIONS.md D-001 to D-014.
+Phases 1-2 and step 3.1 are done. One `larder` binary server-renders the
+Seafile-style shell with its embedded WASM bundle, connects to PostgreSQL 19 and
+migrates at startup. Accounts, sessions, login/logout, the user menu and password
+change work (D-014). The library schema exists (migration 0002: libraries,
+library_changes, entries, entry_history, the node_ids sequence) with service
+functions to create, list, rename and delete libraries and to list, create and
+delete folders; folder delete moves the subtree to history in one statement
+(D-015). No library UI yet. `larder-chunk` and `larder-store` exist with
+benchmarks (D-013) but are not wired in. Decisions: docs/DECISIONS.md D-001 to
+D-015.
 
 ## Next
-Step 3.1, library schema and core operations (PLAN.md "3.1"), committed to
-`main`. Migration for libraries, library_changes, nodes, entries, entry_history,
-file_versions, file_version_chunks and chunks per D-003 and docs/ARCHITECTURE.md;
-re-read both first and reconcile any differences in D-003. Service functions to
-create, rename and delete libraries (owner only for now), and the tree operations
-that 3.2 and phase 5 build on: list a folder, mkdir, and folder delete that moves
-the whole subtree to `entry_history` in one statement. Measure that delete on a
-1,000,000-entry subtree in the dev database (generate rows with SQL, not through
-the service) and record the time; batch inside the transaction if it is too slow.
-DB tests for each operation. No UI in this step.
+Step 3.2, browsing UI (PLAN.md "3.2"), committed to `main`. Server functions over
+the 3.1 service functions. My Libraries page: table of the user's libraries
+(name, modified), New Library dialog, rename and delete from a row menu, empty
+state. Library view at `/library/<id>/<path>`: breadcrumbs, folder table (name,
+modified; size once files exist), folders first then by name, sortable by name
+and modified, New Folder, delete with confirmation; list/grid toggle can wait for
+thumbnails (phase 7) if the grid has nothing to show. Right-hand details panel for
+the selected library or entry. Test: router/DB tests for the server functions,
+e2e flow create library → folder → open → delete, screenshots checked, and a
+listing of 10,000 entries timed against docs/ARCHITECTURE.md's target.

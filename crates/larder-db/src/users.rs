@@ -6,6 +6,7 @@ use larder_core::Username;
 
 use crate::database::Database;
 use crate::database::DatabaseError;
+use crate::database::is_unique_violation;
 
 /// A user as the rest of Larder sees it (no password hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +25,6 @@ pub enum CreateUserError {
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }
-
-/// PostgreSQL's `unique_violation`.
-const UNIQUE_VIOLATION: &str = "23505";
 
 impl Database {
     /// Adds a user. `password_hash` is an Argon2id PHC string.
@@ -50,11 +48,7 @@ impl Database {
         .await;
         match result {
             Ok(id) => Ok(UserId::new(id)),
-            Err(sqlx::Error::Database(error))
-                if error.code().as_deref() == Some(UNIQUE_VIOLATION) =>
-            {
-                Err(CreateUserError::UsernameTaken)
-            }
+            Err(error) if is_unique_violation(&error) => Err(CreateUserError::UsernameTaken),
             Err(error) => Err(CreateUserError::Database(error.into())),
         }
     }

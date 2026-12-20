@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE libraries SET head_seq = head_seq + 1, updated_at = now()\n         WHERE id = $1 AND deleted_at IS NULL\n         RETURNING head_seq",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "head_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "head_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e9852bc53a67a89601f2a32f2897c621ee1918c4292008c1f695fe80973db982"
+}

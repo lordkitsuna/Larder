@@ -1,0 +1,264 @@
+//! A library's file tree: listing folders, resolving paths, and changes that
+//! take the next change sequence number (D-003, D-015).
+
+use larder_core::EntryName;
+use larder_core::LibraryId;
+use larder_core::NodeId;
+use larder_core::UserId;
+use sqlx::PgConnection;
+
+use crate::database::Database;
+use crate::database::DatabaseError;
+use crate::database::is_unique_violation;
+
+/// A live file or folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryRecord {
+    pub node_id: NodeId,
+    /// Empty for the root folder.
+    pub name: String,
+    pub is_folder: bool,
+    /// Change that last wrote this entry.
+    pub changed_seq: i64,
+    /// When that change happened, in seconds since 1970.
+    pub changed_at: i64,
+}
+
+/// Why a tree operation failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TreeError {
+    #[error("the library does not exist")]
+    LibraryNotFound,
+    #[error("the file or folder does not exist")]
+    NotFound,
+    #[error("not a folder")]
+    NotAFolder,
+    #[error("an item with this name already exists here")]
+    NameTaken,
+    #[error("the library's root folder cannot be deleted")]
+    IsRoot,
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+}
+
+impl From<sqlx::Error> for TreeError {
+    fn from(error: sqlx::Error) -> Self {
+        if is_unique_violation(&error) {
+            Self::NameTaken
+        } else {
+            Self::Database(error.into())
+        }
+    }
+}
+
+/// Takes the library's next change sequence number and records the change.
+/// Updating the library row locks it until the transaction ends, so changes to
+/// one library are serialised and their numbers follow commit order (D-015).
+async fn begin_change(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    author_id: UserId,
+    description: &str,
+) -> Result<i64, TreeError> {
+    let seq = sqlx::query_scalar!(
+        "UPDATE libraries SET head_seq = head_seq + 1, updated_at = now()
+         WHERE id = $1 AND deleted_at IS NULL
+         RETURNING head_seq",
+        library_id.get(),
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or(TreeError::LibraryNotFound)?;
+    sqlx::query!(
+        "INSERT INTO library_changes (library_id, seq, author_id, description)
+         VALUES ($1, $2, $3, $4)",
+        library_id.get(),
+        seq,
+        author_id.get(),
+        description,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(seq)
+}
+
+/// The live entry `node_id`, if any.
+async fn live_entry(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    node_id: NodeId,
+) -> Result<Option<(String, bool, bool)>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT name, is_folder, parent_node_id IS NULL AS "is_root!"
+           FROM entries WHERE library_id = $1 AND node_id = $2"#,
+        library_id.get(),
+        node_id.get(),
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(row.map(|row| (row.name, row.is_folder, row.is_root)))
+}
+
+impl Database {
+    /// The live entry at `path` (names from the root down; empty for the
+    /// root), if every step exists.
+    pub async fn resolve_path(
+        &self,
+        library_id: LibraryId,
+        path: &[EntryName],
+    ) -> Result<Option<EntryRecord>, DatabaseError> {
+        let names: Vec<&str> = path.iter().map(EntryName::as_str).collect();
+        let row = sqlx::query!(
+            r#"WITH RECURSIVE walk (node_id, depth) AS (
+                   SELECT root_node_id, 0 FROM libraries
+                   WHERE id = $1 AND deleted_at IS NULL
+                   UNION ALL
+                   SELECT e.node_id, w.depth + 1
+                   FROM walk w JOIN entries e
+                     ON e.library_id = $1 AND e.parent_node_id = w.node_id
+                    AND e.name = ($2::text[])[w.depth + 1]
+                   WHERE w.depth < cardinality($2::text[])
+               )
+               SELECT e.node_id, e.name, e.is_folder, e.valid_from,
+                      extract(epoch FROM c.created_at)::bigint AS "changed_at!"
+               FROM walk w
+               JOIN entries e ON e.library_id = $1 AND e.node_id = w.node_id
+               JOIN library_changes c ON c.library_id = $1 AND c.seq = e.valid_from
+               WHERE w.depth = cardinality($2::text[])"#,
+            library_id.get(),
+            &names as &[&str],
+        )
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.map(|row| EntryRecord {
+            node_id: NodeId::new(row.node_id),
+            name: row.name,
+            is_folder: row.is_folder,
+            changed_seq: row.valid_from,
+            changed_at: row.changed_at,
+        }))
+    }
+
+    /// The live children of a folder, by name.
+    pub async fn list_folder(
+        &self,
+        library_id: LibraryId,
+        folder: NodeId,
+    ) -> Result<Vec<EntryRecord>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"SELECT e.node_id, e.name, e.is_folder, e.valid_from,
+                      extract(epoch FROM c.created_at)::bigint AS "changed_at!"
+               FROM entries e
+               JOIN library_changes c ON c.library_id = e.library_id AND c.seq = e.valid_from
+               WHERE e.library_id = $1 AND e.parent_node_id = $2
+               ORDER BY e.name"#,
+            library_id.get(),
+            folder.get(),
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| EntryRecord {
+                node_id: NodeId::new(row.node_id),
+                name: row.name,
+                is_folder: row.is_folder,
+                changed_seq: row.valid_from,
+                changed_at: row.changed_at,
+            })
+            .collect())
+    }
+
+    /// Creates an empty folder `name` in the folder `parent`.
+    pub async fn create_folder(
+        &self,
+        library_id: LibraryId,
+        parent: NodeId,
+        name: &EntryName,
+        author_id: UserId,
+    ) -> Result<NodeId, TreeError> {
+        let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        let seq = begin_change(
+            &mut transaction,
+            library_id,
+            author_id,
+            &format!("Created folder \"{name}\""),
+        )
+        .await?;
+        match live_entry(&mut transaction, library_id, parent).await? {
+            None => return Err(TreeError::NotFound),
+            Some((_, false, _)) => return Err(TreeError::NotAFolder),
+            Some(_) => {}
+        }
+        let node_id = sqlx::query_scalar!(
+            r#"INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, valid_from)
+               VALUES ($1, nextval('node_ids'), $2, $3, true, $4)
+               RETURNING node_id"#,
+            library_id.get(),
+            parent.get(),
+            name.as_str(),
+            seq,
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        transaction.commit().await.map_err(DatabaseError::from)?;
+        Ok(NodeId::new(node_id))
+    }
+
+    /// Deletes a file or a folder with everything in it: the rows move from
+    /// `entries` to `entry_history` in one statement (D-003). Returns how many
+    /// rows moved. Time grows with the subtree: about 26,000 rows a second was
+    /// measured (D-015).
+    pub async fn delete_entry(
+        &self,
+        library_id: LibraryId,
+        node_id: NodeId,
+        author_id: UserId,
+    ) -> Result<u64, TreeError> {
+        let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        // Look first so the change can be described; the library row lock
+        // taken below keeps the entry from changing in between.
+        let name = match live_entry(&mut transaction, library_id, node_id).await? {
+            None => return Err(TreeError::NotFound),
+            Some((_, _, true)) => return Err(TreeError::IsRoot),
+            Some((name, _, false)) => name,
+        };
+        let seq = begin_change(
+            &mut transaction,
+            library_id,
+            author_id,
+            &format!("Deleted \"{name}\""),
+        )
+        .await?;
+        // The walk only expands folders (files have no children), and the
+        // DELETE takes the node itself plus every child of a walked folder.
+        let moved = sqlx::query!(
+            "WITH RECURSIVE folders (node_id) AS (
+                 SELECT node_id FROM entries
+                 WHERE library_id = $1 AND node_id = $2 AND is_folder
+                 UNION ALL
+                 SELECT e.node_id FROM entries e JOIN folders f
+                   ON e.library_id = $1 AND e.parent_node_id = f.node_id
+                 WHERE e.is_folder
+             ), moved AS (
+                 DELETE FROM entries e
+                 WHERE e.library_id = $1
+                   AND (e.node_id = $2 OR e.parent_node_id IN (SELECT node_id FROM folders))
+                 RETURNING e.*
+             )
+             INSERT INTO entry_history (library_id, node_id, parent_node_id, name, is_folder,
+                                        file_version_id, valid_from, valid_to)
+             SELECT library_id, node_id, parent_node_id, name, is_folder,
+                    file_version_id, valid_from, $3
+             FROM moved",
+            library_id.get(),
+            node_id.get(),
+            seq,
+        )
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        transaction.commit().await.map_err(DatabaseError::from)?;
+        Ok(moved)
+    }
+}

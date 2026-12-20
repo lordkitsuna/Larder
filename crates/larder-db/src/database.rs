@@ -27,6 +27,11 @@ pub enum DatabaseError {
     Query(#[from] sqlx::Error),
 }
 
+/// Whether `error` is PostgreSQL's `unique_violation`.
+pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(error) if error.code().as_deref() == Some("23505"))
+}
+
 /// Handle to the Larder database. Cheap to clone: clones share one pool.
 #[derive(Debug, Clone)]
 pub struct Database {

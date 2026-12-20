@@ -60,6 +60,8 @@ latency to every listing; GC has to walk every reachable commit and object.
   the same way. If deleting a huge folder (around a million rows) is too slow when
   measured in step 3.1, batch it inside the transaction instead of changing the
   model.
+- Amended by D-015 (step 3.1): no `nodes` table, no foreign key from
+  `entries.parent_node_id`, and the measured cost of a large folder delete.
 - Consequences: rename and move are O(1) (one row moved to history, one written);
   copy is metadata-only (chunks are shared); restore-to-snapshot and file history
   are queries.
@@ -262,3 +264,48 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
   themselves, because server functions like login must work signed out.
 - **Not yet**: login rate limiting (phase 12), password change (2.2), admin user
   management in the web UI (phase 9).
+
+## D-015 Library schema details and the cost of deleting a folder (2026-12-19)
+- **Change numbers come from the library row**: `UPDATE libraries SET head_seq =
+  head_seq + 1 ... RETURNING head_seq`. The row lock lasts until commit, so the
+  changes to one library are serialised and their numbers follow commit order,
+  which snapshots (`valid_from <= S < valid_to`) need. A PostgreSQL sequence was
+  rejected: it is not transactional, so numbers would have gaps and could commit
+  out of order. Metadata transactions are short (chunks are stored before them,
+  D-005), so serialising per library is cheap; different libraries never wait on
+  each other. The D-003 line "writers to different files in one library don't
+  conflict" now means: they don't fail, they queue for milliseconds.
+- **No `nodes` table**: node ids come from the `node_ids` sequence. A table with
+  only ids would add one row per file for nothing.
+- **No foreign keys checked per moved row**: `entries.parent_node_id` →
+  `entries` and `entry_history` → `libraries` were dropped after measuring.
+  Their per-row triggers dominated the subtree move. The service keeps every live
+  row's parent a live folder (changes lock the library first), and the DB tests
+  run an orphan check. `entries` → `libraries` stays (checked on insert only).
+- **Folder delete** stays one set-based statement (D-003). The recursive walk
+  expands only folders, since files have no children, so a 1,000,000-entry
+  subtree with 1,000 folders needs about 1,000 index probes, not 1,000,000.
+  Measured on the dev container (default settings, a disk busy with other
+  work), subtree 1,000 folders × 999 files plus 200,000 other rows:
+
+  | Variant | 200,000 rows | 1,000,000 rows |
+  |---|---|---|
+  | First version (walk every node, both FKs) | 12.7 s | cancelled after 13 min |
+  | Walk folders only, no per-row FKs | 4.7 s | 38 s |
+  | ... without the two history indexes | 1.4 s | not run |
+  | `DELETE` alone, no history insert | 0.09 s | not run |
+
+  The remaining cost is writing the history rows and their two indexes, linear in
+  the subtree (about 26,000 rows a second here). Batching inside the transaction
+  would not shorten it or the library lock, so the model stays. A 1,000-entry
+  folder takes about 40 ms. When phase 5 connects deletion to the UI, deletes of
+  large subtrees (count the folder's descendants first) run as a background job
+  so the request returns at once; the library is locked for writes meanwhile.
+- **Library delete** only sets `deleted_at` (instant, frees the name, and the
+  later library trash can undo it); `purge_library` removes the rows, for now in
+  one transaction, later in batches from a background job.
+- **File tables move to phase 4** (`file_versions`, `file_version_chunks`,
+  `chunks`), with the upload protocol, so they are designed with the code that
+  uses them. `entries.file_version_id` gets its foreign key then.
+- Library ids are random UUIDs (`gen_random_uuid()`), so URLs reveal nothing
+  about other libraries; node ids stay internal.

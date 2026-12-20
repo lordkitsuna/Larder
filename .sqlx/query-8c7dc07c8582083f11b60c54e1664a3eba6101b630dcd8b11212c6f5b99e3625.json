@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.node_id, e.name, e.is_folder, e.valid_from,\n                      extract(epoch FROM c.created_at)::bigint AS \"changed_at!\"\n               FROM entries e\n               JOIN library_changes c ON c.library_id = e.library_id AND c.seq = e.valid_from\n               WHERE e.library_id = $1 AND e.parent_node_id = $2\n               ORDER BY e.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_folder",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "is_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "valid_from",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "valid_from"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "changed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "8c7dc07c8582083f11b60c54e1664a3eba6101b630dcd8b11212c6f5b99e3625"
+}

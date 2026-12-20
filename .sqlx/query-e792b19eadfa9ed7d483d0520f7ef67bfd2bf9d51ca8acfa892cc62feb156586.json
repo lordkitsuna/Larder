@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO libraries (owner_id, name, head_seq, root_node_id)\n               VALUES ($1, $2, 1, nextval('node_ids'))\n               RETURNING id, root_node_id, extract(epoch FROM updated_at)::bigint AS \"updated_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "root_node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "root_node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "updated_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e792b19eadfa9ed7d483d0520f7ef67bfd2bf9d51ca8acfa892cc62feb156586"
+}
