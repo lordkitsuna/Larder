@@ -187,3 +187,21 @@ The step's commit (94d87c4) went out without these doc updates: the
 script that writes them failed, and the commit ran anyway. They came in a
 follow-up commit. Lesson: chain doc scripts and the commit with `&&`, or
 run them as separate steps and check the result first.
+
+## 5.2 Multi-select and batch actions (2026-12-20)
+`move_entries`, `copy_entries` and `delete_entries` (larder-db) run a batch
+in one transaction and one change; `move_entry`, `copy_entry` and
+`delete_entry` share their code. The service has `move_paths`, `copy_paths`,
+`delete_paths` and `create_file`; the app has the `transfer_entries`,
+`delete_entries` and `create_file` server functions. The folder view has
+checkboxes with select-all, a selection toolbar (count and size, Download as
+one zip, Move, Copy, Delete) and New File. The Move/Copy dialog now takes a
+list of names.
+
+Tests:
+- DB: a batch is one change and all or nothing, copies number their names,
+  New File refuses a taken name;
+- a timed delete of 100,101 entries: 2.9 s, so deletes stay synchronous
+  until phase 6's job runner (D-021);
+- e2e: New File, checking two files, their zip, moving both, select-all and
+  deleting.

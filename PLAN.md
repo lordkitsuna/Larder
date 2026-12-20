@@ -83,14 +83,15 @@ library (D-003: a move is one row update, a copy is new entries that point at th
 same file versions, one statement for a whole folder); conflict naming
 "name (1).ext"; refusal to move a folder into itself; a move/copy dialog with a
 folder tree.
-### 5.2 Multi-select and batch actions
+### 5.2 Multi-select and batch actions (done, D-021)
 Checkbox column and select-all; toolbar actions for the selection (download as zip,
 move, copy, delete); "New File" (an empty file); deleting large folders in the
 background (D-015 follow-up) if measurements need it.
 
 ## Phase 6: History
 Trash with restore; file history with download/restore of old versions; library
-snapshots and restore; retention settings; GC sweep job (D-005).
+snapshots and restore; retention settings; GC sweep job (D-005). The job
+runner also takes over deletes of very large folders (D-021).
 
 ## Phase 7: Previews
 Image/text/Markdown/PDF/audio/video viewers; thumbnails generated on demand and

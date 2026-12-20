@@ -195,8 +195,8 @@ impl Database {
             .collect())
     }
 
-    /// Moves the entry `node_id` into the folder `target`, renamed to `name`
-    /// if given: one row, however big a folder is. Returns the name it got.
+    /// Renames the entry `node_id` (`name`) and/or moves it into the folder
+    /// `target`: one row, however big a folder is. Returns the name it got.
     pub async fn move_entry(
         &self,
         library_id: LibraryId,
@@ -219,43 +219,70 @@ impl Database {
             format!("Moved \"{}\"", source.name)
         };
         let seq = begin_change(&mut transaction, library_id, author_id, &description).await?;
-        let name = free_name(
+        let name = move_row(
             &mut transaction,
             library_id,
+            &source,
             target,
             &wanted,
-            source.is_folder,
             on_conflict,
-        )
-        .await?;
-        sqlx::query!(
-            "WITH old AS (
-                 SELECT * FROM entries WHERE library_id = $1 AND node_id = $2
-             ), history AS (
-                 INSERT INTO entry_history (library_id, node_id, parent_node_id, name, is_folder,
-                                            file_version_id, valid_from, valid_to)
-                 SELECT library_id, node_id, parent_node_id, name, is_folder, file_version_id,
-                        valid_from, $5
-                 FROM old
-             )
-             UPDATE entries SET parent_node_id = $3, name = $4, valid_from = $5
-             WHERE library_id = $1 AND node_id = $2",
-            library_id.get(),
-            node_id.get(),
-            target.get(),
-            name.as_str(),
             seq,
         )
-        .execute(&mut *transaction)
         .await?;
         transaction.commit().await.map_err(DatabaseError::from)?;
         Ok(name)
     }
 
+    /// Moves several entries into the folder `target` as one change; taken
+    /// names are numbered. Entries already in `target` stay. Returns the
+    /// names they got, in order.
+    pub async fn move_entries(
+        &self,
+        library_id: LibraryId,
+        nodes: &[NodeId],
+        target: NodeId,
+        author_id: UserId,
+    ) -> Result<Vec<EntryName>, TreeError> {
+        let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        let sources = sources(&mut transaction, library_id, nodes, target).await?;
+        let moving: Vec<&Source> = sources
+            .iter()
+            .filter(|source| source.parent != target)
+            .collect();
+        if moving.is_empty() {
+            return Ok(sources.into_iter().map(|source| source.name).collect());
+        }
+        let seq = begin_change(
+            &mut transaction,
+            library_id,
+            author_id,
+            &describe("Moved", &moving),
+        )
+        .await?;
+        let mut names = Vec::with_capacity(sources.len());
+        for source in &sources {
+            names.push(if source.parent == target {
+                source.name.clone()
+            } else {
+                move_row(
+                    &mut transaction,
+                    library_id,
+                    source,
+                    target,
+                    &source.name,
+                    OnConflict::Number,
+                    seq,
+                )
+                .await?
+            });
+        }
+        transaction.commit().await.map_err(DatabaseError::from)?;
+        Ok(names)
+    }
+
     /// Copies the entry `node_id` with everything below it into the folder
-    /// `target` with one statement; copied files share their versions (no
-    /// content is copied). Returns the name it got and how many entries were
-    /// created.
+    /// `target`; copied files share their versions (no content is copied).
+    /// Returns the name it got and how many entries were created.
     pub async fn copy_entry(
         &self,
         library_id: LibraryId,
@@ -263,56 +290,78 @@ impl Database {
         target: NodeId,
         author_id: UserId,
     ) -> Result<(EntryName, u64), TreeError> {
+        let (mut names, copied) = self
+            .copy_entries(library_id, &[node_id], target, author_id)
+            .await?;
+        Ok((names.remove(0), copied))
+    }
+
+    /// Copies several entries (with everything below them) into the folder
+    /// `target` as one change, one statement each; taken names are numbered.
+    /// Returns the names the copies got, in order, and how many entries were
+    /// created.
+    pub async fn copy_entries(
+        &self,
+        library_id: LibraryId,
+        nodes: &[NodeId],
+        target: NodeId,
+        author_id: UserId,
+    ) -> Result<(Vec<EntryName>, u64), TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
-        let source = source_entry(&mut transaction, library_id, node_id).await?;
-        check_target(&mut transaction, library_id, &source, target).await?;
+        let sources = sources(&mut transaction, library_id, nodes, target).await?;
+        let all: Vec<&Source> = sources.iter().collect();
         let seq = begin_change(
             &mut transaction,
             library_id,
             author_id,
-            &format!("Copied \"{}\"", source.name),
+            &describe("Copied", &all),
         )
         .await?;
-        let name = free_name(
-            &mut transaction,
-            library_id,
-            target,
-            &source.name,
-            source.is_folder,
-            OnConflict::Number,
-        )
-        .await?;
-        // `mapped` is materialized, so each row draws its new id once and
-        // the self-join maps every old parent to its copy.
-        let copied = sqlx::query!(
-            "WITH RECURSIVE tree AS (
-                 SELECT node_id, parent_node_id, name, is_folder, file_version_id
-                 FROM entries WHERE library_id = $1 AND node_id = $2
-                 UNION ALL
-                 SELECT e.node_id, e.parent_node_id, e.name, e.is_folder, e.file_version_id
-                 FROM entries e JOIN tree t ON e.library_id = $1 AND e.parent_node_id = t.node_id
-                 WHERE t.is_folder
-             ), mapped AS MATERIALIZED (
-                 SELECT tree.*, nextval('node_ids') AS new_id FROM tree
-             )
-             INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,
-                                  file_version_id, valid_from)
-             SELECT $1, m.new_id,
-                    CASE WHEN m.node_id = $2 THEN $3::bigint ELSE p.new_id END,
-                    CASE WHEN m.node_id = $2 THEN $4::text ELSE m.name END,
-                    m.is_folder, m.file_version_id, $5
-             FROM mapped m LEFT JOIN mapped p ON p.node_id = m.parent_node_id",
-            library_id.get(),
-            node_id.get(),
-            target.get(),
-            name.as_str(),
-            seq,
-        )
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
+        let mut names = Vec::with_capacity(sources.len());
+        let mut copied = 0;
+        for source in &sources {
+            let name = free_name(
+                &mut transaction,
+                library_id,
+                target,
+                &source.name,
+                source.is_folder,
+                OnConflict::Number,
+            )
+            .await?;
+            // `mapped` is materialized, so each row draws its new id once and
+            // the self-join maps every old parent to its copy.
+            copied += sqlx::query!(
+                "WITH RECURSIVE tree AS (
+                     SELECT node_id, parent_node_id, name, is_folder, file_version_id
+                     FROM entries WHERE library_id = $1 AND node_id = $2
+                     UNION ALL
+                     SELECT e.node_id, e.parent_node_id, e.name, e.is_folder, e.file_version_id
+                     FROM entries e JOIN tree t ON e.library_id = $1 AND e.parent_node_id = t.node_id
+                     WHERE t.is_folder
+                 ), mapped AS MATERIALIZED (
+                     SELECT tree.*, nextval('node_ids') AS new_id FROM tree
+                 )
+                 INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,
+                                      file_version_id, valid_from)
+                 SELECT $1, m.new_id,
+                        CASE WHEN m.node_id = $2 THEN $3::bigint ELSE p.new_id END,
+                        CASE WHEN m.node_id = $2 THEN $4::text ELSE m.name END,
+                        m.is_folder, m.file_version_id, $5
+                 FROM mapped m LEFT JOIN mapped p ON p.node_id = m.parent_node_id",
+                library_id.get(),
+                source.node.get(),
+                target.get(),
+                name.as_str(),
+                seq,
+            )
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected();
+            names.push(name);
+        }
         transaction.commit().await.map_err(DatabaseError::from)?;
-        Ok((name, copied))
+        Ok((names, copied))
     }
 
     /// Creates an empty folder `name` in the folder `parent`.
@@ -361,27 +410,41 @@ impl Database {
         node_id: NodeId,
         author_id: UserId,
     ) -> Result<u64, TreeError> {
+        self.delete_entries(library_id, &[node_id], author_id).await
+    }
+
+    /// Deletes several entries with everything in them as one change.
+    pub async fn delete_entries(
+        &self,
+        library_id: LibraryId,
+        nodes: &[NodeId],
+        author_id: UserId,
+    ) -> Result<u64, TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
         // Look first so the change can be described; the library row lock
-        // taken below keeps the entry from changing in between.
-        let name = match live_entry(&mut transaction, library_id, node_id).await? {
-            None => return Err(TreeError::NotFound),
-            Some((_, _, true)) => return Err(TreeError::IsRoot),
-            Some((name, _, false)) => name,
-        };
+        // taken below keeps the entries from changing in between.
+        let mut sources = Vec::with_capacity(nodes.len());
+        for &node in unique(nodes).iter() {
+            sources.push(source_entry(&mut transaction, library_id, node).await?);
+        }
+        if sources.is_empty() {
+            return Ok(0);
+        }
+        let all: Vec<&Source> = sources.iter().collect();
         let seq = begin_change(
             &mut transaction,
             library_id,
             author_id,
-            &format!("Deleted \"{name}\""),
+            &describe("Deleted", &all),
         )
         .await?;
+        let ids: Vec<i64> = sources.iter().map(|source| source.node.get()).collect();
         // The walk only expands folders (files have no children), and the
-        // DELETE takes the node itself plus every child of a walked folder.
+        // DELETE takes the nodes themselves plus every child of a walked folder.
         let moved = sqlx::query!(
             "WITH RECURSIVE folders (node_id) AS (
                  SELECT node_id FROM entries
-                 WHERE library_id = $1 AND node_id = $2 AND is_folder
+                 WHERE library_id = $1 AND node_id = ANY($2) AND is_folder
                  UNION ALL
                  SELECT e.node_id FROM entries e JOIN folders f
                    ON e.library_id = $1 AND e.parent_node_id = f.node_id
@@ -389,7 +452,7 @@ impl Database {
              ), moved AS (
                  DELETE FROM entries e
                  WHERE e.library_id = $1
-                   AND (e.node_id = $2 OR e.parent_node_id IN (SELECT node_id FROM folders))
+                   AND (e.node_id = ANY($2) OR e.parent_node_id IN (SELECT node_id FROM folders))
                  RETURNING e.*
              )
              INSERT INTO entry_history (library_id, node_id, parent_node_id, name, is_folder,
@@ -398,7 +461,7 @@ impl Database {
                     file_version_id, valid_from, $3
              FROM moved",
             library_id.get(),
-            node_id.get(),
+            &ids,
             seq,
         )
         .execute(&mut *transaction)
@@ -515,4 +578,81 @@ async fn free_name(
         .map(|n| wanted.numbered(n, is_folder))
         .find(|candidate| !taken.contains(candidate.as_str()))
         .ok_or(TreeError::NameTaken)
+}
+
+/// The ids without repeats, in their first order.
+fn unique(nodes: &[NodeId]) -> Vec<NodeId> {
+    let mut seen = std::collections::HashSet::new();
+    nodes
+        .iter()
+        .copied()
+        .filter(|node| seen.insert(*node))
+        .collect()
+}
+
+/// The sources of a batch move or copy into `target`, each checked.
+async fn sources(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    nodes: &[NodeId],
+    target: NodeId,
+) -> Result<Vec<Source>, TreeError> {
+    let mut sources = Vec::with_capacity(nodes.len());
+    for node in unique(nodes) {
+        let source = source_entry(connection, library_id, node).await?;
+        check_target(connection, library_id, &source, target).await?;
+        sources.push(source);
+    }
+    Ok(sources)
+}
+
+/// `Moved "a"` for one entry, `Moved 3 items` for more.
+fn describe(verb: &str, sources: &[&Source]) -> String {
+    match sources {
+        [one] => format!("{verb} \"{}\"", one.name),
+        many => format!("{verb} {} items", many.len()),
+    }
+}
+
+/// Puts `source` into `target` as `wanted` (or a free variant of it) and
+/// keeps its old row in history.
+async fn move_row(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+    source: &Source,
+    target: NodeId,
+    wanted: &EntryName,
+    on_conflict: OnConflict,
+    seq: i64,
+) -> Result<EntryName, TreeError> {
+    let name = free_name(
+        &mut *connection,
+        library_id,
+        target,
+        wanted,
+        source.is_folder,
+        on_conflict,
+    )
+    .await?;
+    sqlx::query!(
+        "WITH old AS (
+             SELECT * FROM entries WHERE library_id = $1 AND node_id = $2
+         ), history AS (
+             INSERT INTO entry_history (library_id, node_id, parent_node_id, name, is_folder,
+                                        file_version_id, valid_from, valid_to)
+             SELECT library_id, node_id, parent_node_id, name, is_folder, file_version_id,
+                    valid_from, $5
+             FROM old
+         )
+         UPDATE entries SET parent_node_id = $3, name = $4, valid_from = $5
+         WHERE library_id = $1 AND node_id = $2",
+        library_id.get(),
+        source.node.get(),
+        target.get(),
+        name.as_str(),
+        seq,
+    )
+    .execute(connection)
+    .await?;
+    Ok(name)
 }

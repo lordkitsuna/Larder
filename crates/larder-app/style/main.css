@@ -812,3 +812,29 @@ a.button {
   width: 18px;
   height: 18px;
 }
+
+/* Checkboxes and the toolbar for checked entries. */
+.check-cell {
+  width: 1%;
+  padding-right: 0;
+}
+
+.check-cell input {
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+tr.checked {
+  background: #fdf0e4;
+}
+
+.selection-toolbar {
+  align-items: center;
+}
+
+.selection-count {
+  margin-right: 4px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}

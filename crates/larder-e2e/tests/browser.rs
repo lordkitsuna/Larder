@@ -633,6 +633,100 @@ async fn rename_move_and_copy() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn act_on_several_entries() {
+    let harness = Harness::start("select").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "+ New File").await;
+    type_into(page, ".modal input[name=name]", "a.txt").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".item-name", "a.txt").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "F").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "F").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['bb'], 'b.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(page, ".item-name", "b.txt").await;
+
+    // Check the two files: the toolbar turns into the selection's actions.
+    for name in ["a.txt", "b.txt"] {
+        check_row(page, name).await;
+    }
+    wait_for_text(page, ".selection-count", "2 selected · 2 B").await;
+    screenshot(page, "selection").await;
+    let zip: String = page
+        .evaluate(
+            "(async () => {
+                const response = await fetch(document.querySelector('.selection-toolbar a').href);
+                const text = new TextDecoder('latin1').decode(await response.arrayBuffer());
+                return response.headers.get('content-type') + ' '
+                    + text.includes('a.txt') + ' ' + text.includes('b.txt') + ' ' + text.includes('F/');
+            })()",
+        )
+        .await
+        .expect("the selection downloads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(
+        zip, "application/zip true true false",
+        "a zip of just the checked files"
+    );
+
+    // Move both into F at once.
+    click_text(page, ".selection-toolbar button", "Move").await;
+    wait_for_text(page, ".modal h2", "Move 2 items").await;
+    click_text(page, ".modal .tree-name", "F").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    wait_until(
+        page,
+        "document.querySelector('.selection-toolbar') === null",
+    )
+    .await;
+
+    // In F: select all, delete.
+    click_text(page, "a.item-name", "F").await;
+    wait_for_text(page, ".item-name", "b.txt").await;
+    click(page, ".item-table thead .check-cell input").await;
+    wait_for_text(page, ".selection-count", "2 selected · 2 B").await;
+    click_text(page, ".selection-toolbar button", "Delete").await;
+    wait_for_text(page, ".modal p", "Delete 2 items and everything in them?").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    harness.finish().await;
+}
+
+/// Ticks the checkbox of the row named `name`.
+async fn check_row(page: &Page, name: &str) {
+    page.evaluate(format!(
+        "[...document.querySelectorAll('.item-table tbody tr')]
+            .find(row => row.querySelector('.item-name').textContent.trim() === {})
+            .querySelector('.check-cell input').click()",
+        js_string(name)
+    ))
+    .await
+    .expect("the checkbox can be clicked");
+}
+
 /// Opens the More menu of the row named `name` and picks `item`.
 async fn row_menu(page: &Page, name: &str, item: &str) {
     page.evaluate(format!(

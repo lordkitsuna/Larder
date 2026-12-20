@@ -1,5 +1,6 @@
-//! A folder of a library: breadcrumbs, the folder's contents, New Folder and
-//! delete. The folder path is the `p` query parameter (D-016).
+//! A folder of a library: breadcrumbs, the folder's contents and what can be
+//! done with them, one entry or a checked selection at a time. The folder
+//! path is the `p` query parameter (D-016).
 
 use leptos::prelude::*;
 use leptos_meta::Title;
@@ -7,12 +8,14 @@ use leptos_router::hooks::use_params_map;
 use leptos_router::hooks::use_query_map;
 
 use crate::auth::error_message;
+use crate::files_api::CreateFile;
 use crate::files_api::CreateFolder;
+use crate::files_api::DeleteEntries;
 use crate::files_api::DeleteEntry;
 use crate::files_api::EntryInfo;
 use crate::files_api::FolderListing;
 use crate::files_api::RenameEntry;
-use crate::files_api::TransferEntry;
+use crate::files_api::TransferEntries;
 use crate::files_api::list_folder;
 use crate::format::download_href;
 use crate::format::folder_href;
@@ -43,10 +46,13 @@ enum SortKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Dialog {
     NewFolder,
+    NewFile,
     Rename(EntryInfo),
-    Move(EntryInfo),
-    Copy(EntryInfo),
+    /// Names of the folder's entries to move.
+    Move(Vec<String>),
+    Copy(Vec<String>),
     Delete(EntryInfo),
+    DeleteMany(Vec<String>),
 }
 
 /// The folder view.
@@ -60,7 +66,9 @@ pub fn LibraryPage() -> impl IntoView {
     let create = ServerAction::<CreateFolder>::new();
     let delete = ServerAction::<DeleteEntry>::new();
     let rename = ServerAction::<RenameEntry>::new();
-    let transfer = ServerAction::<TransferEntry>::new();
+    let transfer = ServerAction::<TransferEntries>::new();
+    let delete_many = ServerAction::<DeleteEntries>::new();
+    let create_file = ServerAction::<CreateFile>::new();
     let uploads = expect_context::<Uploads>();
     let listing = Resource::new(
         move || {
@@ -72,6 +80,8 @@ pub fn LibraryPage() -> impl IntoView {
                     delete.version().get(),
                     rename.version().get(),
                     transfer.version().get(),
+                    delete_many.version().get(),
+                    create_file.version().get(),
                 ],
                 uploads.landed.get(),
             )
@@ -88,27 +98,39 @@ pub fn LibraryPage() -> impl IntoView {
     };
     let dialog = RwSignal::new(None::<Dialog>);
     let selected = RwSignal::new(None::<String>);
+    // Names of the checked entries, in the order they were checked.
+    let checked = RwSignal::new(Vec::<String>::new());
     let sort = RwSignal::new((SortKey::Name, true));
 
     Effect::new(move |_| {
         let succeeded = create.value().with(|value| matches!(value, Some(Ok(()))))
             || delete.value().with(|value| matches!(value, Some(Ok(()))))
             || rename.value().with(|value| matches!(value, Some(Ok(()))))
-            || transfer.value().with(|value| matches!(value, Some(Ok(_))));
+            || transfer.value().with(|value| matches!(value, Some(Ok(_))))
+            || delete_many
+                .value()
+                .with(|value| matches!(value, Some(Ok(()))))
+            || create_file
+                .value()
+                .with(|value| matches!(value, Some(Ok(()))));
         if succeeded {
             dialog.set(None);
+            checked.set(Vec::new());
         }
     });
     // A new folder or path starts without a selection.
     Effect::new(move |_| {
         path();
         selected.set(None);
+        checked.set(Vec::new());
     });
     let open = move |next: Dialog| {
         create.value().set(None);
         delete.value().set(None);
         rename.value().set(None);
         transfer.value().set(None);
+        delete_many.value().set(None);
+        create_file.value().set(None);
         dialog.set(Some(next));
     };
 
@@ -142,7 +164,7 @@ pub fn LibraryPage() -> impl IntoView {
                     }
                     .into_any(),
                     Ok(folder) => view! {
-                        <FolderView folder selected sort open/>
+                        <FolderView folder selected checked sort open/>
                     }
                     .into_any(),
                 })
@@ -169,6 +191,21 @@ pub fn LibraryPage() -> impl IntoView {
                     </Modal>
                 }
                 .into_any(),
+                Dialog::NewFile => view! {
+                    <Modal title="New File".to_owned() on_close=close>
+                        <ActionForm action=create_file>
+                            <input type="hidden" name="library_id" value=id/>
+                            <input type="hidden" name="parent" value=path()/>
+                            <label class="field">
+                                <span>"Name"</span>
+                                <input type="text" name="name" required autofocus/>
+                            </label>
+                            <ActionError value=create_file.value()/>
+                            <DialogButtons submit="Create" on_cancel=close pending=create_file.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
                 Dialog::Rename(entry) => view! {
                     <Modal title="Rename".to_owned() on_close=close>
                         <ActionForm action=rename>
@@ -184,14 +221,30 @@ pub fn LibraryPage() -> impl IntoView {
                     </Modal>
                 }
                 .into_any(),
-                Dialog::Move(entry) => view! {
-                    <TransferDialog verb="Move" action=transfer library_id=id folder=path() entry on_close=close/>
+                Dialog::Move(names) => view! {
+                    <TransferDialog verb="Move" action=transfer library_id=id folder=path() names on_close=close/>
                 }
                 .into_any(),
-                Dialog::Copy(entry) => view! {
-                    <TransferDialog verb="Copy" action=transfer library_id=id folder=path() entry on_close=close/>
+                Dialog::Copy(names) => view! {
+                    <TransferDialog verb="Copy" action=transfer library_id=id folder=path() names on_close=close/>
                 }
                 .into_any(),
+                Dialog::DeleteMany(names) => {
+                    let count = names.len();
+                    view! {
+                        <Modal title="Delete".to_owned() on_close=close>
+                            <ActionForm action=delete_many>
+                                <input type="hidden" name="library_id" value=id/>
+                                <input type="hidden" name="folder" value=path()/>
+                                <input type="hidden" name="names" value=names.join("/")/>
+                                <p>"Delete " <strong>{count} " items"</strong> " and everything in them?"</p>
+                                <ActionError value=delete_many.value()/>
+                                <DialogButtons submit="Delete" on_cancel=close pending=delete_many.pending()/>
+                            </ActionForm>
+                        </Modal>
+                    }
+                    .into_any()
+                }
                 Dialog::Delete(entry) => {
                     let what = if entry.is_folder { "the folder" } else { "the file" };
                     let extra = if entry.is_folder { " and everything in it" } else { "" };
@@ -218,6 +271,7 @@ pub fn LibraryPage() -> impl IntoView {
 fn FolderView(
     folder: FolderListing,
     selected: RwSignal<Option<String>>,
+    checked: RwSignal<Vec<String>>,
     sort: RwSignal<(SortKey, bool)>,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
@@ -276,15 +330,65 @@ fn FolderView(
     let library_id = library.id;
     let row_path = path;
     let (panel_library, panel_path) = (library_id.clone(), row_path.clone());
+    let place = StoredValue::new((library_id.clone(), row_path.clone()));
+    let all_names = move || {
+        entries.with_value(|list| {
+            list.iter()
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let all_checked = move || {
+        let count = entries.with_value(Vec::len);
+        count > 0 && checked.with(Vec::len) == count
+    };
+    let checked_size = move || {
+        checked.with(|names| {
+            entries.with_value(|list| {
+                list.iter()
+                    .filter(|entry| names.contains(&entry.name))
+                    .filter_map(|entry| entry.size)
+                    .sum::<i64>()
+            })
+        })
+    };
 
     view! {
         <Title text=title/>
         <div class="pane-title">
             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
-            <div class="toolbar">
-                <UploadMenu library_id=library_id.clone() path=row_path.clone()/>
-                <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
-            </div>
+            {move || {
+                let (library_id, folder) = place.get_value();
+                let names = checked.get();
+                if names.is_empty() {
+                    view! {
+                        <div class="toolbar">
+                            <UploadMenu library_id path=folder/>
+                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
+                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    let zip = zip_href(&library_id, &folder, &names.join("/"));
+                    let (for_move, for_copy, for_delete) = (names.clone(), names.clone(), names.clone());
+                    view! {
+                        <div class="toolbar selection-toolbar">
+                            <span class="selection-count">
+                                {names.len()} " selected"
+                                {move || match checked_size() { 0 => String::new(), size => format!(" · {}", format_size(size)) }}
+                            </span>
+                            <a class="button subtle" href=zip download rel="external">"Download"</a>
+                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::Move(for_move.clone()))>"Move"</button>
+                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::Copy(for_copy.clone()))>"Copy"</button>
+                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::DeleteMany(for_delete.clone()))>"Delete"</button>
+                            <button type="button" class="upload-header-button" aria-label="Clear the selection"
+                                on:click=move |_| checked.set(Vec::new())>"×"</button>
+                        </div>
+                    }
+                    .into_any()
+                }
+            }}
         </div>
         {if is_empty {
             view! {
@@ -300,6 +404,17 @@ fn FolderView(
                     <table class="item-table">
                         <thead>
                             <tr>
+                                <th class="check-cell">
+                                    <input type="checkbox" aria-label="Select all"
+                                        prop:checked=all_checked
+                                        on:change=move |_| {
+                                            if all_checked() {
+                                                checked.set(Vec::new());
+                                            } else {
+                                                checked.set(all_names());
+                                            }
+                                        }/>
+                                </th>
                                 <th class="icon-cell"></th>
                                 <th>{header(SortKey::Name, "Name")}</th>
                                 <th class="actions-cell"></th>
@@ -323,7 +438,28 @@ fn FolderView(
                                     let download = download_link(&library_id, &row_path, &entry);
                                     let file_link = (!entry.is_folder).then(|| download.clone());
                                     view! {
-                                        <tr class:selected=is_selected on:click=move |_| selected.set(Some(name.clone()))>
+                                        <tr class:selected=is_selected class:checked={
+                                                let name = entry.name;
+                                                move || checked.with(|names| names.contains(&name))
+                                            }
+                                            on:click=move |_| selected.set(Some(name.clone()))>
+                                            <td class="check-cell" on:click=|event| event.stop_propagation()>
+                                                <input type="checkbox" aria-label=format!("Select {}", entry.name)
+                                                    prop:checked={
+                                                        let name = entry.name.clone();
+                                                        move || checked.with(|names| names.contains(&name))
+                                                    }
+                                                    on:change={
+                                                        let name = entry.name.clone();
+                                                        move |_| checked.update(|names| {
+                                                            if let Some(index) = names.iter().position(|checked| *checked == name) {
+                                                                names.remove(index);
+                                                            } else {
+                                                                names.push(name.clone());
+                                                            }
+                                                        })
+                                                    }/>
+                                            </td>
                                             <td class="icon-cell">
                                                 {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
                                             </td>
@@ -393,8 +529,8 @@ fn FolderView(
                                     <a class="button subtle" href=download download rel="external">"Download"</a>
                                     {[
                                         ("Rename", Dialog::Rename(entry.clone())),
-                                        ("Move", Dialog::Move(entry.clone())),
-                                        ("Copy", Dialog::Copy(entry.clone())),
+                                        ("Move", Dialog::Move(vec![entry.name.clone()])),
+                                        ("Copy", Dialog::Copy(vec![entry.name.clone()])),
                                         ("Delete", Dialog::Delete(entry)),
                                     ]
                                     .into_iter()
@@ -425,8 +561,8 @@ fn RowMenu(
     let menu = NodeRef::<leptos::html::Details>::new();
     let items = [
         ("Rename", Dialog::Rename(entry.clone())),
-        ("Move", Dialog::Move(entry.clone())),
-        ("Copy", Dialog::Copy(entry)),
+        ("Move", Dialog::Move(vec![entry.name.clone()])),
+        ("Copy", Dialog::Copy(vec![entry.name])),
     ];
     view! {
         <details class="row-menu" node_ref=menu on:click=|event| event.stop_propagation()>
@@ -455,22 +591,26 @@ fn RowMenu(
 #[component]
 fn TransferDialog(
     verb: &'static str,
-    action: ServerAction<TransferEntry>,
+    action: ServerAction<TransferEntries>,
     library_id: String,
     folder: String,
-    entry: EntryInfo,
+    names: Vec<String>,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let target = RwSignal::new(folder.clone());
-    let path = join_path(&folder, &entry.name);
+    let title = match names.as_slice() {
+        [one] => format!("{verb} \"{one}\""),
+        many => format!("{verb} {} items", many.len()),
+    };
     view! {
-        <Modal title=format!("{verb} \"{}\"", entry.name) on_close>
+        <Modal title on_close>
             <ActionForm action>
                 <input type="hidden" name="library_id" value=library_id.clone()/>
-                <input type="hidden" name="path" value=path/>
+                <input type="hidden" name="folder" value=folder/>
+                <input type="hidden" name="names" value=names.join("/")/>
                 <input type="hidden" name="target" prop:value=move || target.get()/>
                 <input type="hidden" name="mode" value=verb.to_lowercase()/>
-                <p class="muted">"Choose the folder to " {verb.to_lowercase()} " it to:"</p>
+                <p class="muted">"Choose the folder to " {verb.to_lowercase()} " to:"</p>
                 <FolderPicker library_id selected=target/>
                 <ActionError value=action.value()/>
                 <DialogButtons submit=verb on_cancel=on_close pending=action.pending()/>

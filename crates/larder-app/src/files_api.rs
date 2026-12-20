@@ -90,6 +90,17 @@ mod server {
         text.parse()
             .map_err(|error| files_error(FilesError::InvalidName(error)))
     }
+
+    /// `/`-separated names; empty pieces are skipped.
+    pub fn entry_names(text: &str) -> Result<Vec<larder_core::EntryName>, ServerFnError> {
+        text.split('/')
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                name.parse()
+                    .map_err(|error| files_error(FilesError::InvalidName(error)))
+            })
+            .collect()
+    }
 }
 
 /// The signed-in user's libraries.
@@ -221,28 +232,80 @@ pub async fn rename_entry(
     .map_err(server::files_error)
 }
 
-/// Moves (`mode` "move") or copies (`mode` "copy") a file or folder into the
-/// folder `target`; returns the name it got there ("name (1).ext" if the
-/// name was taken).
-#[server(endpoint = "transfer_entry")]
-pub async fn transfer_entry(
+/// Moves (`mode` "move") or copies (`mode` "copy") the entries `names` of
+/// the folder `folder` into the folder `target`, as one change. `names` is
+/// `/`-separated (names never contain `/`). Returns the names they got there
+/// ("name (1).ext" where a name was taken).
+#[server(endpoint = "transfer_entries")]
+pub async fn transfer_entries(
     library_id: String,
-    path: String,
+    folder: String,
+    names: String,
     target: String,
     mode: String,
-) -> Result<String, ServerFnError> {
+) -> Result<Vec<String>, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
-    let (id, path, target) = (
+    let (id, folder, target) = (
         server::library_id(&library_id)?,
-        server::entry_path(&path)?,
+        server::entry_path(&folder)?,
         server::entry_path(&target)?,
     );
+    let names = server::entry_names(&names)?;
     let result = match mode.as_str() {
-        "move" => larder_service::move_path(&services.database, &user, id, &path, &target).await,
-        "copy" => larder_service::copy_path(&services.database, &user, id, &path, &target).await,
+        "move" => {
+            larder_service::move_paths(&services.database, &user, id, &folder, &names, &target)
+                .await
+        }
+        "copy" => {
+            larder_service::copy_paths(&services.database, &user, id, &folder, &names, &target)
+                .await
+        }
         _ => return Err(ServerFnError::new("Unknown operation.")),
     };
     result
-        .map(|name| name.to_string())
+        .map(|names| names.iter().map(ToString::to_string).collect())
         .map_err(server::files_error)
+}
+
+/// Deletes the entries `names` (`/`-separated) of the folder `folder` with
+/// everything in them, as one change.
+#[server(endpoint = "delete_entries")]
+pub async fn delete_entries(
+    library_id: String,
+    folder: String,
+    names: String,
+) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::delete_paths(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        &server::entry_path(&folder)?,
+        &server::entry_names(&names)?,
+    )
+    .await
+    .map(|_| ())
+    .map_err(server::files_error)
+}
+
+/// Creates an empty file `name` in the folder `parent`.
+#[server(endpoint = "create_file")]
+pub async fn create_file(
+    library_id: String,
+    parent: String,
+    name: String,
+) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let name: larder_core::EntryName = name
+        .trim()
+        .parse()
+        .map_err(|error| server::files_error(larder_service::FilesError::InvalidName(error)))?;
+    larder_service::create_file(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        &server::entry_path(&parent)?.join(name),
+    )
+    .await
+    .map_err(server::files_error)
 }

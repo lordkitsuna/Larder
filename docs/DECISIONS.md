@@ -505,3 +505,24 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
     loads each level when it is opened.
 - **Measured**: copying a folder of 10,101 entries takes 106 ms, and moving
   it takes 59 ms (most of it resolving paths).
+
+## D-021 Batch actions and large deletes (2026-12-20)
+- **Batches are one change.** `move_entries`, `copy_entries` and
+  `delete_entries` (larder-db) check every entry first, then run in one
+  transaction under one `begin_change` ("Moved 3 items"). One bad entry
+  (missing, or a folder into itself) fails the whole batch and records
+  nothing. The single-entry versions call the batch ones, except a rename,
+  which keeps its own path (it fails on a taken name instead of numbering).
+- **The browser names entries, not ids**: a folder path plus `/`-separated
+  names (names never contain `/`), the same form as `/zip?names=`.
+- **New File** commits an empty file (no chunks) and fails on a taken name,
+  like New Folder.
+- **Selection UI**: a checkbox column with select-all. While anything is
+  checked, the toolbar shows the count and total size and Download (one zip),
+  Move, Copy and Delete. The selection clears when the folder changes or an
+  action succeeds.
+- **Deletes stay synchronous for now.** Deleting a folder of 100,101 entries
+  took 2.9 s (about 35,000 rows a second), all in one statement. That is
+  slow but within a request's time, and a background job needs the job
+  runner that phase 6 brings for GC. Revisit there: folders of millions of
+  entries would take tens of seconds.

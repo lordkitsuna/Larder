@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE tree AS (\n                     SELECT node_id, parent_node_id, name, is_folder, file_version_id\n                     FROM entries WHERE library_id = $1 AND node_id = $2\n                     UNION ALL\n                     SELECT e.node_id, e.parent_node_id, e.name, e.is_folder, e.file_version_id\n                     FROM entries e JOIN tree t ON e.library_id = $1 AND e.parent_node_id = t.node_id\n                     WHERE t.is_folder\n                 ), mapped AS MATERIALIZED (\n                     SELECT tree.*, nextval('node_ids') AS new_id FROM tree\n                 )\n                 INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,\n                                      file_version_id, valid_from)\n                 SELECT $1, m.new_id,\n                        CASE WHEN m.node_id = $2 THEN $3::bigint ELSE p.new_id END,\n                        CASE WHEN m.node_id = $2 THEN $4::text ELSE m.name END,\n                        m.is_folder, m.file_version_id, $5\n                 FROM mapped m LEFT JOIN mapped p ON p.node_id = m.parent_node_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eec5d7922c0fed20d9f1af1f2069390062042e924c15d1f7328eba4f1f06ad3d"
+}

@@ -444,3 +444,193 @@ async fn copying_a_big_folder_is_one_statement(pool: PgPool) {
     );
     assert!(r#move < std::time::Duration::from_millis(250), "move took {move:?}", move = r#move);
 }
+
+async fn changes(pool: &PgPool, id: LibraryId) -> Vec<String> {
+    sqlx::query_scalar("SELECT description FROM library_changes WHERE library_id = $1 ORDER BY seq")
+        .bind(id.get())
+        .fetch_all(pool)
+        .await
+        .expect("changes can be read")
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn batches_are_one_change_and_all_or_nothing(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    for folder in ["/T", "/X", "/Y", "/Y/inner", "/Z"] {
+        larder_service::create_folder(&database, &alice, id, &path(folder))
+            .await
+            .expect("the folder can be created");
+    }
+    for file in ["/a.txt", "/b.txt"] {
+        larder_service::create_file(&database, &alice, id, &path(file))
+            .await
+            .expect("an empty file can be created");
+    }
+    let result = larder_service::create_file(&database, &alice, id, &path("/a.txt")).await;
+    assert!(matches!(result, Err(FilesError::NameTaken)), "{result:?}");
+    let names = |list: &[&str]| -> Vec<larder_core::EntryName> {
+        list.iter()
+            .map(|name| name.parse().expect("valid name"))
+            .collect()
+    };
+    let before = changes(&pool, id).await.len();
+
+    let moved = larder_service::move_paths(
+        &database,
+        &alice,
+        id,
+        &path("/"),
+        &names(&["a.txt", "X"]),
+        &path("/T"),
+    )
+    .await
+    .expect("moving several works");
+    assert_eq!(moved, names(&["a.txt", "X"]));
+    assert_eq!(names_in(&database, &alice, id, "/T").await, ["X", "a.txt"]);
+    let log = changes(&pool, id).await;
+    assert_eq!(log.len(), before + 1, "one change");
+    assert_eq!(log.last().map(String::as_str), Some("Moved 2 items"));
+
+    // A missing name or a folder moved into itself: nothing happens.
+    let result = larder_service::move_paths(
+        &database,
+        &alice,
+        id,
+        &path("/"),
+        &names(&["b.txt", "nope"]),
+        &path("/T"),
+    )
+    .await;
+    assert!(matches!(result, Err(FilesError::NotFound)), "{result:?}");
+    let result = larder_service::move_paths(
+        &database,
+        &alice,
+        id,
+        &path("/"),
+        &names(&["b.txt", "Y"]),
+        &path("/Y/inner"),
+    )
+    .await;
+    assert!(matches!(result, Err(FilesError::IntoItself)), "{result:?}");
+    assert_eq!(
+        names_in(&database, &alice, id, "/").await,
+        ["T", "Y", "Z", "b.txt"],
+        "unchanged"
+    );
+    assert_eq!(
+        changes(&pool, id).await.len(),
+        before + 1,
+        "no change recorded"
+    );
+
+    for _ in 0..2 {
+        larder_service::copy_paths(
+            &database,
+            &alice,
+            id,
+            &path("/"),
+            &names(&["b.txt", "Y"]),
+            &path("/T"),
+        )
+        .await
+        .expect("copying several works");
+    }
+    assert_eq!(
+        names_in(&database, &alice, id, "/T").await,
+        ["X", "Y", "Y (1)", "a.txt", "b (1).txt", "b.txt"]
+    );
+    assert_eq!(names_in(&database, &alice, id, "/T/Y (1)").await, ["inner"]);
+
+    let removed = larder_service::delete_paths(
+        &database,
+        &alice,
+        id,
+        &path("/"),
+        &names(&["Z", "Y", "b.txt"]),
+    )
+    .await
+    .expect("deleting several works");
+    assert_eq!(removed, 4, "Z, Y, Y/inner and b.txt");
+    assert_eq!(names_in(&database, &alice, id, "/").await, ["T"]);
+    assert_eq!(
+        changes(&pool, id).await.last().map(String::as_str),
+        Some("Deleted 3 items")
+    );
+    assert_eq!(orphans(&pool).await, 0);
+}
+
+/// Names in a folder, sorted bytewise.
+async fn names_in(
+    database: &Database,
+    owner: &UserRecord,
+    id: LibraryId,
+    folder: &str,
+) -> Vec<String> {
+    let mut list = names(database, owner, id, folder).await;
+    list.sort();
+    list
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn deleting_a_huge_folder(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/huge"))
+        .await
+        .expect("the folder can be created");
+    // 100 folders with 1,000 (empty) files each: 100,101 entries.
+    let version: i64 = sqlx::query_scalar(
+        "INSERT INTO file_versions (library_id, size, content_hash)
+         VALUES ($1, 0, decode(repeat('00', 32), 'hex')) RETURNING id",
+    )
+    .bind(id.get())
+    .fetch_one(&pool)
+    .await
+    .expect("a version can be inserted");
+    for (name, parent_filter, count, is_folder, version) in [
+        ("folder ", "p.name = 'huge'", 100, true, "NULL".to_owned()),
+        (
+            "file ",
+            "p.name LIKE 'folder %'",
+            1000,
+            false,
+            version.to_string(),
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,
+                                  file_version_id, valid_from)
+             SELECT $1, nextval('node_ids'), p.node_id, '{name}' || n, {is_folder}, {version},
+                    p.valid_from
+             FROM entries p, generate_series(1, {count}) n
+             WHERE p.library_id = $1 AND {parent_filter}",
+        )))
+        .bind(id.get())
+        .execute(&pool)
+        .await
+        .expect("the entries can be inserted");
+    }
+    sqlx::query("ANALYZE entries")
+        .execute(&pool)
+        .await
+        .expect("statistics");
+
+    let start = std::time::Instant::now();
+    let removed = larder_service::delete_path(&database, &alice, id, &path("/huge"))
+        .await
+        .expect("deleting works");
+    let took = start.elapsed();
+    eprintln!("deleting 100,101 entries: {took:?}");
+    assert_eq!(removed, 100_101);
+    assert_eq!(orphans(&pool).await, 0);
+    assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
+}

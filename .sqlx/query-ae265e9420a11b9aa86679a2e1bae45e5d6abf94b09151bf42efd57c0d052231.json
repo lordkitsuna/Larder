@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH old AS (\n             SELECT * FROM entries WHERE library_id = $1 AND node_id = $2\n         ), history AS (\n             INSERT INTO entry_history (library_id, node_id, parent_node_id, name, is_folder,\n                                        file_version_id, valid_from, valid_to)\n             SELECT library_id, node_id, parent_node_id, name, is_folder, file_version_id,\n                    valid_from, $5\n             FROM old\n         )\n         UPDATE entries SET parent_node_id = $3, name = $4, valid_from = $5\n         WHERE library_id = $1 AND node_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae265e9420a11b9aa86679a2e1bae45e5d6abf94b09151bf42efd57c0d052231"
+}

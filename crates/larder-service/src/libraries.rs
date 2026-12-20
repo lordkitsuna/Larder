@@ -214,6 +214,89 @@ pub async fn copy_path(
     Ok(name)
 }
 
+/// Moves the entries `names` of the folder `folder` into the folder `target`
+/// as one change. Returns the names they got.
+pub async fn move_paths(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    folder: &EntryPath,
+    names: &[EntryName],
+    target: &EntryPath,
+) -> Result<Vec<EntryName>, FilesError> {
+    let nodes = children_named(database, user, id, folder, names).await?;
+    let target = folder_node(database, id, target).await?;
+    Ok(database.move_entries(id, &nodes, target, user.id).await?)
+}
+
+/// Copies the entries `names` of the folder `folder` into the folder `target`
+/// as one change. Returns the names the copies got.
+pub async fn copy_paths(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    folder: &EntryPath,
+    names: &[EntryName],
+    target: &EntryPath,
+) -> Result<Vec<EntryName>, FilesError> {
+    let nodes = children_named(database, user, id, folder, names).await?;
+    let target = folder_node(database, id, target).await?;
+    let (names, _) = database.copy_entries(id, &nodes, target, user.id).await?;
+    Ok(names)
+}
+
+/// Deletes the entries `names` of the folder `folder` with everything in
+/// them, as one change. Returns how many entries were removed.
+pub async fn delete_paths(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    folder: &EntryPath,
+    names: &[EntryName],
+) -> Result<u64, FilesError> {
+    let nodes = children_named(database, user, id, folder, names).await?;
+    Ok(database.delete_entries(id, &nodes, user.id).await?)
+}
+
+/// Creates an empty file at `path`; fails if something has that name.
+pub async fn create_file(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<(), FilesError> {
+    library(database, user, id).await?;
+    if database.resolve_path(id, path.names()).await?.is_some() {
+        return Err(FilesError::NameTaken);
+    }
+    crate::uploads::commit_file(database, user, id, path, &[]).await?;
+    Ok(())
+}
+
+/// The nodes of the entries `names` in the folder `folder`, after the access
+/// check; all must exist.
+async fn children_named(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    folder: &EntryPath,
+    names: &[EntryName],
+) -> Result<Vec<NodeId>, FilesError> {
+    library(database, user, id).await?;
+    let parent = folder_node(database, id, folder).await?;
+    let children = database.list_folder(id, parent).await?;
+    names
+        .iter()
+        .map(|name| {
+            children
+                .iter()
+                .find(|child| child.name == name.as_str())
+                .map(|child| child.node_id)
+                .ok_or(FilesError::NotFound)
+        })
+        .collect()
+}
+
 /// The node of the entry at `path` and of its folder, after the access check.
 async fn entry_and_parent(
     database: &Database,
