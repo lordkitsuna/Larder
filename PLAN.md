@@ -122,6 +122,28 @@ unlimited), showing how much space history takes.
 Image/text/Markdown/PDF/audio/video viewers; thumbnails generated on demand and
 cached (not for encrypted libraries).
 
+### 7.1 File viewer, with images, text, Markdown, audio and video
+A file page (`/library/:id/file?p=`) opened by clicking a file: name, size,
+time, Download and History, previous/next file of the folder, and a viewer
+chosen by extension. Images (not SVG) in an `<img>`, text and code as plain
+text (the first 1 MiB), Markdown rendered on the server with raw HTML
+escaped, audio and video in the browser's players (Range is served already).
+Other files: "No preview" with Download. A `view` endpoint serves content
+inline only for an allowlist of types, with `nosniff` and a sandboxing CSP,
+so an uploaded HTML or SVG file can never run as the site.
+
+### 7.2 PDF
+Show PDFs in the file page: the browser's own viewer from the `view`
+endpoint if it can be sandboxed safely, else a bundled pdf.js; decide by
+testing in Chromium and record it.
+
+### 7.3 Thumbnails and the grid view
+Thumbnails for common image formats, made on the server on demand (pure
+Rust decoders), at most a few at once, cached on disk by content hash and
+size (so copies and versions share them) and dropped by the GC sweep when no
+version has that content. Shown in the folder table, and in a grid view
+toggled from the toolbar.
+
 ## Phase 8: Groups and sharing
 Groups and members; share libraries/folders to users and groups with r/rw;
 Shared with me, Shared with all, Share Admin pages; permission checks centralised in
