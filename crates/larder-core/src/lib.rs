@@ -17,6 +17,7 @@ pub use entry_path::EntryPath;
 pub use library_id::LibraryId;
 pub use node_id::NodeId;
 pub use preview::PreviewKind;
+pub use preview::has_thumbnail;
 pub use preview::inline_type;
 pub use preview::preview_kind;
 pub use role::Role;

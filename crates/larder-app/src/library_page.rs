@@ -25,6 +25,7 @@ use crate::format::format_size;
 use crate::format::history_href;
 use crate::format::join_path;
 use crate::format::relative_time;
+use crate::format::thumbnail_href;
 use crate::format::utc_date_time;
 use crate::format::zip_href;
 use crate::icons::FileIcon;
@@ -468,7 +469,22 @@ fn FolderView(
                                                     }/>
                                             </td>
                                             <td class="icon-cell">
-                                                {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+                                                {if entry.is_folder {
+                                                    view! { <FolderIcon/> }.into_any()
+                                                } else if entry.thumbnail {
+                                                    // The icon shows until the thumbnail loads, and
+                                                    // stays if there is none.
+                                                    view! {
+                                                        <span class="thumb-box">
+                                                            <FileIcon/>
+                                                            <img class="thumb" alt="" loading="lazy" decoding="async"
+                                                                src=thumbnail_href(&library_id, &entry_path, 64, entry.changed_at)/>
+                                                        </span>
+                                                    }
+                                                    .into_any()
+                                                } else {
+                                                    view! { <FileIcon/> }.into_any()
+                                                }}
                                             </td>
                                             <td>
                                                 {match (href, file_link) {
@@ -522,6 +538,10 @@ fn FolderView(
                                     <button type="button" class="modal-close" aria-label="Close details"
                                         on:click=move |_| selected.set(None)>"×"</button>
                                 </div>
+                                {entry.thumbnail.then(|| view! {
+                                    <img class="details-thumb" alt=""
+                                        src=thumbnail_href(&panel_library, &join_path(&panel_path, &entry.name), 256, entry.changed_at)/>
+                                })}
                                 <dl>
                                     <dt>"Type"</dt>
                                     <dd>{if entry.is_folder { "Folder" } else { "File" }}</dd>

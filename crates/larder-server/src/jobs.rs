@@ -7,6 +7,7 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use larder_db::Database;
+use larder_service::Thumbnails;
 use larder_store::ChunkStore;
 
 /// Delay before the first run, so startup and the first requests come first.
@@ -20,7 +21,7 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 const GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Starts the loop on the current runtime.
-pub fn spawn(database: Database, store: Arc<ChunkStore>) {
+pub fn spawn(database: Database, store: Arc<ChunkStore>, thumbnails: Thumbnails) {
     tokio::spawn(async move {
         tokio::time::sleep(FIRST_RUN).await;
         let mut interval = tokio::time::interval(EVERY);
@@ -43,6 +44,11 @@ pub fn spawn(database: Database, store: Arc<ChunkStore>) {
                     report.orphan_files
                 ),
                 Err(error) => tracing::error!("maintenance failed: {error}"),
+            }
+            match larder_service::sweep_thumbnails(&database, &thumbnails).await {
+                Ok(0) => {}
+                Ok(removed) => tracing::info!("{removed} unused thumbnails deleted"),
+                Err(error) => tracing::error!("thumbnail sweep failed: {error}"),
             }
         }
     });

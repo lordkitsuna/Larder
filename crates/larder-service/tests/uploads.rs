@@ -1099,3 +1099,73 @@ async fn gc_deletes_what_nothing_uses(pool: PgPool) {
         pending
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn thumbnails_are_shared_and_swept(pool: PgPool) {
+    use larder_service::ThumbnailSize;
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("thumbnails");
+    let thumbnails = larder_service::Thumbnails::open(&store.root).expect("the cache opens");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    let image = image::RgbaImage::from_pixel(90, 300, image::Rgba([1, 2, 3, 100]));
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("the PNG encodes");
+    larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/a.png"),
+        body(&png),
+    )
+    .await
+    .expect("the upload works");
+    larder_service::create_folder(&database, &alice, id, &path("/copies"))
+        .await
+        .expect("the folder can be made");
+    larder_service::copy_path(&database, &alice, id, &path("/a.png"), &path("/copies"))
+        .await
+        .expect("the copy works");
+    let mut tags = Vec::new();
+    for name in ["/a.png", "/copies/a.png"] {
+        let thumb = larder_service::thumbnail(
+            &database,
+            store.writer.store(),
+            &thumbnails,
+            &alice,
+            id,
+            &path(name),
+            ThumbnailSize::Small,
+        )
+        .await
+        .expect("the lookup works")
+        .expect("a PNG has a thumbnail");
+        assert_eq!(thumb.media_type, "image/png", "transparency is kept");
+        tags.push(thumb.etag);
+    }
+    assert_eq!(tags[0], tags[1], "copies share one thumbnail");
+    assert_eq!(thumbnails.hashes().expect("the cache lists").len(), 1);
+
+    // A thumbnail whose content no version has any more.
+    let stale = [7_u8; 32];
+    let hex = blake3::Hash::from_bytes(stale).to_hex();
+    let dir = store.root.join("thumbnails/256").join(&hex[..2]);
+    std::fs::create_dir_all(&dir).expect("the folder is made");
+    std::fs::write(dir.join(hex.as_str()), b"old").expect("the file is written");
+    assert_eq!(thumbnails.hashes().expect("the cache lists").len(), 2);
+    let removed = larder_service::sweep_thumbnails(&database, &thumbnails)
+        .await
+        .expect("the sweep works");
+    assert_eq!(removed, 1);
+    assert_eq!(
+        thumbnails.hashes().expect("the cache lists").len(),
+        1,
+        "the used one stays"
+    );
+}

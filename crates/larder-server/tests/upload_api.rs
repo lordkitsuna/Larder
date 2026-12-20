@@ -16,6 +16,7 @@ use larder_server::Config;
 use larder_service::ChunkWriter;
 use larder_service::CookieScheme;
 use larder_service::Services;
+use larder_service::Thumbnails;
 use larder_store::ChunkStore;
 use larder_store::StoreOptions;
 use sqlx::PgPool;
@@ -41,6 +42,7 @@ async fn setup(pool: PgPool) -> (Router, String, String, tempfile::TempDir) {
         database,
         cookie_scheme: CookieScheme::Http,
         chunks: ChunkWriter::start(store),
+        thumbnails: Thumbnails::open(dir.path()).expect("the thumbnail cache opens"),
     };
     let cookie = format!("larder_session={}", token.to_cookie_value());
     (
@@ -679,4 +681,126 @@ async fn previews_are_served_inline_and_sandboxed(pool: PgPool) {
         text(&headers, header::CONTENT_TYPE),
         "application/octet-stream"
     );
+}
+
+/// A `width` x `height` PNG of one colour.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(width, height, image::Rgb([30, 120, 200]));
+    let mut out = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .expect("the PNG encodes");
+    out
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn images_have_cached_thumbnails(pool: PgPool) {
+    let (app, cookie, library, store) = setup(pool).await;
+    for (name, data) in [
+        ("wide.png", png(600, 300)),
+        ("broken.png", b"not a png".to_vec()),
+        ("notes.txt", b"text".to_vec()),
+    ] {
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/libraries/{library}/upload?path=/{name}"),
+            &cookie,
+            "application/octet-stream",
+            data,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+    }
+    let base = format!("/api/v1/libraries/{library}/thumbnail");
+    let (status, headers, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}?path=/wide.png&size=64"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(text(&headers, header::CONTENT_TYPE), "image/jpeg");
+    assert_eq!(text(&headers, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+    let thumb = image::load_from_memory(&body).expect("the thumbnail decodes");
+    assert_eq!((thumb.width(), thumb.height()), (64, 32));
+    let etag = text(&headers, header::ETAG).to_owned();
+    let cached: Vec<_> = walk(&store.path().join("thumbnails/64"));
+    assert_eq!(cached.len(), 1, "made once and cached");
+
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}?path=/wide.png&size=64"),
+        &cookie,
+        &[(header::IF_NONE_MATCH, etag.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}?path=/wide.png&size=256"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let thumb = image::load_from_memory(&body).expect("the thumbnail decodes");
+    assert_eq!((thumb.width(), thumb.height()), (256, 128));
+
+    for (query, expected) in [
+        ("path=/wide.png&size=100", StatusCode::BAD_REQUEST),
+        ("path=/notes.txt&size=64", StatusCode::NOT_FOUND),
+        ("path=/missing.png&size=64", StatusCode::NOT_FOUND),
+    ] {
+        let (status, _, _) =
+            fetch(&app, Method::GET, &format!("{base}?{query}"), &cookie, &[]).await;
+        assert_eq!(status, expected, "{query}");
+    }
+    // An image that can't be decoded gets a transparent pixel, twice from
+    // one failed attempt.
+    for _ in 0..2 {
+        let (status, headers, body) = fetch(
+            &app,
+            Method::GET,
+            &format!("{base}?path=/broken.png&size=64"),
+            &cookie,
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            text(
+                &headers,
+                header::HeaderName::from_static("x-larder-thumbnail")
+            ),
+            "none"
+        );
+        let blank = image::load_from_memory(&body).expect("the blank decodes");
+        assert_eq!((blank.width(), blank.height()), (1, 1));
+    }
+    let cached = walk(&store.path().join("thumbnails/64"));
+    assert_eq!(
+        cached.len(),
+        2,
+        "the broken image is remembered as having none"
+    );
+}
+
+/// Files under `dir`, at any depth.
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("the folder reads") {
+        let path = entry.expect("the entry reads").path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
 }

@@ -754,3 +754,36 @@ Carries out D-022.
   risk is old browsers or third-party PDF plugins.
 - The file page shows a PDF in `<iframe class="preview-pdf">`.
 
+## D-030 Thumbnails (2026-12-20)
+- **Decoder**: the `image` crate 0.25 (MIT OR Apache-2.0), no default
+  features, only `png`, `jpeg` (zune-jpeg), `gif`, `webp` and `bmp`. Only
+  `larder-service` (server only) uses it, so the WASM build stays without it.
+  `larder_core::has_thumbnail` lists those extensions; SVG is never
+  rendered (D-028), AVIF has no pure-Rust decoder in `image`.
+- **Made on demand** by `GET /api/v1/libraries/{id}/thumbnail?path=&size=`
+  with `size` 64 (folder table) or 256 (details panel, grid). At most two
+  are made at once (a semaphore); decoding stops at 16384 px a side or
+  512 MiB, and files over 64 MiB are not decoded. EXIF orientation is
+  applied. Images with transparency become PNG, others JPEG at quality 82;
+  smaller images are not enlarged.
+- **Cache**: `<data_dir>/thumbnails/<size>/<hh>/<content hash>`, written
+  through `thumbnails/tmp` and a rename. The key is the version's content
+  hash (BLAKE3 over its chunk ids), so copies and versions with equal
+  content share one. Users only reach a thumbnail through a file they can
+  read with that content, so sharing across libraries shows nothing new.
+- **Undecodable images** get an empty cache file (tried once) and a 1 x 1
+  transparent PNG with `x-larder-thumbnail: none`, not a 404: the page
+  shows the file icon under the thumbnail, so a blank lets it show through,
+  and a 404 would be a console error for every broken image. Files that
+  are not thumbnail types get 404.
+- **HTTP**: ETag `"t<size>-<hash>"` with `If-None-Match` (304),
+  `Cache-Control: private, max-age=86400`, nosniff, the D-028 sandbox CSP
+  and CORP. The page adds `&t=<modified time>` to the URL, so a changed
+  file gets a new URL and a day's caching is never stale.
+- **Sweep**: after maintenance, the job loop lists the cached hashes and
+  deletes those no file version has (`content_hashes_without_versions`,
+  1000 at a time; migration 0006 indexes `file_versions.content_hash`). A
+  thumbnail deleted just as a new version with that content appears is
+  simply made again.
+- `Services` has a `thumbnails: Thumbnails` handle (cache dir, semaphore).
+

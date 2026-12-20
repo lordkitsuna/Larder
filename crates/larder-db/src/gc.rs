@@ -88,6 +88,25 @@ impl Database {
             .collect())
     }
 
+    /// Which of `hashes` no file version has (thumbnails to drop, D-030).
+    pub async fn content_hashes_without_versions(
+        &self,
+        hashes: &[[u8; 32]],
+    ) -> Result<Vec<[u8; 32]>, DatabaseError> {
+        let hashes: Vec<&[u8]> = hashes.iter().map(<[u8; 32]>::as_slice).collect();
+        let rows = sqlx::query_scalar!(
+            r#"SELECT u.hash AS "hash!" FROM unnest($1::bytea[]) AS u (hash)
+               WHERE NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.content_hash = u.hash)"#,
+            &hashes as &[&[u8]],
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|hash| <[u8; 32]>::try_from(hash.as_slice()).ok())
+            .collect())
+    }
+
     /// Libraries deleted more than `days` days ago, to purge.
     pub async fn libraries_deleted_before(
         &self,

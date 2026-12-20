@@ -24,6 +24,8 @@ pub struct EntryInfo {
     pub changed_at: i64,
     /// Files only: size in bytes.
     pub size: Option<i64>,
+    /// Whether the server makes thumbnails of it (D-030).
+    pub thumbnail: bool,
 }
 
 /// The user's libraries, with the server's clock for relative times.
@@ -166,6 +168,12 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
         entries: entries
             .into_iter()
             .map(|entry| EntryInfo {
+                thumbnail: !entry.is_folder
+                    && larder_core::has_thumbnail(&entry.name)
+                    && entry.size.is_some_and(|size| {
+                        u64::try_from(size)
+                            .is_ok_and(|size| size <= larder_service::THUMBNAIL_SOURCE_LIMIT)
+                    }),
                 name: entry.name,
                 is_folder: entry.is_folder,
                 changed_at: entry.changed_at,
@@ -560,6 +568,8 @@ pub async fn list_snapshot(
                 is_folder: entry.is_folder,
                 changed_at: entry.changed_at,
                 size: entry.size,
+                // Thumbnails are of the current version only.
+                thumbnail: false,
             })
             .collect(),
     })

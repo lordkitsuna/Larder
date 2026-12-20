@@ -7,6 +7,7 @@ use larder_db::Database;
 use larder_db::DatabaseError;
 use larder_service::ChunkWriter;
 use larder_service::Services;
+use larder_service::Thumbnails;
 use larder_store::ChunkStore;
 use larder_store::StoreOptions;
 use tokio::net::TcpListener;
@@ -58,10 +59,15 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         database,
         cookie_scheme: config.cookie_scheme(),
         chunks: ChunkWriter::start(store),
+        thumbnails: Thumbnails::open(&config.data_dir).map_err(|source| ServeError::Store {
+            path: config.data_dir.join("thumbnails"),
+            source,
+        })?,
     };
     crate::jobs::spawn(
         services.database.clone(),
         std::sync::Arc::clone(services.chunks.store()),
+        services.thumbnails.clone(),
     );
 
     let listener = TcpListener::bind(config.listen)

@@ -27,6 +27,7 @@ getrandom = "0.4.4"
 httpdate = "1.0.4"
 http = "1.6.0"
 js-sys = "0.3.107"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 leptos = "0.8.23"
 leptos_axum = "0.8.10"
 leptos_meta = "0.8.7"

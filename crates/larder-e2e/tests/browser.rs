@@ -1080,6 +1080,100 @@ async fn preview_files() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn image_thumbnails() {
+    let harness = Harness::start("thumbs").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Photos").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Photos").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        r#"(async () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 480;
+            canvas.height = 320;
+            const context = canvas.getContext('2d');
+            const gradient = context.createLinearGradient(0, 0, 480, 320);
+            gradient.addColorStop(0, '#f0932b');
+            gradient.addColorStop(1, '#2d6cdf');
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, 480, 320);
+            const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.9));
+            pick('.upload-menu input[multiple]', [
+                new File([blob], 'sunset.jpg'),
+                new File(['not really a png'], 'broken.png'),
+                new File(['words'], 'notes.txt'),
+            ]);
+        })()"#,
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 3",
+    )
+    .await;
+    // The photo's thumbnail loads; the broken image's is a transparent pixel
+    // over its file icon, and the text file has no thumbnail at all.
+    let row = |name: &str| {
+        format!(
+            "[...document.querySelectorAll('.item-table tbody tr')]
+                .find(row => row.querySelector('.item-name').textContent.trim() === {})",
+            js_string(name)
+        )
+    };
+    wait_until(
+        page,
+        &format!(
+            "(() => {{ const img = {}.querySelector('img.thumb');
+                return img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 43; }})()",
+            row("sunset.jpg")
+        ),
+    )
+    .await;
+    wait_until(
+        page,
+        &format!(
+            "(() => {{ const img = {}.querySelector('img.thumb');
+                return img && img.complete && img.naturalWidth === 1; }})()",
+            row("broken.png")
+        ),
+    )
+    .await;
+    let plain: bool = page
+        .evaluate(format!(
+            "{}.querySelector('img') === null",
+            row("notes.txt")
+        ))
+        .await
+        .expect("the row can be checked")
+        .into_value()
+        .expect("a bool");
+    assert!(plain, "no thumbnail for text");
+    // The details panel shows the large one.
+    page.evaluate(format!(
+        "{}.querySelector('.time-cell').click()",
+        row("sunset.jpg")
+    ))
+    .await
+    .expect("the row can be clicked");
+    wait_until(
+        page,
+        "(() => { const img = document.querySelector('.details-panel img.details-thumb');
+            return img && img.complete && img.naturalWidth === 256; })()",
+    )
+    .await;
+    screenshot(page, "thumbnails").await;
+    harness.finish().await;
+}
+
 /// JavaScript for the Download link in the row of the file named `name`.
 fn download_link(name: &str) -> String {
     format!(

@@ -370,3 +370,23 @@ iframe. Tests: the server test checks a PDF's view is `application/pdf`,
 inline, `nosniff` and has no CSP; the e2e preview test goes on from the
 image to a PDF and checks its frame's source and headers.
 
+## 7.3a Thumbnails (2026-12-20)
+`larder_service::thumbnails` (cache, semaphore, `render` with the `image`
+crate, `sweep_thumbnails`), `Services.thumbnails`, the `thumbnail`
+endpoint, migration 0006 and `content_hashes_without_versions`; the job
+loop sweeps after maintenance. The folder listing marks entries that have
+thumbnails; the table shows 64 px ones over the file icon and the details
+panel a 256 px one.
+
+Tests:
+- core: which names get thumbnails;
+- service: fitting the box, PNG for transparency and JPEG otherwise, no
+  enlarging, junk and a claimed 100000 px image give none, the blank is one
+  clear pixel; DB: a copy shares the thumbnail, the sweep deletes one whose
+  content no version has and keeps the used one;
+- server (DB): JPEG 64 x 32 from a 600 x 300 PNG, cached once, 304 on the
+  ETag, 256 size, 400 for other sizes, 404 for text and missing files, the
+  blank for a broken PNG made once;
+- e2e: a canvas JPEG's thumbnail loads at 64 x 43, a broken PNG gets the
+  1 px blank, a text file has no image, the details panel shows 256 px.
+

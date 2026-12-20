@@ -12,6 +12,7 @@ use larder_server::Config;
 use larder_service::ChunkWriter;
 use larder_service::CookieScheme;
 use larder_service::Services;
+use larder_service::Thumbnails;
 use larder_store::ChunkStore;
 use larder_store::StoreOptions;
 
@@ -27,6 +28,7 @@ fn unreachable_services() -> (Services, tempfile::TempDir) {
         database,
         cookie_scheme: CookieScheme::Http,
         chunks,
+        thumbnails: Thumbnails::open(store.path()).expect("the thumbnail cache opens"),
     };
     (services, store)
 }

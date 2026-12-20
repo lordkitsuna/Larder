@@ -11,6 +11,7 @@ use larder_server::Config;
 use larder_service::ChunkWriter;
 use larder_service::CookieScheme;
 use larder_service::Services;
+use larder_service::Thumbnails;
 use larder_store::ChunkStore;
 use larder_store::StoreOptions;
 use sqlx::PgPool;
@@ -26,11 +27,12 @@ fn temp_chunks() -> (ChunkWriter, tempfile::TempDir) {
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn healthz_is_ok_with_a_database(pool: PgPool) {
-    let (chunks, _store) = temp_chunks();
+    let (chunks, store) = temp_chunks();
     let services = Services {
         database: Database::from_pool(pool),
         cookie_scheme: CookieScheme::Http,
         chunks,
+        thumbnails: Thumbnails::open(store.path()).expect("the thumbnail cache opens"),
     };
     let response = larder_server::router(&Config::default(), services)
         .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())

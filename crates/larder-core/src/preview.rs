@@ -122,6 +122,14 @@ fn extension(name: &str) -> String {
     }
 }
 
+/// Extensions the server makes thumbnails of (D-030).
+const THUMBNAILS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+/// Whether the server makes thumbnails of a file called `name`.
+pub fn has_thumbnail(name: &str) -> bool {
+    THUMBNAILS.contains(&extension(name).as_str())
+}
+
 /// The viewer for a file called `name`.
 pub fn preview_kind(name: &str) -> PreviewKind {
     let extension = extension(name);
@@ -173,5 +181,15 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn thumbnails_only_for_decodable_images() {
+        use super::has_thumbnail;
+        assert!(has_thumbnail("Photo.JPG"));
+        assert!(has_thumbnail("a.webp"));
+        assert!(!has_thumbnail("logo.svg"), "SVG is text, never rendered");
+        assert!(!has_thumbnail("a.avif"));
+        assert!(!has_thumbnail("photo.png.txt"));
     }
 }

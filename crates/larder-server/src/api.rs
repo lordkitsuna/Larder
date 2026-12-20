@@ -56,6 +56,7 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/{library}/folders", post(ensure_folder))
         .route("/libraries/{library}/download", get(download))
         .route("/libraries/{library}/view", get(view))
+        .route("/libraries/{library}/thumbnail", get(thumbnail))
         .route("/libraries/{library}/zip", get(download_zip))
         // Streamed without a size limit (quotas come in phase 11).
         .route(
@@ -413,6 +414,72 @@ async fn send_file(
     Ok(finish(
         response.header(header::CONTENT_LENGTH, range.end - range.start),
         body,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct ThumbnailQuery {
+    path: String,
+    /// The longer side in pixels: 64 or 256.
+    size: u32,
+}
+
+/// `GET /libraries/{library}/thumbnail?path=/a.jpg&size=64`: a JPEG or PNG
+/// thumbnail of an image (D-030), or 404 if the file is not an image type
+/// the server decodes. An image it can't decode gets a transparent pixel,
+/// marked by `x-larder-thumbnail: none`. The page adds
+/// the file's modification time to the URL, so browsers may keep it a day.
+async fn thumbnail(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<ThumbnailQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let size = larder_service::ThumbnailSize::from_pixels(query.size)
+        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "the size is 64 or 256".to_owned()))?;
+    let thumbnail = larder_service::thumbnail(
+        &state.services.database,
+        state.services.chunks.store(),
+        &state.services.thumbnails,
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        size,
+    )
+    .await?
+    .ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "this file has no thumbnail".to_owned(),
+        )
+    })?;
+    let response = Response::builder()
+        .header(header::ETAG, &thumbnail.etag)
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
+        .header("cross-origin-resource-policy", "same-origin");
+    let response = if thumbnail.blank {
+        response.header("x-larder-thumbnail", "none")
+    } else {
+        response
+    };
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok());
+    if none_match(if_none_match, &thumbnail.etag) {
+        return Ok(finish(
+            response.status(StatusCode::NOT_MODIFIED),
+            Body::empty(),
+        ));
+    }
+    Ok(finish(
+        response
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, thumbnail.media_type)
+            .header(header::CONTENT_LENGTH, thumbnail.bytes.len()),
+        Body::from(thumbnail.bytes),
     ))
 }
 

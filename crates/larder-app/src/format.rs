@@ -90,6 +90,16 @@ pub fn download_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// The thumbnail of the image at `path`, `pixels` (64 or 256) on its longer
+/// side. The modification time makes a changed file a new URL, so the
+/// browser's cached copy is never stale (D-030).
+pub fn thumbnail_href(library_id: &str, path: &str, pixels: u32, changed_at: i64) -> String {
+    let mut href = format!("/api/v1/libraries/{library_id}/thumbnail?path=");
+    push_query_value(&mut href, path);
+    href.push_str(&format!("&size={pixels}&t={changed_at}"));
+    href
+}
+
 /// The page that shows the file at `path`.
 pub fn file_href(library_id: &str, path: &str) -> String {
     let mut href = format!("/library/{library_id}/file?p=");
