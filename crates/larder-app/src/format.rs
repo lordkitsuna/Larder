@@ -90,6 +90,18 @@ pub fn download_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// Link that downloads the earlier version `version` of the file at `path`.
+pub fn version_download_href(library_id: &str, path: &str, version: i64) -> String {
+    format!("{}&version={version}", download_href(library_id, path))
+}
+
+/// The history page of the file at `path`.
+pub fn history_href(library_id: &str, path: &str) -> String {
+    let mut href = format!("/library/{library_id}/history?p=");
+    push_query_value(&mut href, path);
+    href
+}
+
 /// Link that downloads the entry `name` of the folder `parent` as a zip.
 pub fn zip_href(library_id: &str, parent: &str, name: &str) -> String {
     let mut href = format!("/api/v1/libraries/{library_id}/zip?path=");

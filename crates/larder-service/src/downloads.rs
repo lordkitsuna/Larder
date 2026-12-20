@@ -40,26 +40,44 @@ pub struct FileDownload {
     chunks: Vec<VersionChunk>,
 }
 
-/// Looks up the file at `path` for downloading.
+/// Looks up the file at `path` for downloading: its current version, or
+/// `version` if the file has had it.
 pub async fn file_download(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
+    version: Option<i64>,
 ) -> Result<FileDownload, FilesError> {
     library(database, user, id).await?;
     let entry = database
         .resolve_path(id, path.names())
         .await?
         .ok_or(FilesError::NotFound)?;
-    let (false, Some(version)) = (entry.is_folder, entry.file_version_id) else {
+    let (false, Some(current)) = (entry.is_folder, entry.file_version_id) else {
         return Err(FilesError::IsAFolder);
+    };
+    // An earlier version: only one this file has had, found in its history.
+    let (version, size, changed_at) = match version {
+        None => (current, entry.size.unwrap_or_default(), entry.changed_at),
+        Some(version) if version == current => {
+            (current, entry.size.unwrap_or_default(), entry.changed_at)
+        }
+        Some(version) => {
+            let record = database
+                .file_history(id, entry.node_id)
+                .await?
+                .into_iter()
+                .find(|record| record.file_version_id == version)
+                .ok_or(FilesError::NotFound)?;
+            (version, record.size, record.changed_at)
+        }
     };
     Ok(FileDownload {
         name: entry.name,
-        size: u64::try_from(entry.size.unwrap_or_default()).unwrap_or_default(),
+        size: u64::try_from(size).unwrap_or_default(),
         content_hash: database.content_hash(version).await?,
-        changed_at: entry.changed_at,
+        changed_at,
         chunks: database.version_chunks(version).await?,
     })
 }

@@ -20,6 +20,7 @@ use crate::files_api::list_folder;
 use crate::format::download_href;
 use crate::format::folder_href;
 use crate::format::format_size;
+use crate::format::history_href;
 use crate::format::join_path;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
@@ -493,7 +494,7 @@ fn FolderView(
                                                     }>
                                                     "Delete"
                                                 </button>
-                                                <RowMenu entry=target open/>
+                                                <RowMenu entry=target history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path)) open/>
                                             </td>
                                             <td class="size-cell">{entry.size.map(format_size)}</td>
                                             <td class="time-cell" title=utc_date_time(entry.changed_at)>
@@ -501,6 +502,7 @@ fn FolderView(
                                             </td>
                                         </tr>
                                     }
+                                    .into_any()
                                 }
                             />
                         </tbody>
@@ -529,6 +531,9 @@ fn FolderView(
                                 </dl>
                                 <div class="details-actions">
                                     <a class="button subtle" href=download download rel="external">"Download"</a>
+                                    {(!entry.is_folder).then(|| view! {
+                                        <a class="button subtle" href=history_href(&panel_library, &join_path(&panel_path, &entry.name))>"History"</a>
+                                    })}
                                     {[
                                         ("Rename", Dialog::Rename(entry.clone())),
                                         ("Move", Dialog::Move(vec![entry.name.clone()])),
@@ -558,6 +563,8 @@ fn FolderView(
 #[component]
 fn RowMenu(
     entry: EntryInfo,
+    /// Files only: the link to the file's history.
+    history: Option<String>,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let menu = NodeRef::<leptos::html::Details>::new();
@@ -584,6 +591,9 @@ fn RowMenu(
                         </button>
                     })
                     .collect_view()}
+                {history.map(|href| view! {
+                    <a class="menu-item" role="menuitem" href=href>"History"</a>
+                })}
             </div>
         </details>
     }
@@ -753,7 +763,7 @@ fn UploadMenu(library_id: String, path: String) -> impl IntoView {
 
 /// Links for the library root and each folder on the way to `path`; the last
 /// item is plain text.
-fn breadcrumbs(library_id: &str, library_name: &str, path: &str) -> Vec<AnyView> {
+pub(crate) fn breadcrumbs(library_id: &str, library_name: &str, path: &str) -> Vec<AnyView> {
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
     let mut items = Vec::with_capacity(names.len() + 1);
     let root = if names.is_empty() {

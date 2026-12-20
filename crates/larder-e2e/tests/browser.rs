@@ -106,8 +106,16 @@ impl Harness {
     async fn start(tag: &str) -> Self {
         let work_dir =
             std::env::temp_dir().join(format!("larder-e2e-{}-{tag}", std::process::id()));
-        std::fs::create_dir_all(&work_dir).expect("the work directory can be created");
         let database = ThrowawayDatabase::create(tag).await;
+        // Armed before anything else can fail, so a failed start (no server
+        // build, say) leaves neither the folder nor the database behind.
+        let cleanup = Cleanup {
+            armed: true,
+            work_dir: work_dir.clone(),
+            admin_url: database.admin_url.clone(),
+            database: database.name.clone(),
+        };
+        std::fs::create_dir_all(&work_dir).expect("the work directory can be created");
         create_user(&work_dir, &database.url, "alice", "Alice", "correct horse").await;
         let (server, url) = start_server(&work_dir, &database.url).await;
         let (browser, mut handler) = Browser::launch(
@@ -122,12 +130,6 @@ impl Harness {
         let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
         let page = browser.new_page("about:blank").await.expect("a page opens");
         let problems = collect_problems(&page).await;
-        let cleanup = Cleanup {
-            armed: true,
-            work_dir: work_dir.clone(),
-            admin_url: database.admin_url.clone(),
-            database: database.name.clone(),
-        };
         Self {
             work_dir,
             database,
@@ -781,6 +783,74 @@ async fn restore_from_the_trash() {
     click_text(page, ".notice a", "/Old").await;
     wait_for_text(page, "a.item-name", "Old").await;
     wait_for_text(page, ".item-name", "notes.txt").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn file_history() {
+    let harness = Harness::start("history").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['one'], 'a.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(page, ".size-cell", "3 B").await;
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['second'], 'a.txt')])")
+        .await
+        .expect("the file is picked again");
+    wait_for_text(page, ".size-cell", "6 B").await;
+
+    click(page, ".item-table tbody tr .time-cell").await;
+    click_text(page, ".details-actions a", "History").await;
+    wait_for_text(page, ".crumb.current", "History").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.history-table tbody tr').length === 2",
+    )
+    .await;
+    wait_for_text(page, ".current-version", "Current version").await;
+    screenshot(page, "history").await;
+    let old: String = page
+        .evaluate(
+            "(async () => {
+                const link = document.querySelectorAll('.history-table tbody tr')[1].querySelector('a');
+                return await (await fetch(link.href)).text();
+            })()",
+        )
+        .await
+        .expect("the old version downloads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(old, "one");
+
+    click_text(page, ".history-table button", "Restore").await;
+    wait_for_text(page, ".notice", "The version was restored.").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.history-table tbody tr').length === 3",
+    )
+    .await;
+    let current: String = page
+        .evaluate(
+            "(async () => {
+                const link = document.querySelector('.history-table tbody tr.current a');
+                return await (await fetch(link.href)).text();
+            })()",
+        )
+        .await
+        .expect("the current version downloads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(current, "one", "the restored version is current");
     harness.finish().await;
 }
 

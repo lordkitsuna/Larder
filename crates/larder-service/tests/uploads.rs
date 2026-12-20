@@ -336,3 +336,152 @@ async fn chunks_are_private_to_the_library_they_were_uploaded_to(pool: PgPool) {
     .await;
     assert!(matches!(empty, Err(FilesError::ChunkSize)), "got {empty:?}");
 }
+
+/// The whole content of the file at `file` (`version` if given), downloaded.
+async fn download(
+    database: &Database,
+    store: &TempStore,
+    user: &UserRecord,
+    id: larder_core::LibraryId,
+    file: &str,
+    version: Option<i64>,
+) -> Result<Vec<u8>, larder_service::FilesError> {
+    use futures::StreamExt;
+    let found = larder_service::file_download(database, user, id, &path(file), version).await?;
+    let mut stream =
+        std::pin::pin!(found.stream(std::sync::Arc::clone(store.writer.store()), 0..found.size));
+    let mut content = Vec::new();
+    while let Some(piece) = stream.next().await {
+        content.extend(piece.expect("the chunks can be read"));
+    }
+    Ok(content)
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn file_history_downloads_and_restores_versions(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("history");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    let upload = |name: &'static str, data: &'static [u8]| {
+        let (database, store, alice) = (&database, &store, &alice);
+        async move {
+            larder_service::upload_stream(
+                database,
+                &store.writer,
+                alice,
+                id,
+                &path(name),
+                body(data),
+            )
+            .await
+            .expect("the upload works")
+        }
+    };
+    let first = upload("/a.txt", b"one").await.file_version_id;
+    let second = upload("/a.txt", b"two two").await.file_version_id;
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/a.txt"),
+        &"b.txt".parse().expect("valid"),
+    )
+    .await
+    .expect("renaming works");
+    let third = upload("/b.txt", b"three").await.file_version_id;
+    let other = upload("/other.txt", b"other").await.file_version_id;
+
+    let history = larder_service::file_history(&database, &alice, id, &path("/b.txt"))
+        .await
+        .expect("the history loads");
+    let summary: Vec<(i64, i64, &str, bool)> = history
+        .iter()
+        .map(|version| {
+            (
+                version.file_version_id,
+                version.size,
+                version.name.as_str(),
+                version.current,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (third, 5, "b.txt", true),
+            (second, 7, "b.txt", false),
+            (first, 3, "a.txt", false)
+        ],
+        "newest first; the rename is not a version"
+    );
+    assert!(
+        history
+            .iter()
+            .all(|version| version.changed_by.as_deref() == Some("alice"))
+    );
+
+    assert_eq!(
+        download(&database, &store, &alice, id, "/b.txt", Some(second))
+            .await
+            .expect("found"),
+        b"two two"
+    );
+    let foreign = download(&database, &store, &alice, id, "/b.txt", Some(other)).await;
+    assert!(
+        matches!(foreign, Err(larder_service::FilesError::NotFound)),
+        "another file's version"
+    );
+    let result = larder_service::file_history(&database, &bob, id, &path("/b.txt")).await;
+    assert!(
+        matches!(result, Err(larder_service::FilesError::LibraryNotFound)),
+        "{result:?}"
+    );
+    let result =
+        larder_service::restore_file_version(&database, &alice, id, &path("/b.txt"), other).await;
+    assert!(
+        matches!(result, Err(larder_service::FilesError::NotFound)),
+        "{result:?}"
+    );
+
+    larder_service::restore_file_version(&database, &alice, id, &path("/b.txt"), first)
+        .await
+        .expect("restoring works");
+    assert_eq!(
+        download(&database, &store, &alice, id, "/b.txt", None)
+            .await
+            .expect("found"),
+        b"one"
+    );
+    let history = larder_service::file_history(&database, &alice, id, &path("/b.txt"))
+        .await
+        .expect("the history loads");
+    let ids: Vec<(i64, bool)> = history
+        .iter()
+        .map(|version| (version.file_version_id, version.current))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (first, true),
+            (third, false),
+            (second, false),
+            (first, false)
+        ]
+    );
+    // Restoring the current version again changes nothing.
+    larder_service::restore_file_version(&database, &alice, id, &path("/b.txt"), first)
+        .await
+        .expect("restoring the current version is a no-op");
+    assert_eq!(
+        larder_service::file_history(&database, &alice, id, &path("/b.txt"))
+            .await
+            .expect("loads")
+            .len(),
+        4
+    );
+}

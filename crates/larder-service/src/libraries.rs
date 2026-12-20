@@ -15,6 +15,7 @@ use larder_db::OnConflict;
 use larder_db::TrashRecord;
 use larder_db::TreeError;
 use larder_db::UserRecord;
+use larder_db::VersionRecord;
 
 /// Why a library or file operation failed. Libraries the user may not see are
 /// reported as [`FilesError::LibraryNotFound`], so ids of other users'
@@ -421,4 +422,47 @@ pub async fn restore_from_trash(
         path = path.join(name.parse()?);
     }
     Ok(path.join(name))
+}
+
+/// The versions of the file at `path`, newest first.
+pub async fn file_history(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<Vec<VersionRecord>, FilesError> {
+    let node = live_file(database, user, id, path).await?;
+    Ok(database.file_history(id, node).await?)
+}
+
+/// Makes an earlier version of the file at `path` its current one.
+pub async fn restore_file_version(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    file_version_id: i64,
+) -> Result<(), FilesError> {
+    let node = live_file(database, user, id, path).await?;
+    Ok(database
+        .restore_version(id, node, file_version_id, user.id)
+        .await?)
+}
+
+/// The node of the file at `path`, after the access check.
+async fn live_file(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<NodeId, FilesError> {
+    library(database, user, id).await?;
+    let entry = database
+        .resolve_path(id, path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    if entry.is_folder {
+        return Err(FilesError::IsAFolder);
+    }
+    Ok(entry.node_id)
 }

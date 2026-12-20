@@ -11,6 +11,7 @@ use leptos_router::components::Routes;
 use leptos_router::path;
 
 use crate::frame::Frame;
+use crate::history_page::HistoryPage;
 use crate::libraries_page::LibrariesPage;
 use crate::library_page::LibraryPage;
 use crate::login_page::LoginPage;
@@ -33,6 +34,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("") view=LibrariesPage/>
                     <Route path=path!("library/:id") view=LibraryPage/>
                     <Route path=path!("library/:id/trash") view=TrashPage/>
+                    <Route path=path!("library/:id/history") view=HistoryPage/>
                     <Route path=path!("settings") view=SettingsPage/>
                 </ParentRoute>
             </Routes>

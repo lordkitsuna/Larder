@@ -383,3 +383,75 @@ pub async fn restore_trash_item(
     .map(|path| path.to_string())
     .map_err(server::files_error)
 }
+
+/// One version of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionInfo {
+    pub file_version_id: i64,
+    pub size: i64,
+    /// When it became the file's version, in seconds since 1970, and by whom.
+    pub changed_at: i64,
+    pub changed_by: Option<String>,
+    /// The file's name then.
+    pub name: String,
+    pub current: bool,
+}
+
+/// A file's versions, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileVersions {
+    pub now: i64,
+    pub library: LibraryInfo,
+    /// Normalised path of the file.
+    pub path: String,
+    pub versions: Vec<VersionInfo>,
+}
+
+/// The versions of the file at `path`.
+#[server(endpoint = "file_history")]
+pub async fn file_history(library_id: String, path: String) -> Result<FileVersions, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let path = server::entry_path(&path)?;
+    let library = larder_service::library(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    let versions = larder_service::file_history(&services.database, &user, id, &path)
+        .await
+        .map_err(server::files_error)?;
+    Ok(FileVersions {
+        now: server::now(),
+        library: server::library_info(&library),
+        path: path.to_string(),
+        versions: versions
+            .into_iter()
+            .map(|version| VersionInfo {
+                file_version_id: version.file_version_id,
+                size: version.size,
+                changed_at: version.changed_at,
+                changed_by: version.changed_by,
+                name: version.name,
+                current: version.current,
+            })
+            .collect(),
+    })
+}
+
+/// Makes the earlier version `version` the current one of the file at `path`.
+#[server(endpoint = "restore_file_version")]
+pub async fn restore_file_version(
+    library_id: String,
+    path: String,
+    version: i64,
+) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::restore_file_version(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        &server::entry_path(&path)?,
+        version,
+    )
+    .await
+    .map_err(server::files_error)
+}

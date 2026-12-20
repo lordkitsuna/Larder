@@ -6,6 +6,7 @@ mod auth;
 mod files_api;
 mod format;
 mod frame;
+mod history_page;
 mod icons;
 mod libraries_page;
 mod library_page;

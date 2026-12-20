@@ -282,6 +282,8 @@ async fn upload_stream(
 #[derive(Debug, Deserialize)]
 struct DownloadQuery {
     path: String,
+    /// An earlier version of the file (6.2).
+    version: Option<i64>,
 }
 
 /// `GET /libraries/{library}/download?path=/a/b.txt`: the file's bytes, with
@@ -298,6 +300,7 @@ async fn download(
         &user,
         library_id(&library)?,
         &entry_path(&query.path)?,
+        query.version,
     )
     .await?;
     let etag = format!("\"{}\"", ChunkId::from_bytes(file.content_hash));

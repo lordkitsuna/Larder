@@ -4,6 +4,7 @@
 mod database;
 mod database_url;
 mod files;
+mod history;
 mod libraries;
 mod sessions;
 mod trash;
@@ -18,6 +19,7 @@ pub use files::CommittedFile;
 pub use files::NewFileVersion;
 pub use files::SubtreeEntry;
 pub use files::VersionChunk;
+pub use history::VersionRecord;
 pub use libraries::LibraryError;
 pub use libraries::LibraryRecord;
 pub use trash::TrashRecord;

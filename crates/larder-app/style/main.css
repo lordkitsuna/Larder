@@ -874,3 +874,24 @@ tr.checked {
 .trash-table .actions-cell {
   text-align: right;
 }
+
+/* File history. */
+.history-table tr.current td {
+  font-weight: 500;
+}
+
+.history-table .actions-cell > * + * {
+  margin-left: 8px;
+}
+
+.current-version {
+  display: inline-block;
+  min-width: 84px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.history-table td:nth-child(2) {
+  min-width: 0;
+}

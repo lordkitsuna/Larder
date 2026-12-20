@@ -558,3 +558,22 @@ Decided with the user.
 - **Measured** with a folder of 100,101 entries: listing the trash after
   deleting it took 49 ms, and restoring it took 1.4 s.
 - Purging after 30 days comes with the job runner (6.5).
+
+## D-024 File history (2026-12-20)
+- **No version table of its own.** A file's versions come from its live row
+  and its `entry_history` rows (same node id), ordered by change. Rows in a
+  row with the same `file_version_id` are one version, so renames and moves
+  don't show as versions. A version that is restored shows again, as of its
+  restore. The time and author shown are the change's that made it current.
+- **Overwriting keeps the node**: an upload to an existing file's path moves
+  the old row to history and gives the node a new version (since 4.1), so
+  history follows the file through renames and moves. A file deleted and
+  uploaded again at the same path is a new node with its own history.
+- **Downloads of earlier versions**: `GET .../download?path=&version=`. Only
+  versions the file at that path has had are served; the ETag is the
+  version's content hash as before.
+- **Restore** makes an earlier version current as one change ("Restored an
+  earlier version of \"x\""); the replaced version goes to history, so a
+  restore can itself be undone. Restoring the current version does nothing.
+- **UI**: a History page per file (`/library/:id/history?p=`), linked from
+  the row's More menu and the details panel.

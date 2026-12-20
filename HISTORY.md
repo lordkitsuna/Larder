@@ -220,3 +220,25 @@ Tests:
   root, and can't run twice; another user can't see the trash;
 - the 100,101-entry test lists the trash and restores the folder;
 - e2e: delete a file and its folder, restore both from the Trash page.
+
+## 6.2 File history (2026-12-20)
+`Database::file_history`, `had_version` and `restore_version` (new
+`history.rs`). The service has `file_history` and `restore_file_version`,
+and `file_download` takes an optional earlier version, served by
+`download?version=`. The app has the `file_history` and
+`restore_file_version` server functions and a History page, linked from the
+More menu and the details panel. The folder table's rows are now `AnyView`:
+the extra menu link pushed the view type past the compiler's depth limit in
+the WASM build.
+
+Tests:
+- DB: versions newest first with renames folded in, an earlier version
+  downloads, another file's version is refused, restore makes a version
+  current and is itself a version, restoring the current one does nothing;
+- e2e: upload a file twice, download the old version from its History page,
+  restore it and download it as the current version.
+
+The e2e cleanup guard is now armed right after the test database is made.
+A run with no server build had failed inside `Harness::start`, before the
+guard existed, and left 7 folders and 7 databases; they were removed, and a
+forced failed start (`LARDER_BIN` set to a missing file) now leaves none.

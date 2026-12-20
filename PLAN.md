@@ -97,7 +97,7 @@ with when and by whom), and restores an entry with everything that was
 deleted with it, to its old folder or to the root if that folder is gone,
 with a numbered name if its own is taken.
 
-### 6.2 File history
+### 6.2 File history (done, D-024)
 A file's versions with time, author and size; download any of them, and
 restore one as a new current version.
 
