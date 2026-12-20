@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-5 and steps 6.1-6.3 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-5 and steps 6.1-6.4 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -19,11 +19,15 @@ startup, and opens the chunk store in `data_dir`. What works:
 - File history: download or restore any earlier version of a file (D-024).
 - Library history: browse the library as it was after any change, download
   from it, restore an entry or the whole library (D-025).
+- Chunks are stored zstd-compressed when that saves space (D-026).
 
-Decisions: docs/DECISIONS.md D-001 to D-025.
+Decisions: docs/DECISIONS.md D-001 to D-026.
 
 ## Next
-Step 6.4, chunk compression (PLAN.md "6.4"), committed to `main`: zstd per
-chunk, kept only when it saves enough space, with a header flag in the chunk
-file (D-012) so old chunks stay readable; measure upload and download speed
-and the saving on text.
+Step 6.5, retention, jobs and GC (PLAN.md "6.5"), committed to `main`: a
+background job runner in the server; trash purge after 30 days; history
+pruning by the D-022 rules (one year, the previous version always kept,
+unlimited per library); the GC sweep of unreferenced versions and chunks
+(D-005; copies share versions, D-020); background deletes of very large
+folders (D-021); library history settings and the space history takes
+(stored chunk sizes, D-026).

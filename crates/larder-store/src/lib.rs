@@ -6,6 +6,7 @@ mod chunk_store;
 
 pub use chunk_store::ChunkBatch;
 pub use chunk_store::ChunkStore;
+pub use chunk_store::EncodedChunk;
 pub use chunk_store::StoreOptions;
 pub use chunk_store::SyncMode;
 pub use chunk_store::WriteOutcome;

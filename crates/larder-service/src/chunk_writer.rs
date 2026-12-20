@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use larder_chunk::ChunkId;
 use larder_store::ChunkStore;
+use larder_store::EncodedChunk;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
@@ -17,7 +18,7 @@ const QUEUE_LENGTH: usize = 16;
 
 struct Job {
     id: ChunkId,
-    data: Vec<u8>,
+    chunk: EncodedChunk,
     done: oneshot::Sender<io::Result<()>>,
 }
 
@@ -60,11 +61,16 @@ impl ChunkWriter {
     }
 
     /// Stores a chunk and waits until it is durable. `id` must be the BLAKE3
-    /// of `data` (verify ids received from clients first).
+    /// of `data` (verify ids received from clients first). The chunk is
+    /// compressed (if that pays) on a blocking thread of the caller's, so
+    /// the writer thread only writes (D-026).
     pub async fn write(&self, id: ChunkId, data: Vec<u8>) -> io::Result<()> {
+        let chunk = tokio::task::spawn_blocking(move || EncodedChunk::encode(data))
+            .await
+            .map_err(io::Error::other)?;
         let (done, result) = oneshot::channel();
         self.queue
-            .send(Job { id, data, done })
+            .send(Job { id, chunk, done })
             .await
             .map_err(|_| io::Error::other("the chunk writer has stopped"))?;
         result
@@ -84,7 +90,7 @@ fn run(store: &ChunkStore, mut receiver: mpsc::Receiver<Job>) {
         let mut batch = store.batch();
         let mut results = Vec::with_capacity(jobs.len());
         for job in &jobs {
-            results.push(batch.add(&job.id, &job.data).map(|_| ()));
+            results.push(batch.add(&job.id, &job.chunk).map(|_| ()));
         }
         let committed = batch.commit();
         for (job, result) in jobs.into_iter().zip(results) {
@@ -123,6 +129,16 @@ mod tests {
                 data
             );
         }
+        // A compressible chunk is stored compressed; tiny ones are not.
+        let text = b"the writer compresses what pays\n".repeat(10_000);
+        let id = ChunkId::for_data(&text);
+        writer.write(id, text.clone()).await.unwrap();
+        assert!(writer.store().compressed_path(&id).exists(), "compressed");
+        assert_eq!(writer.store().read(&id).unwrap(), text, "reads back");
+        assert!(
+            writer.store().path(&ChunkId::for_data(&chunks[0])).exists(),
+            "tiny chunks stay as they are"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

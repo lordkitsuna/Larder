@@ -106,7 +106,7 @@ A library's list of changes; browse the library as it was after any change,
 download from it, restore an entry from it, or restore the whole library to
 it (one new change).
 
-### 6.4 Chunk compression
+### 6.4 Chunk compression (done, D-026)
 zstd per chunk, kept only when it saves enough space; a header flag in the
 chunk file (D-012), so old chunks stay readable. Measure that uploads and
 downloads keep their speed, and the saving on text.

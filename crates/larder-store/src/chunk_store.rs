@@ -1,4 +1,5 @@
-//! Chunk files under `<root>/chunks`, named by their BLAKE3 id.
+//! Chunk files under `<root>/chunks`, named by their BLAKE3 id: `<id>` holds
+//! the chunk as it is, `<id>.zst` one zstd frame of it (D-026).
 
 use std::collections::BTreeSet;
 use std::collections::HashSet;
@@ -41,6 +42,87 @@ pub enum WriteOutcome {
     AlreadyPresent,
 }
 
+/// zstd level for new chunks: 3 compressed text at about 530 MiB/s on one
+/// core and passed incompressible data through at 2.7 GiB/s (D-026).
+const ZSTD_LEVEL: i32 = 3;
+
+/// A compressed chunk is kept only if it saves at least this much (a
+/// filesystem block) and at least 1/16 of the chunk.
+const MIN_SAVING: usize = 4096;
+
+/// Name suffix of compressed chunk files.
+const COMPRESSED_SUFFIX: &str = ".zst";
+
+/// A chunk as it will be stored: compressed with zstd when that saves
+/// enough space, else as it is. Encoding is CPU work; do it before queueing
+/// a chunk for the writer, so uploads compress in parallel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedChunk {
+    bytes: Vec<u8>,
+    compressed: bool,
+}
+
+impl EncodedChunk {
+    /// Compresses `data` if that saves enough space.
+    pub fn encode(data: Vec<u8>) -> Self {
+        if data.len() > MIN_SAVING
+            && let Ok(compressed) = zstd::bulk::compress(&data, ZSTD_LEVEL)
+        {
+            let saved = data.len().saturating_sub(compressed.len());
+            if saved >= MIN_SAVING && saved >= data.len() / 16 {
+                return Self {
+                    bytes: compressed,
+                    compressed: true,
+                };
+            }
+        }
+        Self {
+            bytes: data,
+            compressed: false,
+        }
+    }
+
+    /// `data` as it is, never compressed (benchmarks, or data known not to
+    /// compress).
+    pub fn raw(data: Vec<u8>) -> Self {
+        Self {
+            bytes: data,
+            compressed: false,
+        }
+    }
+
+    /// Whether it is stored compressed.
+    pub fn is_compressed(&self) -> bool {
+        self.compressed
+    }
+
+    /// Bytes it takes in the store.
+    pub fn stored_len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// The chunk's own bytes.
+    fn decode(&self) -> io::Result<Vec<u8>> {
+        if self.compressed {
+            decompress(&self.bytes)
+        } else {
+            Ok(self.bytes.clone())
+        }
+    }
+}
+
+/// The whole chunk from a zstd frame. The frame records the size, which is
+/// at most 16 MiB for any chunk.
+fn decompress(frame: &[u8]) -> io::Result<Vec<u8>> {
+    const MAX_CHUNK: u64 = 16 << 20;
+    let size = zstd::zstd_safe::get_frame_content_size(frame)
+        .ok()
+        .flatten()
+        .filter(|size| *size <= MAX_CHUNK)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "not a chunk's zstd frame"))?;
+    zstd::bulk::decompress(frame, usize::try_from(size).unwrap_or_default())
+}
+
 /// Distinguishes temp files written by concurrent writers in one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -78,7 +160,7 @@ impl ChunkStore {
 
     /// Whether the chunk is stored.
     pub fn contains(&self, id: &ChunkId) -> io::Result<bool> {
-        self.path(id).try_exists()
+        Ok(self.path(id).try_exists()? || self.compressed_path(id).try_exists()?)
     }
 
     /// Starts a batch of chunk writes, made durable together by
@@ -92,43 +174,65 @@ impl ChunkStore {
         }
     }
 
-    /// Stores one chunk durably: a batch of one.
+    /// Stores one chunk durably (compressed if that pays): a batch of one.
     pub fn write(&self, id: &ChunkId, data: &[u8]) -> io::Result<WriteOutcome> {
         let mut batch = self.batch();
-        let outcome = batch.add(id, data)?;
+        let outcome = batch.add(id, &EncodedChunk::encode(data.to_vec()))?;
         batch.commit()?;
         Ok(outcome)
     }
 
     /// The whole chunk.
     pub fn read(&self, id: &ChunkId) -> io::Result<Vec<u8>> {
-        fs::read(self.path(id))
+        match fs::read(self.path(id)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                decompress(&fs::read(self.compressed_path(id))?)
+            }
+            result => result,
+        }
     }
 
-    /// `length` bytes starting at `offset`; fails if the chunk is shorter.
+    /// `length` bytes starting at `offset`; fails if the chunk is shorter. A
+    /// compressed chunk is decoded from its start up to the end of the range,
+    /// without holding more than the range.
     pub fn read_range(&self, id: &ChunkId, offset: u64, length: usize) -> io::Result<Vec<u8>> {
         use std::io::Read;
         use std::io::Seek;
 
-        let mut file = File::open(self.path(id))?;
-        file.seek(SeekFrom::Start(offset))?;
         let mut data = vec![0; length];
-        file.read_exact(&mut data)?;
+        match File::open(self.path(id)) {
+            Ok(mut file) => {
+                file.seek(SeekFrom::Start(offset))?;
+                file.read_exact(&mut data)?;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let file = File::open(self.compressed_path(id))?;
+                let mut decoder = zstd::stream::read::Decoder::new(file)?;
+                io::copy(&mut (&mut decoder).take(offset), &mut io::sink())?;
+                decoder.read_exact(&mut data)?;
+            }
+            Err(error) => return Err(error),
+        }
         Ok(data)
     }
 
-    /// The chunk file opened for reading, for streaming it out.
+    /// The uncompressed chunk file opened for reading, for the store
+    /// benchmark's cold reads; fails for a compressed chunk.
     pub fn open_chunk(&self, id: &ChunkId) -> io::Result<File> {
         File::open(self.path(id))
     }
 
     /// Deletes a chunk; `false` if it wasn't there. Only the GC sweep calls this.
     pub fn remove(&self, id: &ChunkId) -> io::Result<bool> {
-        match fs::remove_file(self.path(id)) {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
+        let mut removed = false;
+        for path in [self.path(id), self.compressed_path(id)] {
+            match fs::remove_file(path) {
+                Ok(()) => removed = true,
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
+        Ok(removed)
     }
 
     /// Every stored chunk id, for the GC sweep. File names that aren't chunk ids
@@ -141,11 +245,12 @@ impl ChunkStore {
                 let entry = entry?;
                 if entry.file_type()?.is_dir() {
                     folders.push(entry.path());
-                } else if let Some(id) = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.parse().ok())
-                {
+                } else if let Some(id) = entry.file_name().to_str().and_then(|name| {
+                    name.strip_suffix(COMPRESSED_SUFFIX)
+                        .unwrap_or(name)
+                        .parse()
+                        .ok()
+                }) {
                     ids.push(id);
                 }
             }
@@ -153,11 +258,27 @@ impl ChunkStore {
         Ok(ids)
     }
 
-    /// The final path of a chunk.
+    /// The final path of an uncompressed chunk.
     pub fn path(&self, id: &ChunkId) -> PathBuf {
         let mut path = self.folder(id);
         path.push(id.to_string());
         path
+    }
+
+    /// The final path of a compressed chunk.
+    pub fn compressed_path(&self, id: &ChunkId) -> PathBuf {
+        let mut path = self.folder(id);
+        path.push(format!("{id}{COMPRESSED_SUFFIX}"));
+        path
+    }
+
+    /// Where a chunk stored as `chunk` goes.
+    fn final_path(&self, id: &ChunkId, compressed: bool) -> PathBuf {
+        if compressed {
+            self.compressed_path(id)
+        } else {
+            self.path(id)
+        }
     }
 
     /// One level of 256 folders: benchmarks showed two levels (65,536 folders)
@@ -211,8 +332,8 @@ impl ChunkStore {
 #[must_use = "chunks are not stored until the batch is committed"]
 pub struct ChunkBatch<'store> {
     store: &'store ChunkStore,
-    /// Chunks written to the temp folder, with their temp paths.
-    pending: Vec<(ChunkId, PathBuf)>,
+    /// Chunks written to the temp folder: id, temp path, whether compressed.
+    pending: Vec<(ChunkId, PathBuf, bool)>,
     seen: HashSet<ChunkId>,
     /// Folders of chunks found already present (per-file mode): another
     /// writer's rename into them may not be durable yet.
@@ -220,13 +341,13 @@ pub struct ChunkBatch<'store> {
 }
 
 impl ChunkBatch<'_> {
-    /// Writes `data` to the temp folder unless the chunk is already stored or
-    /// already in this batch. `id` must be the BLAKE3 of `data`: a caller
-    /// holding an id from a client verifies it first.
-    pub fn add(&mut self, id: &ChunkId, data: &[u8]) -> io::Result<WriteOutcome> {
+    /// Writes `chunk` to the temp folder unless it is already stored or
+    /// already in this batch. `id` must be the BLAKE3 of the chunk's data: a
+    /// caller holding an id from a client verifies it first.
+    pub fn add(&mut self, id: &ChunkId, chunk: &EncodedChunk) -> io::Result<WriteOutcome> {
         debug_assert_eq!(
-            *id,
-            ChunkId::for_data(data),
+            Some(*id),
+            chunk.decode().ok().map(|data| ChunkId::for_data(&data)),
             "chunk id does not match its data"
         );
         if self.seen.contains(id) {
@@ -238,9 +359,9 @@ impl ChunkBatch<'_> {
             }
             return Ok(WriteOutcome::AlreadyPresent);
         }
-        let temp = self.store.write_temp(id, data)?;
+        let temp = self.store.write_temp(id, &chunk.bytes)?;
         self.seen.insert(*id);
-        self.pending.push((*id, temp));
+        self.pending.push((*id, temp, chunk.compressed));
         Ok(WriteOutcome::Written)
     }
 
@@ -266,18 +387,18 @@ impl ChunkBatch<'_> {
                 if !pending.is_empty() {
                     store.sync_filesystem()?;
                 }
-                for (id, temp) in &pending {
+                for (id, temp, compressed) in &pending {
                     store.ensure_folder(id)?;
-                    fs::rename(temp, store.path(id))?;
+                    fs::rename(temp, store.final_path(id, *compressed))?;
                 }
                 store.sync_filesystem()
             }
             SyncMode::PerFile => {
                 // Temp files were fsynced as they were written.
                 let mut folders = std::mem::take(&mut self.present_folders);
-                for (id, temp) in &pending {
+                for (id, temp, compressed) in &pending {
                     folders.insert(store.ensure_folder(id)?);
-                    fs::rename(temp, store.path(id))?;
+                    fs::rename(temp, store.final_path(id, *compressed))?;
                 }
                 for folder in &folders {
                     sync_dir(folder)?;
@@ -290,7 +411,7 @@ impl ChunkBatch<'_> {
 
 impl Drop for ChunkBatch<'_> {
     fn drop(&mut self) {
-        for (_, temp) in &self.pending {
+        for (_, temp, _) in &self.pending {
             // Best effort: leftovers are also removed when the store reopens.
             let _ = fs::remove_file(temp);
         }
@@ -379,7 +500,7 @@ mod tests {
 
             let mut batch = store.batch();
             for (id, data) in ids.iter().zip(&payloads) {
-                let outcome = batch.add(id, data).unwrap();
+                let outcome = batch.add(id, &EncodedChunk::encode(data.clone())).unwrap();
                 let expected = if *id == ids[0] {
                     WriteOutcome::AlreadyPresent
                 } else {
@@ -388,7 +509,9 @@ mod tests {
                 assert_eq!(outcome, expected, "{sync:?}: first add of {id}");
             }
             assert_eq!(
-                batch.add(&ids[1], &payloads[1]).unwrap(),
+                batch
+                    .add(&ids[1], &EncodedChunk::encode(payloads[1].clone()))
+                    .unwrap(),
                 WriteOutcome::AlreadyPresent,
                 "{sync:?}: a repeat inside a batch is written once"
             );
@@ -419,13 +542,105 @@ mod tests {
         }
     }
 
+    /// Text-like bytes that compress well.
+    fn text(length: usize) -> Vec<u8> {
+        (0_u32..)
+            .flat_map(|n| format!("line {n}: the quick brown fox\n").into_bytes())
+            .take(length)
+            .collect()
+    }
+
+    /// Noise that does not compress.
+    fn noise(length: usize) -> Vec<u8> {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state.to_le_bytes()[0]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn compressible_chunks_are_stored_compressed() {
+        let root = TempRoot::new("compressed");
+        let store = store(&root, SyncMode::default());
+        let text = text(3 << 20);
+        let noise = noise(1 << 20);
+        let small = text[..4096].to_vec();
+        let encoded = EncodedChunk::encode(text.clone());
+        assert!(encoded.is_compressed());
+        assert!(
+            encoded.stored_len() < text.len() / 4,
+            "{}",
+            encoded.stored_len()
+        );
+        assert!(!EncodedChunk::encode(noise.clone()).is_compressed());
+        assert!(
+            !EncodedChunk::encode(small.clone()).is_compressed(),
+            "a block or less is never worth it"
+        );
+
+        for data in [&text, &noise, &small] {
+            let id = ChunkId::for_data(data);
+            assert_eq!(store.write(&id, data).unwrap(), WriteOutcome::Written);
+            assert_eq!(
+                store.write(&id, data).unwrap(),
+                WriteOutcome::AlreadyPresent
+            );
+            assert!(store.contains(&id).unwrap());
+            assert_eq!(&store.read(&id).unwrap(), data);
+            let end = data.len() - 10;
+            assert_eq!(store.read_range(&id, 0, 10).unwrap(), data[..10]);
+            assert_eq!(store.read_range(&id, 1000, 3000).unwrap(), data[1000..4000]);
+            assert_eq!(store.read_range(&id, end as u64, 10).unwrap(), data[end..]);
+            assert!(
+                store.read_range(&id, end as u64, 11).is_err(),
+                "past the end"
+            );
+        }
+        let text_id = ChunkId::for_data(&text);
+        assert!(store.compressed_path(&text_id).exists());
+        assert!(!store.path(&text_id).exists());
+        assert!(store.path(&ChunkId::for_data(&noise)).exists());
+
+        let mut listed = store.ids().unwrap();
+        listed.sort();
+        let mut expected: Vec<ChunkId> = [&text, &noise, &small]
+            .iter()
+            .map(|data| ChunkId::for_data(data))
+            .collect();
+        expected.sort();
+        assert_eq!(listed, expected, "compressed chunks are listed by id");
+        assert!(store.remove(&text_id).unwrap());
+        assert!(!store.contains(&text_id).unwrap());
+        assert!(!store.remove(&text_id).unwrap());
+    }
+
+    #[test]
+    fn a_raw_chunk_that_looks_like_zstd_stays_raw() {
+        // An uploaded .zst file: incompressible, starts with the zstd magic.
+        let root = TempRoot::new("zstd-lookalike");
+        let store = store(&root, SyncMode::default());
+        let data = zstd::bulk::compress(&noise(100_000), 3).unwrap();
+        let id = ChunkId::for_data(&data);
+        store.write(&id, &data).unwrap();
+        assert!(store.path(&id).exists(), "stored as it is");
+        assert_eq!(store.read(&id).unwrap(), data, "and read as it is");
+    }
+
     #[test]
     fn dropped_batch_leaves_nothing_behind() {
         let root = TempRoot::new("dropped");
         let store = store(&root, SyncMode::default());
         let mut batch = store.batch();
         batch
-            .add(&ChunkId::for_data(b"abandoned"), b"abandoned")
+            .add(
+                &ChunkId::for_data(b"abandoned"),
+                &EncodedChunk::encode(b"abandoned".to_vec()),
+            )
             .unwrap();
         drop(batch);
         assert!(store.ids().unwrap().is_empty(), "nothing committed");

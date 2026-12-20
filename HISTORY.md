@@ -267,3 +267,24 @@ Tests:
 - e2e: three uploads, view the snapshot after the first, download from it,
   restore the file and then the library, and check the folder.
 
+## 6.4 Chunk compression (2026-12-20)
+`larder-store` gained `EncodedChunk` (zstd level 3, kept when it saves at
+least 4 KiB and 1/16) and `.zst` chunk files; `read`, `read_range`,
+`contains`, `ids` and `remove` handle both kinds, and `ChunkBatch::add`
+takes an encoded chunk. `ChunkWriter::write` encodes on a blocking thread
+before queueing. New `compress_bench` example; `store_bench` stores raw
+chunks so it still measures the disk alone. Codec benchmarks and results in
+D-026: text takes 19 % of its size and writes 2.3 times faster; noise is
+unchanged.
+
+A first benchmark run was misleading: `xargs` split the sample file list
+into several runs, and the scratch folder was tmpfs, so writes never hit a
+disk. The numbers in D-026 come from one 256 MiB sample on the data disk.
+
+Tests:
+- store: compressible chunks stored as `.zst` and read whole and in ranges,
+  noise and small chunks stored raw, listing and removal of both kinds; an
+  uploaded zstd file (incompressible, with the magic number) stays raw and
+  reads back as it is;
+- writer: a compressible chunk written through the queue is compressed.
+

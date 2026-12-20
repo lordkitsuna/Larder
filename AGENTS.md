@@ -39,7 +39,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 |---|---|
 | `crates/larder-core` | Domain types and rules, no I/O: ids, `Username`, `Role`, later path names and permissions. |
 | `crates/larder-chunk` | FastCDC chunking (`Chunker`, push-based), BLAKE3 `ChunkId`, later chunk encryption. Builds for the server **and** `wasm32-unknown-unknown`. |
-| `crates/larder-store` | Chunk store on disk: `ChunkBatch` durable batched writes, reads, listing for GC. Synchronous: call from `spawn_blocking`. |
+| `crates/larder-store` | Chunk store on disk: `ChunkBatch` durable batched writes, zstd per chunk (`EncodedChunk`, D-026), reads, listing for GC. Synchronous: call from `spawn_blocking`. |
 | `crates/larder-db` | sqlx queries and embedded migrations (`crates/larder-db/migrations`). |
 | `crates/larder-service` | Server-side application logic: accounts, sessions and their cookie (D-014), libraries and trees, uploads and the group-commit `ChunkWriter` (D-017). Used by `larder-server` and, behind `ssr`, by `larder-app`'s server functions. |
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. `public/` is served at the site root, including the upload worker `upload-worker.js` (D-018). |
@@ -84,7 +84,9 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
 - Advisory long-function check: `cargo clippy --workspace -- -W clippy::too_many_lines`.
 - Benchmarks (only when touching chunking or the store): `cargo bench -p larder-chunk`;
   `cargo run --release -p larder-store --example store_bench -- <new empty dir> [GiB]`
-  (writes and deletes several GiB there; results in D-013).
+  (writes and deletes several GiB there; results in D-013);
+  `cargo run --release -p larder-store --example compress_bench -- <new empty dir> [text files]`
+  (results in D-026).
 
 ### Database
 - Dev PostgreSQL 19: `scripts/dev-db.sh up|down|url|psql|destroy` (podman,
@@ -106,8 +108,8 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-71 tests in `cargo test --workspace` (larder-app 6, larder-chunk 11, larder-core 7,
-larder-db 4, larder-server 19 unit + 7 router, larder-service 12, larder-store 5);
+73 tests in `cargo test --workspace` (larder-app 6, larder-chunk 11, larder-core 7,
+larder-db 4, larder-server 19 unit + 7 router, larder-service 12, larder-store 7);
 database suite 27 (larder-db 2, larder-server 1 healthz + 4 login + 3 upload_api,
 larder-service 5 auth + 8 libraries + 4 uploads; the command runs 69 including
 those crates' other tests); e2e 8

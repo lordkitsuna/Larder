@@ -76,6 +76,7 @@ latency to every listing; GC has to walk every reachable commit and object.
 - Hashing happens in one pass while streaming; nothing is written twice.
 - No compression in v1: most large files are already compressed, and zlib was part of
   Seafile's cost. Can be added per chunk later with a header flag.
+  Amended by D-026: zstd per chunk, marked by the file name, not a header.
 - Layout: `<data>/chunks/<2 hex>/<64 hex>` (one folder level, D-013).
 - Rejected: whole-file blobs (a 1-byte edit to a 10 GB file stores 10 GB again;
   encryption needs chunk framing anyway). Deferred: pack files as a second backend
@@ -607,4 +608,49 @@ Decided with the user.
   then too, so no other rows need comparing. Restoring 100,101 entries took
   0.68 s. A restore can be undone by restoring to the change before it.
 - Retention (6.5) will hide snapshots whose versions are gone.
+
+## D-026 Chunk compression (2026-12-20)
+- **zstd level 3 per chunk**, through the `zstd` crate (the C library; `cc`
+  is already built for `ring`). A chunk is kept compressed only if that
+  saves at least 4 KiB and 1/16 of it; chunks of 4 KiB or less are never
+  compressed.
+- **Marked by the file name**: `chunks/ab/<id>` is the chunk as it is,
+  `chunks/ab/<id>.zst` one zstd frame of it. Chunks written before stay
+  readable. A header or a sniffed zstd magic number was rejected: an
+  uploaded `.zst` file is incompressible, so it is stored raw, and would
+  start with the magic number; a test checks it stays raw. Reads try the
+  raw name first, then `.zst`; `contains`, `ids` and `remove` know both.
+- **Compression happens before the writer queue**, on a blocking thread of
+  the uploading request, so parallel uploads compress in parallel and the
+  single writer thread (D-017) only writes.
+- **Range reads** of a compressed chunk decode from its start up to the end
+  of the range with a streaming decoder: memory stays at the range's size,
+  and a 16 MiB chunk read in 4 MiB pieces decodes 40 MiB in all.
+- Codec choice, on 4 MiB chunks of C headers (text) and noise, one core:
+
+| Codec | Text compress | Text decompress | Text size | Noise compress |
+|---|---|---|---|---|
+| zstd (C) level 1 | 590 MiB/s | 2.0 GiB/s | 21 % | 4.5 GiB/s |
+| zstd (C) level 3 | 534 MiB/s | 2.4 GiB/s | 18 % | 2.7 GiB/s |
+| ruzstd 0.9 fastest (pure Rust) | 147 MiB/s | 0.5 GiB/s | 32 % | 90 MiB/s |
+| lz4_flex | 805 MiB/s | 4.0 GiB/s | 32 % | 4.8 GiB/s |
+
+  ruzstd's other levels were not implemented (it panicked). The C decoder
+  reads ruzstd's frames, so a pure-Rust encoder in the WASM client stays
+  possible if encrypted libraries (phase 7) want compression before
+  encryption.
+- Measured with `compress_bench` (256 MiB, warm cache for the reads) on the
+  bcachefs SATA disk:
+
+| Data | Stored | Encode | Write | Read whole | Read 4 MiB ranges | Space |
+|---|---|---|---|---|---|---|
+| text | raw | – | 416 MiB/s | 12.9 GiB/s | 14.0 GiB/s | 100 % |
+| text | compressed | 525 MiB/s | 960 MiB/s | 2.3 GiB/s | 1.2 GiB/s | 19 % |
+| noise | raw | – | 375 MiB/s | 18.7 GiB/s | 13.4 GiB/s | 100 % |
+| noise | tried, kept raw | 3.2 GiB/s | 435 MiB/s | 25 GiB/s | 12.5 GiB/s | 100 % |
+
+  Text writes go 2.3 times faster because less reaches the disk; noise is
+  unchanged. Reads stay well above disk and network speeds.
+- `chunks.size` stays the plain size. Showing the space a library really
+  takes (6.5) will need the stored size.
 

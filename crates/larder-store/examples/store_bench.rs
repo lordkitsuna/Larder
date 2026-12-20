@@ -18,6 +18,7 @@ use larder_chunk::ChunkId;
 use larder_chunk::ChunkParams;
 use larder_chunk::Chunker;
 use larder_store::ChunkStore;
+use larder_store::EncodedChunk;
 use larder_store::StoreOptions;
 use larder_store::SyncMode;
 
@@ -123,7 +124,9 @@ fn main() {
         let mut store_chunk = |chunk: larder_chunk::ChunkRef<'_>| {
             ids.push(chunk.id);
             if one_batch {
-                batch.add(&chunk.id, chunk.data).map(drop)
+                batch
+                    .add(&chunk.id, &EncodedChunk::raw(chunk.data.to_vec()))
+                    .map(drop)
             } else {
                 store.write(&chunk.id, chunk.data).map(drop)
             }
@@ -193,7 +196,9 @@ fn main() {
         for group in small_batch.chunks(batch_size) {
             let mut batch = store.batch();
             for (id, data) in group {
-                batch.add(id, data).expect("write");
+                batch
+                    .add(id, &EncodedChunk::raw(data.to_vec()))
+                    .expect("write");
             }
             batch.commit().expect("commit");
         }
