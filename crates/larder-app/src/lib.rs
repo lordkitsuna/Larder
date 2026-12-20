@@ -3,6 +3,7 @@
 
 mod app;
 mod auth;
+mod file_page;
 mod files_api;
 mod format;
 mod frame;
@@ -11,6 +12,8 @@ mod icons;
 mod libraries_page;
 mod library_page;
 mod login_page;
+#[cfg(feature = "ssr")]
+mod markdown;
 mod modal;
 mod settings_page;
 mod shell;

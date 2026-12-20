@@ -122,7 +122,7 @@ unlimited), showing how much space history takes.
 Image/text/Markdown/PDF/audio/video viewers; thumbnails generated on demand and
 cached (not for encrypted libraries).
 
-### 7.1 File viewer, with images, text, Markdown, audio and video
+### 7.1 File viewer, with images, text, Markdown, audio and video (done, D-028)
 A file page (`/library/:id/file?p=`) opened by clicking a file: name, size,
 time, Download and History, previous/next file of the folder, and a viewer
 chosen by extension. Images (not SVG) in an `<img>`, text and code as plain

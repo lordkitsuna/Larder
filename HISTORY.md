@@ -343,3 +343,23 @@ Tests:
 - e2e: the dialog opens with one year chosen and the space measured,
   switching to keep everything sticks, and the trash says so.
 
+## 7.1 File viewer (2026-12-20)
+`larder_core::preview` (`preview_kind`, `inline_type`); the server's `view`
+endpoint shares the download code (`send_file`) and adds the inline type,
+`inline` disposition, the sandboxing CSP and CORP. The app has a `markdown`
+module (pulldown-cmark, server only), the `file_preview` server function,
+the file page with previous/next, and file names in the folder table link
+to it. e2e `wait_until` now retries when a page load replaces the context.
+
+Tests:
+- core: kinds and types by extension; HTML, SVG and XML only as text;
+- app: Markdown renders, raw HTML is text, unsafe link schemes become `#`,
+  images become links;
+- DB (server): the view endpoint serves PNG as an image and HTML as text,
+  inline and sandboxed, and refuses a zip with 415; the download stays an
+  octet-stream attachment;
+- e2e: Markdown with a script and a `javascript:` link renders inert, the
+  next file is the image (loaded from the view endpoint), and back twice is
+  the text file. The upload and snapshot tests download through the row's
+  Download link, since a name now opens the file page.
+

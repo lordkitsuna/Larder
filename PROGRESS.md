@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-6 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-6 and step 7.1 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -24,11 +24,13 @@ startup, and opens the chunk store in `data_dir`. What works:
   always), or everything per library, chosen in History settings with the
   space history takes; an hourly job prunes, then deletes unused file
   versions, chunks and chunk files (D-027).
+- A file page with previews of images, text, Markdown, audio and video,
+  served inline only for safe types and sandboxed (D-028).
 
-Decisions: docs/DECISIONS.md D-001 to D-027.
+Decisions: docs/DECISIONS.md D-001 to D-028.
 
 ## Next
-Phase 7, previews (PLAN.md "Phase 7"): first break it into steps in PLAN.md
-(each one commit on `main`), then build them: image, text, Markdown, PDF,
-audio and video viewers, and thumbnails generated on demand and cached (not
-for encrypted libraries).
+Step 7.2, PDF (PLAN.md "7.2"), committed to `main`: show PDFs on the file
+page. Test in Chromium whether the browser's viewer works from the `view`
+endpoint under its sandboxing CSP (D-028); if it doesn't, decide between a
+looser policy for PDFs only and a bundled pdf.js, and record why.

@@ -596,3 +596,73 @@ fn unzip(data: &[u8]) -> Vec<(String, Vec<u8>)> {
         })
         .collect()
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn previews_are_served_inline_and_sandboxed(pool: PgPool) {
+    let (app, cookie, library, _store) = setup(pool).await;
+    for name in ["photo.png", "page.html", "archive.zip"] {
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/libraries/{library}/upload?path=/{name}"),
+            &cookie,
+            "application/octet-stream",
+            b"<script>alert(1)</script>".to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+    }
+    let base = format!("/api/v1/libraries/{library}");
+    for (name, media_type) in [
+        ("photo.png", "image/png"),
+        ("page.html", "text/plain; charset=utf-8"),
+    ] {
+        let (status, headers, body) = fetch(
+            &app,
+            Method::GET,
+            &format!("{base}/view?path=/{name}"),
+            &cookie,
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        assert_eq!(body, b"<script>alert(1)</script>");
+        assert_eq!(text(&headers, header::CONTENT_TYPE), media_type, "{name}");
+        assert!(
+            text(&headers, header::CONTENT_DISPOSITION).starts_with("inline; "),
+            "{name}"
+        );
+        assert!(
+            text(&headers, header::CONTENT_SECURITY_POLICY)
+                .starts_with("sandbox; default-src 'none'"),
+            "{name}"
+        );
+        assert_eq!(text(&headers, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+    }
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/view?path=/archive.zip"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "only a download"
+    );
+    let (status, headers, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/download?path=/page.html"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        text(&headers, header::CONTENT_TYPE),
+        "application/octet-stream"
+    );
+}

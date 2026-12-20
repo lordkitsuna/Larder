@@ -90,6 +90,20 @@ pub fn download_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// The page that shows the file at `path`.
+pub fn file_href(library_id: &str, path: &str) -> String {
+    let mut href = format!("/library/{library_id}/file?p=");
+    push_query_value(&mut href, path);
+    href
+}
+
+/// The file at `path` served inline for its preview (D-028).
+pub fn view_href(library_id: &str, path: &str) -> String {
+    let mut href = format!("/api/v1/libraries/{library_id}/view?path=");
+    push_query_value(&mut href, path);
+    href
+}
+
 /// Link that downloads the earlier version `version` of the file at `path`.
 pub fn version_download_href(library_id: &str, path: &str, version: i64) -> String {
     format!("{}&version={version}", download_href(library_id, path))

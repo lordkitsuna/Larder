@@ -19,6 +19,7 @@ use crate::files_api::TransferEntries;
 use crate::files_api::list_folder;
 use crate::format::changes_href;
 use crate::format::download_href;
+use crate::format::file_href;
 use crate::format::folder_href;
 use crate::format::format_size;
 use crate::format::history_href;
@@ -442,7 +443,7 @@ fn FolderView(
                                     let entry_path = join_path(&row_path, &entry.name);
                                     let href = entry.is_folder.then(|| folder_href(&library_id, &entry_path));
                                     let download = download_link(&library_id, &row_path, &entry);
-                                    let file_link = (!entry.is_folder).then(|| download.clone());
+                                    let file_link = (!entry.is_folder).then(|| file_href(&library_id, &entry_path));
                                     view! {
                                         <tr class:selected=is_selected class:checked={
                                                 let name = entry.name;
@@ -473,8 +474,7 @@ fn FolderView(
                                                 {match (href, file_link) {
                                                     (Some(href), _) => view! { <a class="item-name" href=href>{entry.name.clone()}</a> }.into_any(),
                                                     (None, Some(link)) => view! {
-                                                        <a class="item-name" href=link download rel="external"
-                                                            on:click=|event| event.stop_propagation()>
+                                                        <a class="item-name" href=link>
                                                             {entry.name.clone()}
                                                         </a>
                                                     }.into_any(),

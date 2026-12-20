@@ -55,6 +55,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/libraries/{library}/folders", post(ensure_folder))
         .route("/libraries/{library}/download", get(download))
+        .route("/libraries/{library}/view", get(view))
         .route("/libraries/{library}/zip", get(download_zip))
         // Streamed without a size limit (quotas come in phase 11).
         .route(
@@ -297,15 +298,51 @@ async fn download(
     Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    send_file(&state, &user, &library, &query, &headers, false).await
+}
+
+/// `GET /libraries/{library}/view?path=/a/b.png`: like `download`, but inline
+/// with the file's own type, for previews (D-028). Only types on the
+/// allowlist are served; HTML and SVG come as text. The sandboxing CSP keeps
+/// whatever the browser makes of the content from running as the site.
+async fn view(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<DownloadQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    send_file(&state, &user, &library, &query, &headers, true).await
+}
+
+/// Answers a download (`inline` false) or a view of one file.
+async fn send_file(
+    state: &AppState,
+    user: &larder_service::UserRecord,
+    library: &str,
+    query: &DownloadQuery,
+    headers: &HeaderMap,
+    inline: bool,
+) -> Result<Response, ApiError> {
     let file = larder_service::file_download(
         &state.services.database,
-        &user,
-        library_id(&library)?,
+        user,
+        library_id(library)?,
         &entry_path(&query.path)?,
         query.version,
         query.at,
     )
     .await?;
+    let media_type = if inline {
+        Some(larder_core::inline_type(&file.name).ok_or_else(|| {
+            ApiError(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "this file can only be downloaded".to_owned(),
+            )
+        })?)
+    } else {
+        None
+    };
     let etag = format!("\"{}\"", ChunkId::from_bytes(file.content_hash));
     let header = |name: header::HeaderName| {
         headers
@@ -350,16 +387,32 @@ async fn download(
             ));
         }
     };
-    let body =
-        Body::from_stream(file.stream(Arc::clone(state.services.chunks.store()), range.clone()));
-    Ok(finish(
+    let response = if let Some(media_type) = media_type {
+        response
+            .header(header::CONTENT_TYPE, media_type)
+            .header(
+                header::CONTENT_DISPOSITION,
+                content_disposition(&file.name).replacen("attachment", "inline", 1),
+            )
+            .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
+            .header("cross-origin-resource-policy", "same-origin")
+    } else {
         response
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::CONTENT_DISPOSITION, content_disposition(&file.name))
-            .header(header::CONTENT_LENGTH, range.end - range.start),
+    };
+    let body =
+        Body::from_stream(file.stream(Arc::clone(state.services.chunks.store()), range.clone()));
+    Ok(finish(
+        response.header(header::CONTENT_LENGTH, range.end - range.start),
         body,
     ))
 }
+
+/// CSP for previewed content: a unique origin without scripts, plugins,
+/// forms or anything loaded from elsewhere.
+const VIEW_POLICY: &str = "sandbox; default-src 'none'; img-src 'self' data:; \
+                           media-src 'self'; style-src 'unsafe-inline'";
 
 #[derive(Debug, Deserialize)]
 struct ZipQuery {

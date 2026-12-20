@@ -939,3 +939,80 @@ tr.checked {
 .space-used {
   margin: 14px 0 0;
 }
+
+/* File page and previews. */
+.file-facts {
+  margin: 12px 0;
+}
+
+.button.disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.preview-media {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0;
+}
+
+.preview-image,
+.preview-video {
+  max-width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  background: repeating-conic-gradient(#f0f0f0 0% 25%, #fff 0% 50%) 50% / 16px 16px;
+}
+
+.preview-text {
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  max-height: 75vh;
+  border: 1px solid var(--border, #e5e5e5);
+  border-radius: 4px;
+  background: #fafafa;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.preview-markdown {
+  max-width: 860px;
+  padding: 8px 4px 24px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.preview-markdown pre {
+  padding: 10px 12px;
+  overflow: auto;
+  background: #f6f6f6;
+  border-radius: 4px;
+}
+
+.preview-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.preview-markdown table {
+  border-collapse: collapse;
+}
+
+.preview-markdown th,
+.preview-markdown td {
+  padding: 4px 10px;
+  border: 1px solid #ddd;
+}
+
+.preview-markdown blockquote {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid #ddd;
+  color: var(--text-muted);
+}
+
+.preview-truncated {
+  margin: 8px 0 0;
+}

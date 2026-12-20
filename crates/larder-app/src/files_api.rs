@@ -643,3 +643,125 @@ pub async fn set_library_history(id: String, keep: String) -> Result<(), ServerF
         .await
         .map_err(server::files_error)
 }
+
+/// Which viewer the file page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Viewer {
+    Image,
+    Text,
+    Markdown,
+    Audio,
+    Video,
+    None,
+}
+
+/// A file and what its page shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileShown {
+    pub now: i64,
+    pub library: LibraryInfo,
+    /// Normalised path of the file.
+    pub path: String,
+    pub name: String,
+    pub size: i64,
+    pub changed_at: i64,
+    pub viewer: Viewer,
+    /// Text files: the start of the text.
+    pub text: Option<String>,
+    /// Markdown: the start, rendered with nothing active in it.
+    pub html: Option<String>,
+    /// Whether `text` or `html` stops before the end of the file.
+    pub truncated: bool,
+    /// The files before and after this one in its folder, by name.
+    pub previous: Option<String>,
+    pub next: Option<String>,
+}
+
+/// Text shown in the viewer: at most this many bytes.
+#[cfg(feature = "ssr")]
+const TEXT_PREVIEW_BYTES: u64 = 1 << 20;
+
+/// The file at `path` and its preview.
+#[server(endpoint = "file_preview")]
+pub async fn file_preview(library_id: String, path: String) -> Result<FileShown, ServerFnError> {
+    use futures::StreamExt;
+    use larder_core::PreviewKind;
+
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let path = server::entry_path(&path)?;
+    let (folder, name) = path
+        .split_last()
+        .ok_or_else(|| server::files_error(larder_service::FilesError::IsAFolder))?;
+    let library = larder_service::library(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    let entries = larder_service::list_folder(&services.database, &user, id, &folder)
+        .await
+        .map_err(server::files_error)?;
+    let files: Vec<_> = entries.iter().filter(|entry| !entry.is_folder).collect();
+    let position = files
+        .iter()
+        .position(|entry| entry.name == name.as_str())
+        .ok_or_else(|| {
+            let error = if entries.iter().any(|entry| entry.name == name.as_str()) {
+                larder_service::FilesError::IsAFolder
+            } else {
+                larder_service::FilesError::NotFound
+            };
+            server::files_error(error)
+        })?;
+    let entry = files[position];
+    let mut viewer = match larder_core::preview_kind(name.as_str()) {
+        PreviewKind::Image => Viewer::Image,
+        PreviewKind::Text => Viewer::Text,
+        PreviewKind::Markdown => Viewer::Markdown,
+        PreviewKind::Audio => Viewer::Audio,
+        PreviewKind::Video => Viewer::Video,
+        PreviewKind::Pdf | PreviewKind::None => Viewer::None,
+    };
+    let size = entry.size.unwrap_or_default();
+    let (mut text, mut html, mut truncated) = (None, None, false);
+    if matches!(viewer, Viewer::Text | Viewer::Markdown) {
+        let file = larder_service::file_download(&services.database, &user, id, &path, None, None)
+            .await
+            .map_err(server::files_error)?;
+        let end = file.size.min(TEXT_PREVIEW_BYTES);
+        let mut stream =
+            std::pin::pin!(file.stream(std::sync::Arc::clone(services.chunks.store()), 0..end));
+        let mut bytes = Vec::with_capacity(usize::try_from(end).unwrap_or_default());
+        while let Some(piece) = stream.next().await {
+            bytes.extend(piece.map_err(|error| {
+                server::files_error(larder_service::FilesError::Storage(error.to_string()))
+            })?);
+        }
+        truncated = file.size > end;
+        if bytes.contains(&0) {
+            // Not text after all.
+            viewer = Viewer::None;
+        } else {
+            let content = String::from_utf8_lossy(&bytes).into_owned();
+            if viewer == Viewer::Markdown {
+                html = Some(crate::markdown::render(&content));
+            } else {
+                text = Some(content);
+            }
+        }
+    }
+    Ok(FileShown {
+        now: server::now(),
+        library: server::library_info(&library),
+        path: path.to_string(),
+        name: name.to_string(),
+        size,
+        changed_at: entry.changed_at,
+        viewer,
+        text,
+        html,
+        truncated,
+        previous: position
+            .checked_sub(1)
+            .map(|index| files[index].name.clone()),
+        next: files.get(position + 1).map(|entry| entry.name.clone()),
+    })
+}

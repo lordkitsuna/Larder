@@ -431,7 +431,7 @@ async fn upload_files_and_folders() {
     assert!(expected.len() > 2, "the test file spans several chunks");
     assert_eq!(harness.chunks_of("big.bin").await, expected);
 
-    // Clicking a file's name downloads it; the page stays where it is.
+    // A file's Download action downloads it; the page stays where it is.
     let downloads = harness.allow_downloads().await;
     let folder_url: String = page
         .evaluate("location.href")
@@ -439,7 +439,9 @@ async fn upload_files_and_folders() {
         .expect("the location can be read")
         .into_value()
         .expect("a string");
-    click_text(page, "a.item-name", "notes.txt").await;
+    page.evaluate(format!("{}.click()", download_link("notes.txt")))
+        .await
+        .expect("the download link can be clicked");
     let saved = wait_for_file(&downloads.join("notes.txt")).await;
     assert_eq!(saved, b"hello larder\n");
     let still_here: String = page
@@ -449,18 +451,18 @@ async fn upload_files_and_folders() {
         .into_value()
         .expect("a string");
     assert_eq!(still_here, folder_url, "downloading does not navigate");
-    // The big file's link gives back exactly what was uploaded.
+    // The big file's download gives back exactly what was uploaded.
     let check: String = page
         .evaluate(format!(
             "(async () => {{
-                const link = [...document.querySelectorAll('a.item-name')]
-                    .find(link => link.textContent.trim() === 'big.bin');
+                const link = {};
                 const got = new Uint8Array(await (await fetch(link.href)).arrayBuffer());
                 const want = pattern(1, {BIG});
                 if (got.length !== want.length) return 'length ' + got.length;
                 for (let i = 0; i < got.length; i++) if (got[i] !== want[i]) return 'byte ' + i;
                 return 'same';
-            }})()"
+            }})()",
+            download_link("big.bin")
         ))
         .await
         .expect("the download runs")
@@ -929,7 +931,7 @@ async fn library_snapshots() {
     let current: String = page
         .evaluate(
             "(async () => {
-                const link = document.querySelector('.item-table a.item-name');
+                const link = document.querySelector('.item-table a.row-action[title=Download]');
                 return await (await fetch(link.href)).text();
             })()",
         )
@@ -988,6 +990,82 @@ async fn library_history_settings() {
     )
     .await;
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn preview_files() {
+    let harness = Harness::start("preview").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        r#"pick('.upload-menu input[multiple]', [
+            new File(['plain text\n'], 'a.txt'),
+            new File(['# Notes\n\n<script>window.pwned = 1</script>\n\n[bad](javascript:window.pwned=2)\n\n- one\n- two\n'], 'notes.md'),
+            new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))], 'pic.png'),
+        ])"#,
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 3",
+    )
+    .await;
+
+    // Markdown is rendered with nothing active in it.
+    click_text(page, "a.item-name", "notes.md").await;
+    wait_for_text(page, ".preview-markdown h1", "Notes").await;
+    assert_eq!(texts(page, ".preview-markdown li").await, ["one", "two"]);
+    let safe: bool = page
+        .evaluate(
+            "document.querySelector('.preview-markdown script') === null
+             && window.pwned === undefined
+             && document.querySelector('.preview-markdown').textContent.includes('<script>')
+             && [...document.querySelectorAll('.preview-markdown a')]
+                 .every(link => link.getAttribute('href') === '#')",
+        )
+        .await
+        .expect("the page can be checked")
+        .into_value()
+        .expect("a bool");
+    assert!(safe, "the script is text and the link goes nowhere");
+    screenshot(page, "preview-markdown").await;
+
+    // Next is the image, served inline by the view endpoint.
+    click_text(page, ".pane-title .toolbar a", "›").await;
+    wait_for_text(page, ".crumb.current", "pic.png").await;
+    wait_until(
+        page,
+        "document.querySelector('.preview-image')?.complete
+         && document.querySelector('.preview-image').naturalWidth === 1",
+    )
+    .await;
+    // Back twice: the text file.
+    click_text(page, ".pane-title .toolbar a", "‹").await;
+    wait_for_text(page, ".crumb.current", "notes.md").await;
+    click_text(page, ".pane-title .toolbar a", "‹").await;
+    wait_for_text(page, ".preview-text", "plain text").await;
+    screenshot(page, "preview-text").await;
+    harness.finish().await;
+}
+
+/// JavaScript for the Download link in the row of the file named `name`.
+fn download_link(name: &str) -> String {
+    format!(
+        "[...document.querySelectorAll('.item-table tbody tr')]
+            .find(row => row.querySelector('.item-name').textContent.trim() === {})
+            .querySelector('a.row-action[title=Download]')",
+        js_string(name)
+    )
 }
 
 /// Ticks the checkbox of the row named `name`.
@@ -1414,12 +1492,15 @@ async fn collect_problems(page: &Page) -> mpsc::UnboundedReceiver<String> {
 async fn wait_until(page: &Page, expression: &str) {
     let start = Instant::now();
     loop {
-        let value = page
-            .evaluate(expression)
-            .await
-            .expect("the expression must evaluate")
-            .into_value::<bool>()
-            .expect("the expression must return a boolean");
+        // A page load replaces the context the expression ran in; that is
+        // a reason to try again, not a failure.
+        let value = match page.evaluate(expression).await {
+            Ok(result) => result
+                .into_value::<bool>()
+                .expect("the expression must return a boolean"),
+            Err(error) if error.to_string().contains("Cannot find context") => false,
+            Err(error) => panic!("the expression must evaluate: {error}"),
+        };
         if value {
             return;
         }

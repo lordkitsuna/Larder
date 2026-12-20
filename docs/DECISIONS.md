@@ -710,3 +710,31 @@ Carries out D-022.
 - **Big deletes stay synchronous**: deleting 100,101 entries takes under a
   second (D-021), so the planned background delete was not needed.
 
+## D-028 File viewer and inline content (2026-12-20)
+- **File page** `/library/:id/file?p=`: a file's name opens it (it used to
+  download; Download stays in the row, the menu, the details panel and the
+  page). Previous and next files of the folder, History, Download, size
+  and time. The viewer is chosen by extension (`larder_core::preview_kind`).
+- **`GET /api/v1/libraries/{id}/view`**: the download endpoint's streaming,
+  Range and ETag handling, but `inline`, with the type from an allowlist
+  (`larder_core::inline_type`) and 415 for anything else. Every inline
+  response has `nosniff`, `Cross-Origin-Resource-Policy: same-origin` and
+  `Content-Security-Policy: sandbox; default-src 'none'; img-src 'self'
+  data:; media-src 'self'; style-src 'unsafe-inline'`, so opened directly
+  it is a script-less unique origin. HTML, SVG and XML are on the list only
+  as `text/plain`: served as pages or images they could run scripts as the
+  site. Downloads stay `attachment` with `application/octet-stream`.
+- **Text and Markdown** are read on the server (the first 1 MiB; a NUL byte
+  means "not text" and no preview) and sent in the server function's
+  answer. Markdown is rendered by `pulldown-cmark` and put in the page as
+  HTML, so the renderer makes it inert: raw HTML becomes text, link targets
+  keep only relative URLs and http, https and mailto (else `#`), and images
+  become links, so a document can't load anything from elsewhere.
+- **Images, audio and video** use `<img>`, `<audio>` and `<video>` on the
+  view endpoint; seeking uses the existing Range support.
+- Gotcha (third time): a `#[server]` function `foo_bar` generates a struct
+  `FooBar` in the same module, so the data it returns needs another name
+  (`FileShown` for `file_preview`, `FileVersions`, `HistorySettings`).
+- Gotcha: a link with `on:click=stop_propagation` is not seen by the
+  router's click handler, so it does a full page load.
+
