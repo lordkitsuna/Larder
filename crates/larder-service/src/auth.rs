@@ -59,16 +59,7 @@ pub async fn create_user(
     password: &str,
     role: Role,
 ) -> Result<UserId, AuthError> {
-    if password.chars().count() < MIN_PASSWORD_LENGTH {
-        return Err(AuthError::PasswordTooShort);
-    }
-    if password.len() > MAX_PASSWORD_LENGTH {
-        return Err(AuthError::PasswordTooLong);
-    }
-    let password = password.to_owned();
-    let hash = tokio::task::spawn_blocking(move || hash_password(&password))
-        .await
-        .expect("password hashing does not panic");
+    let hash = hash_new_password(password).await?;
     match database
         .create_user(username, display_name, &hash, role)
         .await
@@ -77,6 +68,66 @@ pub async fn create_user(
         Err(CreateUserError::UsernameTaken) => Err(AuthError::UsernameTaken),
         Err(CreateUserError::Database(error)) => Err(AuthError::Database(error)),
     }
+}
+
+/// Checks the rules for a new password and hashes it on a blocking thread.
+async fn hash_new_password(password: &str) -> Result<String, AuthError> {
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
+        return Err(AuthError::PasswordTooShort);
+    }
+    if password.len() > MAX_PASSWORD_LENGTH {
+        return Err(AuthError::PasswordTooLong);
+    }
+    let password = password.to_owned();
+    Ok(
+        tokio::task::spawn_blocking(move || hash_password(&password))
+            .await
+            .expect("password hashing does not panic"),
+    )
+}
+
+/// Whether `password` is the user's current password (blocking work on a
+/// blocking thread). A user that no longer exists has no password.
+async fn is_current_password(
+    database: &Database,
+    user_id: UserId,
+    password: &str,
+) -> Result<bool, DatabaseError> {
+    if password.len() > MAX_PASSWORD_LENGTH {
+        return Ok(false);
+    }
+    let Some(hash) = database.password_hash(user_id).await? else {
+        return Ok(false);
+    };
+    let password = password.to_owned();
+    Ok(
+        tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+            .await
+            .expect("password verification does not panic"),
+    )
+}
+
+/// Changes a user's password after checking the current one, and ends all of
+/// the user's sessions except `current_session` (so a stolen session dies with
+/// the old password).
+///
+/// # Panics
+/// If a blocking hashing task panics, which would be a bug.
+pub async fn change_password(
+    database: &Database,
+    user_id: UserId,
+    current_password: &str,
+    new_password: &str,
+    current_session: &SessionToken,
+) -> Result<(), AuthError> {
+    if !is_current_password(database, user_id, current_password).await? {
+        return Err(AuthError::InvalidCredentials);
+    }
+    let hash = hash_new_password(new_password).await?;
+    database
+        .replace_password(user_id, &hash, &current_session.hash())
+        .await?;
+    Ok(())
 }
 
 /// Checks a username and password and starts a session. Unknown users,

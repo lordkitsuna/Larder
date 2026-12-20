@@ -69,7 +69,7 @@ body {
   text-decoration: none;
 }
 
-.side-nav-item.active {
+.side-nav-item[aria-current="page"] {
   background: #fff3e8;
   color: var(--accent);
 }
@@ -96,6 +96,7 @@ body {
   border-radius: 4px;
   background: var(--accent);
   color: #fff;
+  font: inherit;
   cursor: pointer;
 }
 
@@ -104,13 +105,87 @@ body {
 }
 
 .user-menu {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  position: relative;
 }
 
-.user-menu form {
+.user-menu summary {
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.user-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.user-menu summary::after {
+  content: " \25BE";
+  color: var(--text-muted);
+}
+
+.user-menu summary:hover,
+.user-menu[open] summary {
+  background: var(--side-bg);
+}
+
+.menu {
+  position: absolute;
+  right: 0;
+  z-index: 10;
+  min-width: 200px;
+  margin-top: 4px;
+  padding: 4px 0;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+
+.menu form {
   margin: 0;
+}
+
+.menu-header {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--side-bg);
+}
+
+.settings-section h2 {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.narrow-form {
+  max-width: 360px;
+}
+
+.form-success {
+  margin: 0 0 16px;
+  color: #2e7d32;
 }
 
 .button.subtle {

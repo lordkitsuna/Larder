@@ -64,3 +64,14 @@ server functions; the hydration counter is gone. The e2e test became the login
 flow and now waits for Chromium to exit before removing its folder (earlier runs
 had left `/tmp/larder-e2e-*` folders behind; removed). Parameters in D-014.
 Local session.
+
+## 2.2 App shell (2026-12-19)
+User menu in the top bar as a `<details>` dropdown (works without JavaScript;
+closes when Settings is chosen); side nav links mark the current page with
+`aria-current`. Settings page with password change: `change_password` checks
+the current password, then stores the new hash and ends the user's other
+sessions in one transaction. The e2e flow now changes the password through the
+menu and logs in with the new one, and can save screenshots
+(`LARDER_E2E_SCREENSHOTS`); checked them for the login, home-with-menu and
+settings pages. The details panel moved to step 3.2, and side nav entries are
+added when their pages exist (no dead links). Local session.

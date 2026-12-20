@@ -69,7 +69,8 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   `LARDER_CHROME`, and the database below):
   `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-e2e --features e2e`. Run them for any
   change that affects pages; don't ask the owner to check what headless Chromium
-  can check.
+  can check. Add `LARDER_E2E_SCREENSHOTS=<dir>` (e.g. the session scratchpad) to
+  save PNGs of each page and look at them after a styling change.
 - Dev server with reload:
   `LARDER_DATABASE_URL="$(scripts/dev-db.sh url)" ~/.cargo/bin/cargo-leptos watch`
   → http://127.0.0.1:3000
@@ -100,8 +101,8 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
 ### Baseline
 53 tests in `cargo test --workspace` (larder-chunk 11, larder-core 2, larder-db 4,
 larder-server 16 unit + 6 router, larder-service 9, larder-store 5); database suite
-10 (larder-db 2, larder-server 1 healthz + 3 login, larder-service 4; the command
-runs 45 including those crates' other tests); e2e 1 (`login_flow`). Update when the
+11 (larder-db 2, larder-server 1 healthz + 3 login, larder-service 5; the command
+runs 46 including those crates' other tests); e2e 1 (`login_flow`). Update when the
 counts change.
 
 ## Rules specific to this project

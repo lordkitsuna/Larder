@@ -132,3 +132,64 @@ async fn account_rules_are_enforced(pool: PgPool) {
         "got {again:?}"
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn changing_the_password_keeps_only_the_current_session(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let id =
+        larder_service::create_user(&database, &name("frank"), "", "old password", Role::Member)
+            .await
+            .unwrap();
+    let (here, _) = larder_service::log_in(&database, "frank", "old password")
+        .await
+        .unwrap();
+    let (elsewhere, _) = larder_service::log_in(&database, "frank", "old password")
+        .await
+        .unwrap();
+
+    let wrong =
+        larder_service::change_password(&database, id, "not it", "new password", &here).await;
+    assert!(
+        matches!(wrong, Err(AuthError::InvalidCredentials)),
+        "got {wrong:?}"
+    );
+    let short =
+        larder_service::change_password(&database, id, "old password", "short", &here).await;
+    assert!(
+        matches!(short, Err(AuthError::PasswordTooShort)),
+        "got {short:?}"
+    );
+    assert!(
+        larder_service::session_user(&database, &elsewhere)
+            .await
+            .unwrap()
+            .is_some(),
+        "failed changes end no sessions"
+    );
+
+    larder_service::change_password(&database, id, "old password", "new password", &here)
+        .await
+        .unwrap();
+    assert!(
+        larder_service::session_user(&database, &here)
+            .await
+            .unwrap()
+            .is_some(),
+        "current session stays"
+    );
+    assert_eq!(
+        larder_service::session_user(&database, &elsewhere)
+            .await
+            .unwrap(),
+        None,
+        "others end"
+    );
+    let old = larder_service::log_in(&database, "frank", "old password").await;
+    assert!(
+        matches!(old, Err(AuthError::InvalidCredentials)),
+        "old password must stop working"
+    );
+    larder_service::log_in(&database, "frank", "new password")
+        .await
+        .unwrap();
+}

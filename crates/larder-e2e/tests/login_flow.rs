@@ -5,7 +5,8 @@
 //! Needs `cargo leptos build --release --precompress` first, Chromium
 //! (`chromium` on PATH, or `LARDER_CHROME`) and `DATABASE_URL` pointing at a
 //! server where the user may create databases; the test uses a throwaway one.
-//! `LARDER_BIN` overrides the binary path.
+//! `LARDER_BIN` overrides the binary path. With `LARDER_E2E_SCREENSHOTS=<dir>`
+//! the test saves screenshots of each page there, for checking the look.
 #![cfg(feature = "e2e")]
 
 use std::net::TcpListener;
@@ -62,6 +63,7 @@ async fn log_in_see_home_and_log_out() {
     page.goto(url.as_str()).await.unwrap();
     wait_until(&page, "location.pathname === '/login'").await;
     wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
+    screenshot(&page, "login").await;
 
     // A wrong password shows an error and stays on the page. The failed server
     // function answers 500, which the browser logs; that one is expected.
@@ -92,16 +94,33 @@ async fn log_in_see_home_and_log_out() {
     .await;
     wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
 
+    // Settings, through the user menu: change the password.
+    open_user_menu(&page).await;
+    screenshot(&page, "home-menu").await;
+    click(&page, ".user-menu a[href='/settings']").await;
+    wait_until(&page, "location.pathname === '/settings'").await;
+    wait_until(&page, "!document.querySelector('.user-menu').open").await;
+    for (name, text) in [
+        ("current_password", "correct horse"),
+        ("new_password", "battery staple"),
+        ("repeat_password", "battery staple"),
+    ] {
+        type_into(&page, &format!("input[name={name}]"), text).await;
+    }
+    click(&page, ".narrow-form button[type=submit]").await;
+    wait_until(&page, "document.querySelector('.form-success') !== null").await;
+    screenshot(&page, "settings").await;
+
     // Logging out ends the session: the home page is closed again.
-    page.find_element(".user-menu button")
-        .await
-        .unwrap()
-        .click()
-        .await
-        .unwrap();
-    wait_until(&page, "location.pathname === '/login'").await;
+    log_out(&page).await;
     page.goto(url.as_str()).await.unwrap();
     wait_until(&page, "location.pathname === '/login'").await;
+
+    // Only the new password works now.
+    wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(&page, "alice", "battery staple").await;
+    wait_until(&page, "location.pathname === '/'").await;
+    log_out(&page).await;
 
     // Late console messages (e.g. a failed request) arrive asynchronously.
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -116,32 +135,64 @@ async fn log_in_see_home_and_log_out() {
     database.drop().await;
 }
 
+/// Saves a PNG of `page` as `<name>.png` in `LARDER_E2E_SCREENSHOTS`, if set.
+async fn screenshot(page: &Page, name: &str) {
+    use chromiumoxide::page::ScreenshotParams;
+
+    if let Some(dir) = std::env::var_os("LARDER_E2E_SCREENSHOTS") {
+        let path = PathBuf::from(dir).join(format!("{name}.png"));
+        page.save_screenshot(ScreenshotParams::builder().build(), &path)
+            .await
+            .unwrap_or_else(|error| panic!("cannot save {}: {error}", path.display()));
+    }
+}
+
+/// Opens the top bar's user menu.
+async fn open_user_menu(page: &Page) {
+    click(page, ".user-menu summary").await;
+    wait_until(page, "document.querySelector('.user-menu').open").await;
+}
+
+/// Logs out through the user menu and waits for the login page.
+async fn log_out(page: &Page) {
+    wait_until(page, "document.querySelector('.user-menu') !== null").await;
+    open_user_menu(page).await;
+    click(page, ".user-menu button[type=submit]").await;
+    wait_until(page, "location.pathname === '/login'").await;
+}
+
+/// Clicks the element `selector` finds.
+async fn click(page: &Page, selector: &str) {
+    page.find_element(selector)
+        .await
+        .unwrap_or_else(|error| panic!("{selector} not found: {error}"))
+        .click()
+        .await
+        .unwrap_or_else(|error| panic!("{selector} cannot be clicked: {error}"));
+}
+
+/// Focuses the field `selector` finds and types `text`.
+async fn type_into(page: &Page, selector: &str, text: &str) {
+    page.find_element(selector)
+        .await
+        .unwrap_or_else(|error| panic!("{selector} not found: {error}"))
+        .click()
+        .await
+        .unwrap_or_else(|error| panic!("{selector} cannot be focused: {error}"))
+        .type_str(text)
+        .await
+        .unwrap_or_else(|error| panic!("cannot type into {selector}: {error}"));
+}
+
 /// Types into the login form and submits it.
 async fn fill_login(page: &Page, username: &str, password: &str) {
     // Clear what an earlier attempt left in the fields.
     page.evaluate("document.querySelectorAll('.login-card input').forEach(i => i.value = '')")
         .await
         .expect("clearing the fields works");
-    for (selector, text) in [
-        ("input[name=username]", username),
-        ("input[name=password]", password),
-    ] {
-        page.find_element(selector)
-            .await
-            .expect("the login form has this field")
-            .click()
-            .await
-            .expect("the field can be focused")
-            .type_str(text)
-            .await
-            .expect("typing into the field works");
-    }
-    page.find_element(".login-card button[type=submit]")
-        .await
-        .expect("the login form has a submit button")
-        .click()
-        .await
-        .expect("the submit button can be clicked");
+    type_into(page, "input[name=username]", username).await;
+    type_into(page, "input[name=password]", password).await;
+    click(page, ".login-card button[type=submit]").await;
 }
 
 /// Everything collected so far.

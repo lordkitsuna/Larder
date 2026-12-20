@@ -6,6 +6,7 @@ mod auth;
 mod frame;
 mod home_page;
 mod login_page;
+mod settings_page;
 mod shell;
 mod user_info;
 

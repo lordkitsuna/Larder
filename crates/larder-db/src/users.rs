@@ -94,3 +94,43 @@ pub(crate) fn user_record(
         role: Role::from_is_admin(is_admin),
     }
 }
+
+impl Database {
+    /// The stored password hash of a user, if the user exists.
+    pub async fn password_hash(&self, user_id: UserId) -> Result<Option<String>, DatabaseError> {
+        let hash = sqlx::query_scalar!(
+            "SELECT password_hash FROM users WHERE id = $1",
+            user_id.get()
+        )
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(hash)
+    }
+
+    /// Stores a new password hash and ends every session of the user except
+    /// the one whose token hashes to `keep_session`, in one transaction.
+    pub async fn replace_password(
+        &self,
+        user_id: UserId,
+        password_hash: &str,
+        keep_session: &[u8; 32],
+    ) -> Result<(), DatabaseError> {
+        let mut transaction = self.pool().begin().await?;
+        sqlx::query!(
+            "UPDATE users SET password_hash = $2 WHERE id = $1",
+            user_id.get(),
+            password_hash,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
+            user_id.get(),
+            keep_session.as_slice(),
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+}

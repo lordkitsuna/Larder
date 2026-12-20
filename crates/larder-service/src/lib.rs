@@ -13,6 +13,7 @@ mod session_token;
 
 pub use auth::AuthError;
 pub use auth::SESSION_LIFETIME;
+pub use auth::change_password;
 pub use auth::create_user;
 pub use auth::log_in;
 pub use auth::log_out;

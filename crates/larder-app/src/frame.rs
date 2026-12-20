@@ -1,6 +1,7 @@
 //! The frame around every signed-in page: top bar, side navigation, main pane.
 
 use leptos::prelude::*;
+use leptos_router::components::A;
 use leptos_router::components::Outlet;
 
 use crate::auth::LogOut;
@@ -27,7 +28,8 @@ pub fn Frame() -> impl IntoView {
             </header>
             <nav class="side-nav" aria-label="Main">
                 <h2 class="side-nav-heading">"Files"</h2>
-                <a class="side-nav-item active" href="/">"My Libraries"</a>
+                // `A` marks the link of the current page with aria-current="page".
+                <A href="/" exact=true attr:class="side-nav-item">"My Libraries"</A>
             </nav>
             <main class="main-pane">
                 <Outlet/>
@@ -36,16 +38,31 @@ pub fn Frame() -> impl IntoView {
     }
 }
 
-/// The signed-in user's name and a log-out button.
+/// The signed-in user's name, opening a menu with Settings and Log out. A
+/// `<details>` element, so it opens without JavaScript too.
 #[component]
 fn UserMenu(user: UserInfo) -> impl IntoView {
     let log_out = ServerAction::<LogOut>::new();
+    let menu = NodeRef::<leptos::html::Details>::new();
+    let close = move |_| {
+        if let Some(menu) = menu.get() {
+            menu.set_open(false);
+        }
+    };
+    let shown_name = user.shown_name().to_owned();
     view! {
-        <div class="user-menu">
-            <span class="user-name">{user.shown_name().to_owned()}</span>
-            <ActionForm action=log_out>
-                <button type="submit" class="button subtle">"Log out"</button>
-            </ActionForm>
-        </div>
+        <details class="user-menu" node_ref=menu>
+            <summary class="user-name">{shown_name.clone()}</summary>
+            <div class="menu" role="menu">
+                <div class="menu-header">
+                    <strong>{shown_name}</strong>
+                    <span class="muted">{user.username}</span>
+                </div>
+                <a class="menu-item" role="menuitem" href="/settings" on:click=close>"Settings"</a>
+                <ActionForm action=log_out>
+                    <button type="submit" class="menu-item" role="menuitem">"Log out"</button>
+                </ActionForm>
+            </div>
+        </details>
     }
 }

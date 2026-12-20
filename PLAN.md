@@ -52,7 +52,7 @@ docs/ARCHITECTURE.md, docs/DECISIONS.md, docs/inventory/seafile-features.md.
 Argon2id password hashes; sessions table (random token in an HttpOnly, SameSite=Lax
 cookie, only its hash stored); Origin check on state-changing requests; `larder admin
 create-user`; login/logout pages; auth extractor for Axum and server functions.
-### 2.2 App shell
+### 2.2 App shell (done; details panel moved to 3.2, where it first shows something)
 Seafile-like layout (top bar, side nav, main pane, details panel) per
 docs/inventory/seafile-features.md; user menu; password change.
 
@@ -63,7 +63,8 @@ file_versions, file_version_chunks, chunks (D-003). Library create/rename/delete
 Folder delete moves the whole subtree to history (D-003); measure it on a
 1,000,000-entry subtree and batch inside the transaction if it is too slow.
 ### 3.2 Browsing UI
-My Libraries list; folder view with breadcrumbs, list/grid, sorting; empty states.
+My Libraries list; folder view with breadcrumbs, list/grid, sorting; empty states;
+the right-hand details panel (library/file info).
 Test listing of 10,000 entries against the target.
 
 ## Phase 4: Upload and download

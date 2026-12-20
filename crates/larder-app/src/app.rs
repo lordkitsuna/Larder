@@ -13,6 +13,7 @@ use leptos_router::path;
 use crate::frame::Frame;
 use crate::home_page::HomePage;
 use crate::login_page::LoginPage;
+use crate::settings_page::SettingsPage;
 
 /// The whole application. Signed-out visitors only ever see the login page:
 /// the server redirects everything else there.
@@ -28,6 +29,7 @@ pub fn App() -> impl IntoView {
                 <Route path=path!("/login") view=LoginPage/>
                 <ParentRoute path=path!("") view=Frame>
                     <Route path=path!("") view=HomePage/>
+                    <Route path=path!("settings") view=SettingsPage/>
                 </ParentRoute>
             </Routes>
         </Router>

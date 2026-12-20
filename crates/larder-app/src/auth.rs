@@ -58,6 +58,62 @@ pub async fn log_out() -> Result<(), ServerFnError> {
     Ok(())
 }
 
+/// Changes the signed-in user's password; their other sessions end.
+#[server(endpoint = "change_password")]
+pub async fn change_password(
+    current_password: String,
+    new_password: String,
+    repeat_password: String,
+) -> Result<(), ServerFnError> {
+    use larder_service::AuthError;
+    use larder_service::CurrentUser;
+    use larder_service::Services;
+
+    if new_password != repeat_password {
+        return Err(ServerFnError::new("The new passwords differ."));
+    }
+    let services = expect_context::<Services>();
+    let parts = expect_context::<http::request::Parts>();
+    let user = parts
+        .extensions
+        .get::<CurrentUser>()
+        .and_then(|CurrentUser(user)| user.as_ref());
+    let token = larder_service::session_token_from_headers(&parts.headers);
+    let (Some(user), Some(token)) = (user, token) else {
+        return Err(ServerFnError::new(
+            "Your session has ended. Please log in again.",
+        ));
+    };
+    let result = larder_service::change_password(
+        &services.database,
+        user.id,
+        &current_password,
+        &new_password,
+        &token,
+    )
+    .await;
+    match result {
+        Ok(()) => Ok(()),
+        Err(AuthError::InvalidCredentials) => {
+            Err(ServerFnError::new("The current password is wrong."))
+        }
+        Err(AuthError::PasswordTooShort) => Err(ServerFnError::new(format!(
+            "The new password needs at least {} characters.",
+            larder_service::MIN_PASSWORD_LENGTH
+        ))),
+        Err(AuthError::PasswordTooLong) => Err(ServerFnError::new(format!(
+            "The new password may be at most {} bytes long.",
+            larder_service::MAX_PASSWORD_LENGTH
+        ))),
+        Err(error) => {
+            leptos::logging::error!("password change failed: {error}");
+            Err(ServerFnError::new(
+                "Changing the password failed. Please try again later.",
+            ))
+        }
+    }
+}
+
 /// The signed-in user, if any.
 #[server(endpoint = "current_user")]
 pub async fn current_user() -> Result<Option<UserInfo>, ServerFnError> {
