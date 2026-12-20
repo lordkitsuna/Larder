@@ -132,7 +132,7 @@ Other files: "No preview" with Download. A `view` endpoint serves content
 inline only for an allowlist of types, with `nosniff` and a sandboxing CSP,
 so an uploaded HTML or SVG file can never run as the site.
 
-### 7.2 PDF
+### 7.2 PDF (done, D-029)
 Show PDFs in the file page: the browser's own viewer from the `view`
 endpoint if it can be sandboxed safely, else a bundled pdf.js; decide by
 testing in Chromium and record it.

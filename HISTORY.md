@@ -363,3 +363,10 @@ Tests:
   the text file. The upload and snapshot tests download through the row's
   Download link, since a name now opens the file page.
 
+## 7.2 PDF (2026-12-20)
+Chromium's PDF viewer does not load under any CSP, so the owner chose to
+serve PDFs inline without one (D-029); the file page shows them in an
+iframe. Tests: the server test checks a PDF's view is `application/pdf`,
+inline, `nosniff` and has no CSP; the e2e preview test goes on from the
+image to a PDF and checks its frame's source and headers.
+

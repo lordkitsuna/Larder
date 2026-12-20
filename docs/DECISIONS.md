@@ -738,3 +738,19 @@ Carries out D-022.
 - Gotcha: a link with `on:click=stop_propagation` is not seen by the
   router's click handler, so it does a full page load.
 
+## D-029 PDFs use the browser's viewer, without a CSP (2026-12-20)
+- Tested in Chromium 159 headless: an iframe on a PDF with any
+  `Content-Security-Policy` (the D-028 sandbox, a strict one without
+  `sandbox`, even `frame-ancestors 'self'` alone) never loads the built-in
+  viewer. Headless shows only the viewer's frame, not page contents, with
+  or without headers, so the e2e test checks the frame and the headers,
+  not the rendering.
+- The owner chose the browser's viewer over a bundled pdf.js (Apache-2.0,
+  2-3 MB of JavaScript) and over rasterizing on the server. So `view`
+  serves `application/pdf` inline with `nosniff` and CORP but no CSP; every
+  other inline type keeps the D-028 sandbox. Current browsers run PDFs in
+  an isolated viewer (Chromium's extension, Firefox's pdf.js, Safari's
+  PDFKit), so a PDF's scripts can't reach Larder's origin; the remaining
+  risk is old browsers or third-party PDF plugins.
+- The file page shows a PDF in `<iframe class="preview-pdf">`.
+

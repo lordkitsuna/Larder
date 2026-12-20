@@ -388,14 +388,21 @@ async fn send_file(
         }
     };
     let response = if let Some(media_type) = media_type {
-        response
+        let response = response
             .header(header::CONTENT_TYPE, media_type)
             .header(
                 header::CONTENT_DISPOSITION,
                 content_disposition(&file.name).replacen("attachment", "inline", 1),
             )
-            .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
-            .header("cross-origin-resource-policy", "same-origin")
+            .header("cross-origin-resource-policy", "same-origin");
+        // Any CSP on a PDF (even `frame-ancestors` alone) keeps Chromium's
+        // PDF viewer from loading; browsers run PDFs in their own isolated
+        // viewer instead (D-029, the owner's choice).
+        if media_type == "application/pdf" {
+            response
+        } else {
+            response.header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
+        }
     } else {
         response
             .header(header::CONTENT_TYPE, "application/octet-stream")

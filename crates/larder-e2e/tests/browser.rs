@@ -1011,13 +1011,14 @@ async fn preview_files() {
             new File(['plain text\n'], 'a.txt'),
             new File(['# Notes\n\n<script>window.pwned = 1</script>\n\n[bad](javascript:window.pwned=2)\n\n- one\n- two\n'], 'notes.md'),
             new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))], 'pic.png'),
+            new File(['%PDF-1.4\n%EOF\n'], 'z.pdf'),
         ])"#,
     )
     .await
     .expect("the files are picked");
     wait_until(
         page,
-        "document.querySelectorAll('.item-table tbody tr').length === 3",
+        "document.querySelectorAll('.item-table tbody tr').length === 4",
     )
     .await;
 
@@ -1049,7 +1050,28 @@ async fn preview_files() {
          && document.querySelector('.preview-image').naturalWidth === 1",
     )
     .await;
-    // Back twice: the text file.
+    // Then the PDF, in a frame on the view endpoint, as a PDF the browser
+    // shows itself (no CSP, D-029).
+    click_text(page, ".pane-title .toolbar a", "›").await;
+    wait_for_text(page, ".crumb.current", "z.pdf").await;
+    let pdf: String = page
+        .evaluate(
+            "(async () => {
+                const frame = document.querySelector('iframe.preview-pdf');
+                if (!frame || !frame.src.includes('/view?path=')) return 'no frame';
+                const response = await fetch(frame.src);
+                return response.headers.get('content-type') + ' '
+                    + response.headers.has('content-security-policy');
+            })()",
+        )
+        .await
+        .expect("the frame can be checked")
+        .into_value()
+        .expect("a string");
+    assert_eq!(pdf, "application/pdf false");
+    // Back three times: the text file.
+    click_text(page, ".pane-title .toolbar a", "‹").await;
+    wait_for_text(page, ".crumb.current", "pic.png").await;
     click_text(page, ".pane-title .toolbar a", "‹").await;
     wait_for_text(page, ".crumb.current", "notes.md").await;
     click_text(page, ".pane-title .toolbar a", "‹").await;

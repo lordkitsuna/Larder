@@ -600,7 +600,7 @@ fn unzip(data: &[u8]) -> Vec<(String, Vec<u8>)> {
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn previews_are_served_inline_and_sandboxed(pool: PgPool) {
     let (app, cookie, library, _store) = setup(pool).await;
-    for name in ["photo.png", "page.html", "archive.zip"] {
+    for name in ["photo.png", "page.html", "archive.zip", "paper.pdf"] {
         let (status, body) = send(
             &app,
             Method::PUT,
@@ -639,6 +639,20 @@ async fn previews_are_served_inline_and_sandboxed(pool: PgPool) {
         );
         assert_eq!(text(&headers, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
     }
+    // PDFs go to the browser's own viewer, which any CSP blocks (D-029).
+    let (status, headers, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/view?path=/paper.pdf"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(text(&headers, header::CONTENT_TYPE), "application/pdf");
+    assert!(text(&headers, header::CONTENT_DISPOSITION).starts_with("inline; "));
+    assert!(headers.get(header::CONTENT_SECURITY_POLICY).is_none());
+    assert_eq!(text(&headers, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
     let (status, _, _) = fetch(
         &app,
         Method::GET,

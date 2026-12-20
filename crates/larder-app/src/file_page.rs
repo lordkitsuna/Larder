@@ -87,6 +87,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
             <div class="preview-media"><video class="preview-video" controls preload="metadata" src=source></video></div>
         }
         .into_any(),
+        Viewer::Pdf => view! { <iframe class="preview-pdf" src=source title=name.clone()></iframe> }.into_any(),
         Viewer::Text => view! { <pre class="preview-text">{text.unwrap_or_default()}</pre> }.into_any(),
         Viewer::Markdown => view! {
             <article class="preview-markdown" inner_html=html.unwrap_or_default()></article>

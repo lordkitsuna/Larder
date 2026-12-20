@@ -652,6 +652,7 @@ pub enum Viewer {
     Markdown,
     Audio,
     Video,
+    Pdf,
     None,
 }
 
@@ -718,7 +719,8 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         PreviewKind::Markdown => Viewer::Markdown,
         PreviewKind::Audio => Viewer::Audio,
         PreviewKind::Video => Viewer::Video,
-        PreviewKind::Pdf | PreviewKind::None => Viewer::None,
+        PreviewKind::Pdf => Viewer::Pdf,
+        PreviewKind::None => Viewer::None,
     };
     let size = entry.size.unwrap_or_default();
     let (mut text, mut html, mut truncated) = (None, None, false);
