@@ -1,0 +1,15 @@
+# Example Larder configuration. Copy to `larder.toml` (read from the working
+# directory) or pass `--config <path>`. Every setting can also come from an
+# environment variable, which wins over the file.
+
+# Address and port to listen on (LARDER_LISTEN).
+listen = "127.0.0.1:3000"
+
+# Where file contents are stored (LARDER_DATA_DIR).
+data_dir = "data"
+
+# PostgreSQL 19 connection URL (LARDER_DATABASE_URL). Required.
+# database_url = "postgres://larder:CHANGE-ME@127.0.0.1:5432/larder"
+
+# Maximum pooled database connections (LARDER_DATABASE_MAX_CONNECTIONS).
+database_max_connections = 16

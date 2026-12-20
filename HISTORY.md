@@ -29,3 +29,14 @@ binary in an empty temp dir, loads `/` in headless Chromium, waits for the
 `data-hydrated` body marker set by `larder-wasm`, clicks the counter and asserts
 no console errors, exceptions or failed requests. Added after the owner pointed
 out the manual hydration check could be automated. Local session.
+
+## 1.2 Database plumbing (2026-12-19)
+`scripts/dev-db.sh` runs PostgreSQL 19.0 in podman (127.0.0.1:55432, password in
+the untracked `.env`). New `larder-db` crate: `Database` pool wrapper (connect,
+lazy connect, migrate, ping), embedded `MIGRATOR` (no migrations yet), and
+`DatabaseUrl` that hides its password. `larder serve` now needs
+`database_url`/`LARDER_DATABASE_URL`, migrates at startup and serves `/healthz`.
+sqlx 0.9.1 with the `.sqlx/` offline cache; `db-tests` features with
+`#[sqlx::test]`; the e2e test now creates and drops a throwaway database.
+`larder.example.toml` documents the config. Installed sqlx-cli 0.9.1
+(`~/.cargo/bin`). Local session.

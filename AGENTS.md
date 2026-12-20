@@ -53,7 +53,8 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 ## Build and test
 Tools: Arch's `rust` and `rust-wasm` packages (no rustup; both must be the same
 package release, see D-011), `cargo-leptos` 0.3.13 in `~/.cargo/bin` (not on PATH:
-call it as `~/.cargo/bin/cargo-leptos` or add it to PATH).
+call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
+`~/.cargo/bin` (`cargo sqlx` needs that folder on PATH).
 - Format: `cargo fmt --all --check`
 - Lints: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - WASM check: `cargo check -p larder-chunk -p larder-wasm --target wasm32-unknown-unknown`
@@ -64,16 +65,34 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH).
   (D-011). A plain `cargo build --release` gives a binary without the browser
   bundle (it warns at startup).
 - Browser end-to-end tests (after the release build; needs Chromium on PATH or
-  `LARDER_CHROME`): `cargo test -p larder-e2e --features e2e`. Run them for any
+  `LARDER_CHROME`, and the database below):
+  `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-e2e --features e2e`. Run them for any
   change that affects pages; don't ask the owner to check what headless Chromium
   can check.
-- Dev server with reload: `~/.cargo/bin/cargo-leptos watch` → http://127.0.0.1:3000
-- Database tests (from step 1.2): `scripts/dev-db.sh up`, then
-  `LARDER_TEST_DATABASE_URL=... cargo test --workspace --features db-tests`.
-  Never run at the same time as the regular suite.
+- Dev server with reload:
+  `LARDER_DATABASE_URL="$(scripts/dev-db.sh url)" ~/.cargo/bin/cargo-leptos watch`
+  → http://127.0.0.1:3000
 - Advisory long-function check: `cargo clippy --workspace -- -W clippy::too_many_lines`.
-- Baseline: 10 tests in `cargo test --workspace` (larder-server: 7 unit, 3 router),
-  plus 1 e2e test. Update when the counts change.
+
+### Database
+- Dev PostgreSQL 19: `scripts/dev-db.sh up|down|url|psql|destroy` (podman,
+  127.0.0.1:55432, database `larder`; password generated into the untracked `.env`).
+  Never print `scripts/dev-db.sh url` into logs or commits: pass it inline as below.
+- Database tests (never at the same time as the regular suite):
+  `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-db -p larder-server --features larder-db/db-tests,larder-server/db-tests`.
+  `#[sqlx::test]` creates and drops a database per test. Add each new crate with
+  a `db-tests` feature to this command.
+- Queries use `sqlx::query!`-style macros checked against the committed `.sqlx/`
+  cache (`SQLX_OFFLINE=true` in `.cargo/config.toml`). After adding or changing a
+  query or a migration, regenerate and commit it:
+  `DATABASE_URL="$(scripts/dev-db.sh url)" PATH="$HOME/.cargo/bin:$PATH" cargo sqlx prepare --workspace`.
+- Migrations: `crates/larder-db/migrations/NNNN_description.sql`, embedded and run
+  at startup. Never edit a committed migration (see its README).
+
+### Baseline
+18 tests in `cargo test --workspace` (larder-db 4 unit; larder-server 10 unit,
+4 router); database suite 3 (larder-db 2, larder-server 1); e2e 1. Update when the
+counts change.
 
 ## Rules specific to this project
 - **No code copied from Seafile.** seafile-server is AGPLv3, the client GPLv2 and

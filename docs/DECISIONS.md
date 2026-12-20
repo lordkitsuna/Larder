@@ -161,3 +161,23 @@ leptos 0.8.23 with leptos_axum 0.8.10, leptos_meta 0.8.7, leptos_router 0.8.17
   `chromium` from PATH itself.
 - **Leptos options** are built in code (`router.rs`), not read from Cargo.toml or
   `LEPTOS_*` variables, so the binary runs anywhere without them.
+
+## D-012 Database plumbing (step 1.2, 2026-12-19)
+- sqlx 0.9.1 (`runtime-tokio`, `tls-rustls`, `postgres`, `macros`, `migrate`), with
+  sqlx-cli 0.9.1 for `cargo sqlx prepare`. Queries are compile-time checked
+  against the committed `.sqlx/` cache, so builds need no database.
+- `larder serve` requires a database URL; it connects (failing at once if the
+  database is unreachable), applies migrations, then listens.
+- `DatabaseUrl` (larder-db) hides the password in `Debug` and has no `Display`, so
+  logging a `Config` can't leak it.
+- Pool acquire timeout is 5 s instead of sqlx's 30 s; `/healthz` gives up after 2 s
+  and answers 503 `database unavailable`.
+Gotchas:
+- sqlx 0.9 refuses a `String` as SQL: dynamic SQL must be wrapped in
+  `sqlx::AssertSqlSafe(...)`, with a comment on why it is safe.
+- PostgreSQL runs a multi-statement simple query as one transaction, and
+  `CREATE/DROP DATABASE` refuse to run in one: send them one per call.
+- `postgres:18+` images keep data under `/var/lib/postgresql/<major>/docker`; mount
+  the volume at `/var/lib/postgresql` (as `dev-db.sh` does), not at `.../data`.
+- The first `#[sqlx::test]` run on a fresh server took 35 s (it sets up its
+  `_sqlx_test` bookkeeping schema); later runs take under a second.

@@ -1,8 +1,10 @@
 //! The `larder` server: configuration, HTTP router and embedded site assets.
 
+mod app_state;
 mod assets;
 mod cli;
 mod config;
+mod health;
 mod router;
 mod serve;
 

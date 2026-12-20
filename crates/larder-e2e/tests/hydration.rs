@@ -1,9 +1,10 @@
 //! The release binary, run alone in an empty directory, serves a page that
 //! hydrates in a real browser and logs no errors.
 //!
-//! Needs `cargo leptos build --release --precompress` first, and Chromium
-//! (`chromium` on PATH, or `LARDER_CHROME`). `LARDER_BIN` overrides the binary
-//! path.
+//! Needs `cargo leptos build --release --precompress` first, Chromium
+//! (`chromium` on PATH, or `LARDER_CHROME`) and `DATABASE_URL` pointing at a
+//! server where the user may create databases; the test uses a throwaway one.
+//! `LARDER_BIN` overrides the binary path.
 #![cfg(feature = "e2e")]
 
 use std::net::TcpListener;
@@ -24,6 +25,9 @@ use chromiumoxide::cdp::js_protocol::runtime::ConsoleApiCalledType;
 use chromiumoxide::cdp::js_protocol::runtime::EventConsoleApiCalled;
 use chromiumoxide::cdp::js_protocol::runtime::EventExceptionThrown;
 use futures::StreamExt;
+use sqlx::AssertSqlSafe;
+use sqlx::Connection;
+use sqlx::PgConnection;
 use tokio::process::Child;
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -35,7 +39,8 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 async fn home_page_hydrates_and_counter_responds() {
     let work_dir = std::env::temp_dir().join(format!("larder-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&work_dir).unwrap();
-    let (_server, url) = start_server(&work_dir).await;
+    let database = ThrowawayDatabase::create().await;
+    let (_server, url) = start_server(&work_dir, &database.url).await;
 
     let (mut browser, mut handler) = Browser::launch(
         BrowserConfig::builder()
@@ -77,6 +82,71 @@ async fn home_page_hydrates_and_counter_responds() {
     browser.close().await.unwrap();
     handler_task.abort();
     std::fs::remove_dir_all(&work_dir).ok();
+    database.drop().await;
+}
+
+/// A database created for one test run and dropped at its end.
+struct ThrowawayDatabase {
+    admin_url: String,
+    name: String,
+    url: String,
+}
+
+impl ThrowawayDatabase {
+    async fn create() -> Self {
+        let admin_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point at PostgreSQL (scripts/dev-db.sh url)");
+        let name = format!("larder_e2e_{}", std::process::id());
+        let mut connection = PgConnection::connect(&admin_url)
+            .await
+            .expect("DATABASE_URL must be reachable");
+        // The name is built from the process id above, never from input. One
+        // statement per call: PostgreSQL runs a multi-statement string as one
+        // transaction, and DROP/CREATE DATABASE refuse to run inside one.
+        for statement in [
+            format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
+            format!("CREATE DATABASE {name}"),
+        ] {
+            sqlx::raw_sql(AssertSqlSafe(statement))
+                .execute(&mut connection)
+                .await
+                .expect("the DATABASE_URL user must be allowed to create databases");
+        }
+        let url = with_database(&admin_url, &name);
+        Self {
+            admin_url,
+            name,
+            url,
+        }
+    }
+
+    async fn drop(self) {
+        let mut connection = PgConnection::connect(&self.admin_url)
+            .await
+            .expect("DATABASE_URL must still be reachable");
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&mut connection)
+        .await
+        .expect("the throwaway database must be removable");
+    }
+}
+
+/// `url` with its database name replaced by `name`.
+fn with_database(url: &str, name: &str) -> String {
+    let (base, query) = url
+        .split_once('?')
+        .map_or((url, None), |(base, query)| (base, Some(query)));
+    let (server, _) = base
+        .rsplit_once('/')
+        .filter(|(server, _)| server.ends_with(|c: char| c != '/'))
+        .expect("DATABASE_URL must name a database: postgres://user:pw@host:port/db");
+    match query {
+        Some(query) => format!("{server}/{name}?{query}"),
+        None => format!("{server}/{name}"),
+    }
 }
 
 /// `LARDER_CHROME`, or `chromium` found on `PATH` (chromiumoxide does no PATH
@@ -92,10 +162,10 @@ fn chrome_executable() -> PathBuf {
         .expect("Chromium not found: install it or set LARDER_CHROME")
 }
 
-/// Starts the release binary on a free port with `work_dir` as its working
+/// Starts the release binary against `database_url` on a free port with `work_dir` as its working
 /// directory, and waits until it accepts connections. The server is killed when
 /// the returned `Child` is dropped.
-async fn start_server(work_dir: &Path) -> (Child, String) {
+async fn start_server(work_dir: &Path, database_url: &str) -> (Child, String) {
     let binary = std::env::var_os("LARDER_BIN").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release/larder"),
         PathBuf::from,
@@ -113,6 +183,7 @@ async fn start_server(work_dir: &Path) -> (Child, String) {
     let child = Command::new(&binary)
         .arg("serve")
         .env("LARDER_LISTEN", &address)
+        .env("LARDER_DATABASE_URL", database_url)
         .current_dir(work_dir)
         .stdout(Stdio::null())
         .kill_on_drop(true)

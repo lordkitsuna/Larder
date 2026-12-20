@@ -3,6 +3,8 @@
 use std::io;
 use std::net::SocketAddr;
 
+use larder_db::Database;
+use larder_db::DatabaseError;
 use tokio::net::TcpListener;
 #[cfg(unix)]
 use tokio::signal::unix::SignalKind;
@@ -14,6 +16,10 @@ use crate::router::router;
 /// Why the server stopped with an error.
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
+    #[error("no database configured: set `database_url` in the config file or LARDER_DATABASE_URL")]
+    NoDatabase,
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
     #[error("cannot listen on {address}: {source}")]
     Bind {
         address: SocketAddr,
@@ -23,8 +29,14 @@ pub enum ServeError {
     Run(#[from] io::Error),
 }
 
-/// Listens on `config.listen` and serves until Ctrl-C or SIGTERM.
+/// Connects to the database and applies pending migrations, then listens on
+/// `config.listen` and serves until Ctrl-C or SIGTERM.
 pub async fn serve(config: Config) -> Result<(), ServeError> {
+    let url = config.database_url.as_ref().ok_or(ServeError::NoDatabase)?;
+    let database = Database::connect(url, config.database_max_connections).await?;
+    database.migrate().await?;
+    tracing::info!("database ready");
+
     let listener = TcpListener::bind(config.listen)
         .await
         .map_err(|source| ServeError::Bind {
@@ -38,7 +50,7 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         );
     }
     tracing::info!("listening on http://{}", config.listen);
-    axum::serve(listener, router(&config))
+    axum::serve(listener, router(&config, database))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())

@@ -5,3 +5,8 @@
 # `cargo build`/`cargo test` consistent with `cargo leptos build`.
 # Must match `output-name` in Cargo.toml.
 LEPTOS_OUTPUT_NAME = "larder"
+
+# sqlx's query macros read the committed `.sqlx/` cache instead of a live
+# database, so builds work anywhere. `cargo sqlx prepare --workspace` overrides
+# this while regenerating the cache (AGENTS.md "Database").
+SQLX_OFFLINE = "true"

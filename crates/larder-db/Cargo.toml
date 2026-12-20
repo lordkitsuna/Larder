@@ -7,6 +7,16 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[features]
+# Tests that need PostgreSQL (DATABASE_URL); see AGENTS.md.
+db-tests = []
 
 [lints]
 workspace = true

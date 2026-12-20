@@ -15,6 +15,7 @@ axum.workspace = true
 clap.workspace = true
 http.workspace = true
 larder-app = { workspace = true, features = ["ssr"] }
+larder-db.workspace = true
 leptos = { workspace = true, features = ["ssr"] }
 leptos_axum.workspace = true
 rust-embed.workspace = true
@@ -26,7 +27,12 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+sqlx.workspace = true
 tower.workspace = true
+
+[features]
+# Tests that need PostgreSQL (DATABASE_URL); see AGENTS.md.
+db-tests = []
 
 [lints]
 workspace = true

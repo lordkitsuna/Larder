@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 larder-app = { path = "crates/larder-app" }
+larder-db = { path = "crates/larder-db" }
 
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
@@ -21,9 +22,10 @@ leptos_axum = "0.8.10"
 leptos_meta = "0.8.7"
 leptos_router = "0.8.17"
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.45"
