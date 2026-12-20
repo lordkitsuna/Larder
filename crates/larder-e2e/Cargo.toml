@@ -1,0 +1,21 @@
+[package]
+name = "larder-e2e"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Browser end-to-end tests against the release binary. They only compile with
+# `--features e2e`, so `cargo test --workspace` needs neither Chromium nor a
+# `cargo leptos` build. See AGENTS.md for the command.
+[features]
+e2e = []
+
+[dev-dependencies]
+chromiumoxide = "0.9.1"
+futures = "0.3"
+tokio = { workspace = true, features = ["process", "time"] }
+
+[lints]
+workspace = true

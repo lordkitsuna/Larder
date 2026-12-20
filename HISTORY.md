@@ -22,3 +22,10 @@ variants, ETag revalidation and `..` rejection. Verified: the release binary alo
 in an empty directory serves the page, WASM, CSS and favicon. Installed:
 cargo-leptos 0.3.13 (`~/.cargo/bin`); the owner installed Arch `rust-wasm` and
 updated `rust` to the same release. Gotchas in D-011. Local session.
+
+## 1.1b Browser end-to-end test (2026-12-19)
+New `larder-e2e` crate (feature `e2e`, chromiumoxide 0.9.1): starts the release
+binary in an empty temp dir, loads `/` in headless Chromium, waits for the
+`data-hydrated` body marker set by `larder-wasm`, clicks the counter and asserts
+no console errors, exceptions or failed requests. Added after the owner pointed
+out the manual hydration check could be automated. Local session.

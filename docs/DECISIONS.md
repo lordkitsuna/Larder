@@ -155,5 +155,9 @@ leptos 0.8.23 with leptos_axum 0.8.10, leptos_meta 0.8.7, leptos_router 0.8.17
 - **Arch toolchain.** `rust` and `rust-wasm` must be the same package release
   (`1:1.100.1-1` with `-2` fails with E0514 "compiled by an incompatible version
   of rustc"). Upgrade both together.
+- **Hydration marker.** `larder-wasm` sets `data-hydrated` on `<body>` after
+  hydrating; e2e tests wait for it instead of sleeping. Keep it.
+- **chromiumoxide** does no PATH lookup for the browser; the e2e test resolves
+  `chromium` from PATH itself.
 - **Leptos options** are built in code (`router.rs`), not read from Cargo.toml or
   `LEPTOS_*` variables, so the binary runs anywhere without them.

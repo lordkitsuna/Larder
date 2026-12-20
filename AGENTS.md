@@ -43,6 +43,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 | `crates/larder-db` | sqlx queries and embedded migrations (`crates/larder-db/migrations`). |
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. |
 | `crates/larder-server` | The `larder` binary: Axum router, config, CLI, embedded assets (`build.rs` prepares `target/site`). |
+| `crates/larder-e2e` | Headless-Chromium tests against the release binary (feature `e2e`). |
 | `crates/larder-wasm` | Browser entry point: hydration, upload worker (chunk, hash, encrypt). |
 | `crates/larder-app/style/main.css`, `crates/larder-app/public/` | Stylesheet (served as `/pkg/larder.css`) and static files copied to the site root. |
 | `scripts/` | Dev helpers, e.g. `dev-db.sh` (podman Postgres 19, from step 1.2). |
@@ -62,12 +63,17 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH).
   Always pass `--precompress`: without it the server may embed a stale bundle
   (D-011). A plain `cargo build --release` gives a binary without the browser
   bundle (it warns at startup).
+- Browser end-to-end tests (after the release build; needs Chromium on PATH or
+  `LARDER_CHROME`): `cargo test -p larder-e2e --features e2e`. Run them for any
+  change that affects pages; don't ask the owner to check what headless Chromium
+  can check.
 - Dev server with reload: `~/.cargo/bin/cargo-leptos watch` → http://127.0.0.1:3000
 - Database tests (from step 1.2): `scripts/dev-db.sh up`, then
   `LARDER_TEST_DATABASE_URL=... cargo test --workspace --features db-tests`.
   Never run at the same time as the regular suite.
 - Advisory long-function check: `cargo clippy --workspace -- -W clippy::too_many_lines`.
-- Baseline: 10 tests (larder-server: 7 unit, 3 router). Update when the count changes.
+- Baseline: 10 tests in `cargo test --workspace` (larder-server: 7 unit, 3 router),
+  plus 1 e2e test. Update when the counts change.
 
 ## Rules specific to this project
 - **No code copied from Seafile.** seafile-server is AGPLv3, the client GPLv2 and

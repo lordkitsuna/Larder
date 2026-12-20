@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Step 1.1 is done: the Cargo workspace builds into one `larder` binary that
+Step 1.1 is done, with a headless-Chromium e2e test: the Cargo workspace builds into one `larder` binary that
 server-renders a Seafile-style page shell and serves its embedded, precompressed
 WASM bundle; most crates are still empty stubs. Decisions and build gotchas are in
 docs/DECISIONS.md (D-001 to D-011), the plan in PLAN.md, the Seafile reference in
@@ -15,5 +15,4 @@ Step 1.2, database plumbing (PLAN.md "1.2"), committed to `main`. Add
 migrations embedded with `sqlx::migrate!` and run at startup, a `database_url`
 config field (`LARDER_DATABASE_URL`, never logged), `/healthz` checking the
 database, a `db-tests` feature with one `#[sqlx::test]` smoke test, and the `.sqlx/`
-offline cache with `SQLX_OFFLINE=true` for normal builds. Owner still to confirm in
-a browser that the step 1.1 counter button hydrates (click count increases).
+offline cache with `SQLX_OFFLINE=true` for normal builds.

@@ -1,0 +1,220 @@
+//! The release binary, run alone in an empty directory, serves a page that
+//! hydrates in a real browser and logs no errors.
+//!
+//! Needs `cargo leptos build --release --precompress` first, and Chromium
+//! (`chromium` on PATH, or `LARDER_CHROME`). `LARDER_BIN` overrides the binary
+//! path.
+#![cfg(feature = "e2e")]
+
+use std::net::TcpListener;
+use std::net::TcpStream;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+use std::time::Instant;
+
+use chromiumoxide::Browser;
+use chromiumoxide::BrowserConfig;
+use chromiumoxide::Page;
+use chromiumoxide::cdp::browser_protocol::log::EnableParams;
+use chromiumoxide::cdp::browser_protocol::log::EventEntryAdded;
+use chromiumoxide::cdp::browser_protocol::log::LogEntryLevel;
+use chromiumoxide::cdp::js_protocol::runtime::ConsoleApiCalledType;
+use chromiumoxide::cdp::js_protocol::runtime::EventConsoleApiCalled;
+use chromiumoxide::cdp::js_protocol::runtime::EventExceptionThrown;
+use futures::StreamExt;
+use tokio::process::Child;
+use tokio::process::Command;
+use tokio::sync::mpsc;
+
+/// How long to wait for the server to listen and for the page to hydrate.
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+#[tokio::test]
+async fn home_page_hydrates_and_counter_responds() {
+    let work_dir = std::env::temp_dir().join(format!("larder-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&work_dir).unwrap();
+    let (_server, url) = start_server(&work_dir).await;
+
+    let (mut browser, mut handler) = Browser::launch(
+        BrowserConfig::builder()
+            .chrome_executable(chrome_executable())
+            .user_data_dir(work_dir.join("chromium-profile"))
+            .build()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
+
+    let page = browser.new_page("about:blank").await.unwrap();
+    let mut problems = collect_problems(&page).await;
+    page.goto(url.as_str()).await.unwrap();
+
+    wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
+    let button = page.find_element("button.button").await.unwrap();
+    assert_eq!(
+        button.inner_text().await.unwrap().as_deref(),
+        Some("Hydration check: 0"),
+        "counter must start at 0"
+    );
+    button.click().await.unwrap();
+    wait_until(
+        &page,
+        "document.querySelector('button.button').innerText === 'Hydration check: 1'",
+    )
+    .await;
+
+    // Late console messages (e.g. a failed request) arrive asynchronously.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut seen = Vec::new();
+    while let Ok(problem) = problems.try_recv() {
+        seen.push(problem);
+    }
+    assert!(seen.is_empty(), "browser reported problems: {seen:#?}");
+
+    browser.close().await.unwrap();
+    handler_task.abort();
+    std::fs::remove_dir_all(&work_dir).ok();
+}
+
+/// `LARDER_CHROME`, or `chromium` found on `PATH` (chromiumoxide does no PATH
+/// lookup of its own).
+fn chrome_executable() -> PathBuf {
+    if let Some(path) = std::env::var_os("LARDER_CHROME") {
+        return PathBuf::from(path);
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("chromium"))
+        .find(|candidate| candidate.is_file())
+        .expect("Chromium not found: install it or set LARDER_CHROME")
+}
+
+/// Starts the release binary on a free port with `work_dir` as its working
+/// directory, and waits until it accepts connections. The server is killed when
+/// the returned `Child` is dropped.
+async fn start_server(work_dir: &Path) -> (Child, String) {
+    let binary = std::env::var_os("LARDER_BIN").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release/larder"),
+        PathBuf::from,
+    );
+    assert!(
+        binary.exists(),
+        "{} is missing: run `cargo leptos build --release --precompress` first",
+        binary.display()
+    );
+    let port = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("the OS must hand out a free port")
+        .port();
+    let address = format!("127.0.0.1:{port}");
+    let child = Command::new(&binary)
+        .arg("serve")
+        .env("LARDER_LISTEN", &address)
+        .current_dir(work_dir)
+        .stdout(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("the larder binary must start");
+
+    let start = Instant::now();
+    while TcpStream::connect(&address).is_err() {
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "server did not listen on {address} within {TIMEOUT:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    (child, format!("http://{address}/"))
+}
+
+/// Forwards console errors, uncaught exceptions and browser log errors (such as
+/// failed requests) from `page` into a channel.
+async fn collect_problems(page: &Page) -> mpsc::UnboundedReceiver<String> {
+    let (sender, receiver) = mpsc::unbounded_channel();
+
+    let mut console = page
+        .event_listener::<EventConsoleApiCalled>()
+        .await
+        .expect("console events must be available");
+    let console_sender = sender.clone();
+    tokio::spawn(async move {
+        while let Some(event) = console.next().await {
+            if matches!(event.r#type, ConsoleApiCalledType::Error) {
+                let text: Vec<String> = event
+                    .args
+                    .iter()
+                    .map(|arg| {
+                        arg.value.as_ref().map_or_else(
+                            || arg.description.clone().unwrap_or_default(),
+                            ToString::to_string,
+                        )
+                    })
+                    .collect();
+                console_sender
+                    .send(format!("console.error: {}", text.join(" ")))
+                    .ok();
+            }
+        }
+    });
+
+    let mut exceptions = page
+        .event_listener::<EventExceptionThrown>()
+        .await
+        .expect("exception events must be available");
+    let exception_sender = sender.clone();
+    tokio::spawn(async move {
+        while let Some(event) = exceptions.next().await {
+            let details = &event.exception_details;
+            let description = details
+                .exception
+                .as_ref()
+                .and_then(|exception| exception.description.clone())
+                .unwrap_or_else(|| details.text.clone());
+            exception_sender
+                .send(format!("exception: {description}"))
+                .ok();
+        }
+    });
+
+    page.execute(EnableParams::default())
+        .await
+        .expect("the Log domain must be available");
+    let mut log = page
+        .event_listener::<EventEntryAdded>()
+        .await
+        .expect("log events must be available");
+    tokio::spawn(async move {
+        while let Some(event) = log.next().await {
+            if matches!(event.entry.level, LogEntryLevel::Error) {
+                let url = event.entry.url.clone().unwrap_or_default();
+                sender.send(format!("log: {} {url}", event.entry.text)).ok();
+            }
+        }
+    });
+
+    receiver
+}
+
+/// Polls a JavaScript expression in `page` until it is `true`.
+async fn wait_until(page: &Page, expression: &str) {
+    let start = Instant::now();
+    loop {
+        let value = page
+            .evaluate(expression)
+            .await
+            .expect("the expression must evaluate")
+            .into_value::<bool>()
+            .expect("the expression must return a boolean");
+        if value {
+            return;
+        }
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "`{expression}` was not true within {TIMEOUT:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
