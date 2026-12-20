@@ -309,3 +309,77 @@ pub async fn create_file(
     .await
     .map_err(server::files_error)
 }
+
+/// An entry in a library's trash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashInfo {
+    pub node_id: i64,
+    /// The change that deleted it; with `node_id` it names the item.
+    pub deleted_seq: i64,
+    pub name: String,
+    pub is_folder: bool,
+    pub size: Option<i64>,
+    /// The folder it was in, as a path (`/` for the root).
+    pub folder: String,
+    /// Seconds since 1970.
+    pub deleted_at: i64,
+    pub deleted_by: Option<String>,
+}
+
+/// A library's trash, newest deletes first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashListing {
+    pub now: i64,
+    pub library: LibraryInfo,
+    pub items: Vec<TrashInfo>,
+}
+
+/// The trash of a library.
+#[server(endpoint = "trash")]
+pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let library = larder_service::library(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    let items = larder_service::list_trash(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    Ok(TrashListing {
+        now: server::now(),
+        library: server::library_info(&library),
+        items: items
+            .into_iter()
+            .map(|item| TrashInfo {
+                node_id: item.node_id.get(),
+                deleted_seq: item.deleted_seq,
+                name: item.name,
+                is_folder: item.is_folder,
+                size: item.size,
+                folder: format!("/{}", item.folder.join("/")),
+                deleted_at: item.deleted_at,
+                deleted_by: item.deleted_by,
+            })
+            .collect(),
+    })
+}
+
+/// Puts a trash item back; returns the path it got.
+#[server(endpoint = "restore_trash_item")]
+pub async fn restore_trash_item(
+    library_id: String,
+    node_id: i64,
+    deleted_seq: i64,
+) -> Result<String, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::restore_from_trash(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        larder_core::NodeId::new(node_id),
+        deleted_seq,
+    )
+    .await
+    .map(|path| path.to_string())
+    .map_err(server::files_error)
+}

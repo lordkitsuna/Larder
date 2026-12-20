@@ -1,0 +1,68 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT h.name, h.is_folder, h.parent_node_id AS \"parent!\",\n                      EXISTS (SELECT 1 FROM entries p WHERE p.library_id = $1\n                              AND p.node_id = h.parent_node_id AND p.is_folder) AS \"parent_live!\",\n                      (SELECT node_id FROM entries r WHERE r.library_id = $1\n                       AND r.parent_node_id IS NULL) AS \"root!\"\n               FROM entry_history h\n               WHERE h.library_id = $1 AND h.node_id = $2 AND h.valid_to = $3\n                 AND h.parent_node_id IS NOT NULL\n                 AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.library_id = $1 AND e.node_id = $2)\n                 AND NOT EXISTS (SELECT 1 FROM entry_history later WHERE later.library_id = $1\n                                 AND later.node_id = $2 AND later.valid_to > $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_folder",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "is_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "parent!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "parent_node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "parent_live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "root!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "67ae36a84d0aab0b9e68baa61310a6936693001d38b5e955dfcb57f6ba57a594"
+}

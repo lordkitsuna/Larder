@@ -91,7 +91,7 @@ background (D-015 follow-up) if measurements need it.
 ## Phase 6: History
 Retention rules: D-022.
 
-### 6.1 Trash
+### 6.1 Trash (done, D-023)
 A library's Trash page lists what was deleted (each delete's top entries,
 with when and by whom), and restores an entry with everything that was
 deleted with it, to its old folder or to the root if that folder is gone,

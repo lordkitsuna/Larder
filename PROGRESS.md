@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-5 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-5 and step 6.1 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -15,9 +15,12 @@ startup, and opens the chunk store in `data_dir`. What works:
   (D-020).
 - Multi-select with batch download, move, copy and delete, each one change,
   and New File (D-021).
+- A Trash page per library that restores deleted entries (D-023).
 
-Decisions: docs/DECISIONS.md D-001 to D-021.
+Decisions: docs/DECISIONS.md D-001 to D-023.
 
 ## Next
-Step 6.1, the trash (PLAN.md "6.1"), committed to `main`. Retention rules are
-in D-022; purging comes in 6.5.
+Step 6.2, file history (PLAN.md "6.2"), committed to `main`: a file's
+versions from `entry_history` rows with a different `file_version_id`, with
+time, author and size; download any of them; restore one as a new current
+version (one change). Retention rules: D-022.

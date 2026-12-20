@@ -632,5 +632,143 @@ async fn deleting_a_huge_folder(pool: PgPool) {
     eprintln!("deleting 100,101 entries: {took:?}");
     assert_eq!(removed, 100_101);
     assert_eq!(orphans(&pool).await, 0);
+
+    // The trash shows the folder once; restoring puts all of it back.
+    let start = std::time::Instant::now();
+    let items = larder_service::list_trash(&database, &alice, id)
+        .await
+        .expect("the trash can be listed");
+    let listed = start.elapsed();
+    assert_eq!(items.len(), 1);
+    let start = std::time::Instant::now();
+    larder_service::restore_from_trash(
+        &database,
+        &alice,
+        id,
+        items[0].node_id,
+        items[0].deleted_seq,
+    )
+    .await
+    .expect("the folder can be restored");
+    eprintln!(
+        "trash after it: listed in {listed:?}, restored in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        names(&database, &alice, id, "/huge/folder 7").await.len(),
+        1000
+    );
+    assert_eq!(orphans(&pool).await, 0);
     assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
+}
+
+/// (name, folder) of each trash item, newest delete first.
+async fn trash(database: &Database, owner: &UserRecord, id: LibraryId) -> Vec<(String, String)> {
+    larder_service::list_trash(database, owner, id)
+        .await
+        .expect("the trash can be listed")
+        .into_iter()
+        .map(|item| (item.name, format!("/{}", item.folder.join("/"))))
+        .collect()
+}
+
+/// Restores the trash item named `name`; returns where it went.
+async fn restore(database: &Database, owner: &UserRecord, id: LibraryId, name: &str) -> String {
+    let item = larder_service::list_trash(database, owner, id)
+        .await
+        .expect("the trash can be listed")
+        .into_iter()
+        .find(|item| item.name == name)
+        .expect("the item is in the trash");
+    larder_service::restore_from_trash(database, owner, id, item.node_id, item.deleted_seq)
+        .await
+        .expect("the item can be restored")
+        .to_string()
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn deleted_entries_are_restored_from_the_trash(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    for folder in ["/Docs", "/Docs/Sub"] {
+        larder_service::create_folder(&database, &alice, id, &path(folder))
+            .await
+            .expect("the folder can be created");
+    }
+    for file in ["/Docs/a.txt", "/Docs/Sub/b.txt", "/c.txt"] {
+        larder_service::create_file(&database, &alice, id, &path(file))
+            .await
+            .expect("the file can be created");
+    }
+    for gone in ["/Docs/Sub/b.txt", "/Docs", "/c.txt"] {
+        larder_service::delete_path(&database, &alice, id, &path(gone))
+            .await
+            .expect("deleting works");
+    }
+    let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        trash(&database, &alice, id).await,
+        pairs(&[("c.txt", "/"), ("Docs", "/"), ("b.txt", "/Docs/Sub")]),
+        "the top of each delete, with the folder it was in"
+    );
+    let result = larder_service::list_trash(&database, &bob, id).await;
+    assert!(
+        matches!(result, Err(FilesError::LibraryNotFound)),
+        "{result:?}"
+    );
+
+    // The folder comes back with what was in it when it was deleted; b.txt,
+    // deleted earlier, stays in the trash until restored on its own.
+    assert_eq!(restore(&database, &alice, id, "Docs").await, "/Docs");
+    assert_eq!(
+        names_in(&database, &alice, id, "/Docs").await,
+        ["Sub", "a.txt"]
+    );
+    assert_eq!(
+        names_in(&database, &alice, id, "/Docs/Sub").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        restore(&database, &alice, id, "b.txt").await,
+        "/Docs/Sub/b.txt"
+    );
+
+    // A taken name is numbered; a restored item leaves the trash.
+    larder_service::create_file(&database, &alice, id, &path("/c.txt"))
+        .await
+        .expect("the file can be created");
+    let item = larder_service::list_trash(&database, &alice, id)
+        .await
+        .expect("the trash can be listed")
+        .remove(0);
+    assert_eq!(restore(&database, &alice, id, "c.txt").await, "/c (1).txt");
+    let again =
+        larder_service::restore_from_trash(&database, &alice, id, item.node_id, item.deleted_seq)
+            .await;
+    assert!(matches!(again, Err(FilesError::NotFound)), "{again:?}");
+    assert!(trash(&database, &alice, id).await.is_empty());
+
+    // An item whose folder is gone goes to the root.
+    larder_service::delete_path(&database, &alice, id, &path("/Docs/a.txt"))
+        .await
+        .expect("deleting works");
+    larder_service::delete_path(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("deleting works");
+    assert_eq!(restore(&database, &alice, id, "a.txt").await, "/a.txt");
+    assert_eq!(trash(&database, &alice, id).await, pairs(&[("Docs", "/")]));
+    assert_eq!(
+        changes(&pool, id).await.last().map(String::as_str),
+        Some("Restored \"a.txt\"")
+    );
+    assert_eq!(orphans(&pool).await, 0);
 }

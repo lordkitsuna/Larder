@@ -541,7 +541,7 @@ async fn check_target(
 /// The name an entry called `wanted` gets in the folder `parent`: `wanted`
 /// itself if free, else per `on_conflict`. Runs after `begin_change`, whose
 /// library row lock keeps other changes from taking the name meanwhile.
-async fn free_name(
+pub(crate) async fn free_name(
     connection: &mut PgConnection,
     library_id: LibraryId,
     parent: NodeId,

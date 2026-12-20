@@ -715,6 +715,75 @@ async fn act_on_several_entries() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn restore_from_the_trash() {
+    let harness = Harness::start("trash").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Old").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Old").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, "a.item-name", "Old").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, ".pane-title .toolbar button", "+ New File").await;
+    type_into(page, ".modal input[name=name]", "notes.txt").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".item-name", "notes.txt").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+
+    // Delete the file, then its folder.
+    click(page, ".item-table tbody tr .time-cell").await;
+    click_text(page, ".details-actions button", "Delete").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, "a.crumb", "Files").await;
+    wait_for_text(page, "a.item-name", "Old").await;
+    click(page, ".item-table tbody tr .time-cell").await;
+    click_text(page, ".details-actions button", "Delete").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+
+    click_text(page, ".pane-title .toolbar a", "Trash").await;
+    wait_for_text(page, ".crumb.current", "Trash").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.trash-table tbody tr').length === 2",
+    )
+    .await;
+    wait_for_text(page, ".trash-folder", "/Old").await;
+    screenshot(page, "trash").await;
+
+    // Restoring the file first: its folder is gone, so it goes to the root.
+    page.evaluate(
+        "[...document.querySelectorAll('.trash-table tbody tr')]
+            .find(row => row.querySelector('.item-name').textContent === 'notes.txt')
+            .querySelector('button').click()",
+    )
+    .await
+    .expect("the restore button can be clicked");
+    wait_for_text(page, ".notice a", "/notes.txt").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.trash-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, ".trash-table button", "Restore").await;
+    wait_for_text(page, ".notice a", "/Old").await;
+    wait_for_text(page, ".empty-state p", "The trash is empty.").await;
+    click_text(page, ".notice a", "/Old").await;
+    wait_for_text(page, "a.item-name", "Old").await;
+    wait_for_text(page, ".item-name", "notes.txt").await;
+    harness.finish().await;
+}
+
 /// Ticks the checkbox of the row named `name`.
 async fn check_row(page: &Page, name: &str) {
     page.evaluate(format!(

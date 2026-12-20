@@ -12,6 +12,7 @@ use larder_db::EntryRecord;
 use larder_db::LibraryError;
 use larder_db::LibraryRecord;
 use larder_db::OnConflict;
+use larder_db::TrashRecord;
 use larder_db::TreeError;
 use larder_db::UserRecord;
 
@@ -386,4 +387,38 @@ pub async fn delete_path(
         .await?
         .ok_or(FilesError::NotFound)?;
     Ok(database.delete_entry(id, entry.node_id, user.id).await?)
+}
+
+/// The library's trash, newest deletes first.
+pub async fn list_trash(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<Vec<TrashRecord>, FilesError> {
+    library(database, user, id).await?;
+    Ok(database.list_trash(id).await?)
+}
+
+/// Puts a trash item back (see `Database::restore_from_trash`). Returns the
+/// path it got.
+pub async fn restore_from_trash(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    node: NodeId,
+    deleted_seq: i64,
+) -> Result<EntryPath, FilesError> {
+    library(database, user, id).await?;
+    let (folder, name) = database
+        .restore_from_trash(id, node, deleted_seq, user.id)
+        .await?;
+    let names = database
+        .path_of(id, folder)
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    let mut path = EntryPath::root();
+    for name in names {
+        path = path.join(name.parse()?);
+    }
+    Ok(path.join(name))
 }

@@ -205,3 +205,18 @@ Tests:
   until phase 6's job runner (D-021);
 - e2e: New File, checking two files, their zip, moving both, select-all and
   deleting.
+
+## 6.1 Trash (2026-12-20)
+`Database::list_trash` and `restore_from_trash` (new `trash.rs`), and
+`path_of`. The service has `list_trash` and `restore_from_trash`; the app
+has the `list_trash` and `restore_trash_item` server functions and a Trash
+page at `/library/:id/trash`, linked from the folder toolbar. The phase 6
+plan was split into steps 6.1-6.5, and the retention rules were decided
+with the user (D-022).
+
+Tests:
+- DB: trash items are the top of each delete with their original folder;
+  restore brings back contents, numbers a taken name, falls back to the
+  root, and can't run twice; another user can't see the trash;
+- the 100,101-entry test lists the trash and restores the folder;
+- e2e: delete a file and its folder, restore both from the Trash page.

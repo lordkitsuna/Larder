@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE tree AS (\n                 SELECT node_id, parent_node_id, name, is_folder, file_version_id\n                 FROM entry_history WHERE library_id = $1 AND node_id = $2 AND valid_to = $3\n                 UNION ALL\n                 SELECT h.node_id, h.parent_node_id, h.name, h.is_folder, h.file_version_id\n                 FROM entry_history h JOIN tree t\n                   ON h.library_id = $1 AND h.parent_node_id = t.node_id AND h.valid_to = $3\n                 WHERE t.is_folder\n             )\n             INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,\n                                  file_version_id, valid_from)\n             SELECT $1, node_id,\n                    CASE WHEN node_id = $2 THEN $4 ELSE parent_node_id END,\n                    CASE WHEN node_id = $2 THEN $5 ELSE name END,\n                    is_folder, file_version_id, $6\n             FROM tree",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "25d371d419ffdb70892630e9725a886cd185bdf84d0450eb24bad2b169bd05e7"
+}

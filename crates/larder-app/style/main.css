@@ -838,3 +838,39 @@ tr.checked {
   color: var(--text-muted);
   white-space: nowrap;
 }
+
+/* Trash. */
+.notice {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #eef7ee;
+  color: #2d6a2d;
+}
+
+.trash-note {
+  margin: 12px 0 4px;
+}
+
+.trash-folder {
+  color: var(--text-muted);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.trash-folder:hover {
+  text-decoration: underline;
+}
+
+.trash-table td:nth-child(2) {
+  min-width: 120px;
+}
+
+.deleted-by {
+  display: block;
+  font-size: 12px;
+}
+
+.trash-table .actions-cell {
+  text-align: right;
+}

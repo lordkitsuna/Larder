@@ -1,0 +1,97 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE items AS (\n                   SELECT h.node_id, h.name, h.is_folder, h.parent_node_id, h.valid_to AS seq,\n                          h.file_version_id\n                   FROM entry_history h\n                   WHERE h.library_id = $1\n                     AND NOT EXISTS (SELECT 1 FROM entries e\n                                     WHERE e.library_id = $1 AND e.node_id = h.node_id)\n                     AND NOT EXISTS (SELECT 1 FROM entry_history later\n                                     WHERE later.library_id = $1 AND later.node_id = h.node_id\n                                       AND later.valid_to > h.valid_to)\n                     AND NOT EXISTS (SELECT 1 FROM entry_history p\n                                     WHERE p.library_id = $1 AND p.node_id = h.parent_node_id\n                                       AND p.valid_to = h.valid_to)\n               ), up (node_id, seq, at_node, depth, name) AS (\n                   SELECT node_id, seq, parent_node_id, 0, NULL::text FROM items\n                   UNION ALL\n                   SELECT up.node_id, up.seq, s.parent_node_id, up.depth + 1, s.name\n                   FROM up CROSS JOIN LATERAL (\n                       SELECT e.parent_node_id, e.name FROM entries e\n                       WHERE e.library_id = $1 AND e.node_id = up.at_node AND e.valid_from < up.seq\n                       UNION ALL\n                       SELECT h.parent_node_id, h.name FROM entry_history h\n                       WHERE h.library_id = $1 AND h.node_id = up.at_node\n                         AND h.valid_from < up.seq AND h.valid_to >= up.seq\n                   ) s\n                   WHERE up.at_node IS NOT NULL\n               ), folders AS (\n                   SELECT node_id, seq,\n                          array_agg(name ORDER BY depth DESC)\n                              FILTER (WHERE name IS NOT NULL AND name <> '') AS names\n                   FROM up GROUP BY node_id, seq\n               )\n               SELECT i.node_id AS \"node_id!\", i.name AS \"name!\", i.is_folder AS \"is_folder!\",\n                      i.seq AS \"seq!\", v.size AS \"size?\",\n                      extract(epoch FROM c.created_at)::bigint AS \"deleted_at!\",\n                      COALESCE(NULLIF(u.display_name, ''), u.username) AS \"deleted_by?\",\n                      f.names AS \"folder?\"\n               FROM items i\n               JOIN library_changes c ON c.library_id = $1 AND c.seq = i.seq\n               LEFT JOIN users u ON u.id = c.author_id\n               LEFT JOIN file_versions v ON v.id = i.file_version_id\n               LEFT JOIN folders f ON f.node_id = i.node_id AND f.seq = i.seq\n               ORDER BY i.seq DESC, i.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "node_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "is_folder!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "is_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "seq!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "valid_to"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "size?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_versions",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "deleted_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "deleted_by?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "folder?",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b3b97faf65844d0becba57015b71c4eaf42fe45de2be461b356968072e11bb13"
+}

@@ -361,11 +361,13 @@ fn FolderView(
                 let (library_id, folder) = place.get_value();
                 let names = checked.get();
                 if names.is_empty() {
+                    let trash = format!("/library/{library_id}/trash");
                     view! {
                         <div class="toolbar">
                             <UploadMenu library_id path=folder/>
                             <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
                             <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
+                            <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
                         </div>
                     }
                     .into_any()

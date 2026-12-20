@@ -541,3 +541,20 @@ Decided with the user.
   6.4 makes text versions small, but Office files are zips and don't
   shrink). Large files only store changed chunks, so their versions are
   cheap anyway.
+
+## D-023 Trash (2026-12-20)
+- **No trash table.** The trash is derived from `entry_history` (D-003): an
+  item is a history row whose node is not live, from the node's latest
+  change, whose parent the same change did not also remove. So a deleted
+  folder is one item, and a file deleted earlier from that folder is its
+  own item.
+- **Original folder**: walked up through the tree as it was just before the
+  delete (rows that started before the change and ended with it or later),
+  so it is right even if the folder was later moved or deleted.
+- **Restore** puts back the item's subtree as that delete removed it, with
+  the same node ids, as one change ("Restored \"x\""). The history rows stay
+  as the record of the past. It goes into its old folder if that is live,
+  else into the root, under a numbered name if its own is taken.
+- **Measured** with a folder of 100,101 entries: listing the trash after
+  deleting it took 49 ms, and restoring it took 1.4 s.
+- Purging after 30 days comes with the job runner (6.5).

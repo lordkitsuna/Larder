@@ -6,6 +6,7 @@ mod database_url;
 mod files;
 mod libraries;
 mod sessions;
+mod trash;
 mod tree;
 mod users;
 
@@ -19,6 +20,7 @@ pub use files::SubtreeEntry;
 pub use files::VersionChunk;
 pub use libraries::LibraryError;
 pub use libraries::LibraryRecord;
+pub use trash::TrashRecord;
 pub use tree::EntryRecord;
 pub use tree::OnConflict;
 pub use tree::TreeError;
