@@ -526,3 +526,18 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
   slow but within a request's time, and a background job needs the job
   runner that phase 6 brings for GC. Revisit there: folders of millions of
   entries would take tens of seconds.
+
+## D-022 Retention (2026-12-20)
+Decided with the user.
+- **Trash**: deleted entries can be restored for 30 days; then they leave
+  the history and their space is freed.
+- **File history**: old versions are kept for one year. The version before
+  the current one is always kept, however old. A library can be set to keep
+  everything ("unlimited"). The setting is per library.
+- **Snapshots** follow the same rule: a library can be browsed and restored
+  as it was at any change within the kept period.
+- **Why not unlimited by default**: most history is never used. Documents
+  under 1 MiB are one chunk, so each version is a full copy (zstd from step
+  6.4 makes text versions small, but Office files are zips and don't
+  shrink). Large files only store changed chunks, so their versions are
+  cheap anyway.

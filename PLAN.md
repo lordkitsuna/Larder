@@ -89,9 +89,34 @@ move, copy, delete); "New File" (an empty file); deleting large folders in the
 background (D-015 follow-up) if measurements need it.
 
 ## Phase 6: History
-Trash with restore; file history with download/restore of old versions; library
-snapshots and restore; retention settings; GC sweep job (D-005). The job
-runner also takes over deletes of very large folders (D-021).
+Retention rules: D-022.
+
+### 6.1 Trash
+A library's Trash page lists what was deleted (each delete's top entries,
+with when and by whom), and restores an entry with everything that was
+deleted with it, to its old folder or to the root if that folder is gone,
+with a numbered name if its own is taken.
+
+### 6.2 File history
+A file's versions with time, author and size; download any of them, and
+restore one as a new current version.
+
+### 6.3 Library snapshots
+A library's list of changes; browse the library as it was after any change,
+download from it, restore an entry from it, or restore the whole library to
+it (one new change).
+
+### 6.4 Chunk compression
+zstd per chunk, kept only when it saves enough space; a header flag in the
+chunk file (D-012), so old chunks stay readable. Measure that uploads and
+downloads keep their speed, and the saving on text.
+
+### 6.5 Retention, jobs and GC
+A background job runner in the server. Jobs: trash purge after 30 days,
+history pruning by the D-022 rules, the GC sweep of unreferenced versions
+and chunks (D-005; versions are shared by copies, D-020), and deletes of
+very large folders (D-021). Library settings for history (one year or
+unlimited), showing how much space history takes.
 
 ## Phase 7: Previews
 Image/text/Markdown/PDF/audio/video viewers; thumbnails generated on demand and

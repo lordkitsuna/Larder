@@ -19,10 +19,5 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-021.
 
 ## Next
-Phase 6, history (PLAN.md "Phase 6"), committed to `main`. Split it into
-steps first and write them into PLAN.md: the trash with restore, file
-history (download and restore old versions), library snapshots and restore,
-retention settings, and the background job runner with the GC sweep (D-005).
-GC must count every entry and history row that references a version, since
-copies share versions (D-020). The job runner also takes deletes of very
-large folders (D-021).
+Step 6.1, the trash (PLAN.md "6.1"), committed to `main`. Retention rules are
+in D-022; purging comes in 6.5.
