@@ -11,10 +11,15 @@ use axum::extract::FromRequestParts;
 use axum::extract::Path;
 use axum::extract::Query;
 use axum::extract::State;
+use std::sync::Arc;
+
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use axum::http::header;
 use axum::http::request::Parts;
 use axum::response::IntoResponse;
 use axum::response::Response;
+use axum::routing::get;
 use axum::routing::post;
 use axum::routing::put;
 use larder_core::EntryPath;
@@ -28,6 +33,11 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::app_state::AppState;
+use crate::download_headers::RangeRequest;
+use crate::download_headers::content_disposition;
+use crate::download_headers::none_match;
+use crate::download_headers::parse_range;
+use crate::download_headers::range_allowed;
 
 /// The API routes, to be nested under `/api/v1`.
 pub fn routes() -> Router<AppState> {
@@ -44,6 +54,8 @@ pub fn routes() -> Router<AppState> {
             post(commit_file).layer(DefaultBodyLimit::max(32 << 20)),
         )
         .route("/libraries/{library}/folders", post(ensure_folder))
+        .route("/libraries/{library}/download", get(download))
+        .route("/libraries/{library}/zip", get(download_zip))
         // Streamed without a size limit (quotas come in phase 11).
         .route(
             "/libraries/{library}/upload",
@@ -264,4 +276,139 @@ async fn upload_stream(
     )
     .await?;
     Ok(Json(committed.into()))
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadQuery {
+    path: String,
+}
+
+/// `GET /libraries/{library}/download?path=/a/b.txt`: the file's bytes, with
+/// `Range`, `If-None-Match` and `If-Range` support (D-019).
+async fn download(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<DownloadQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let file = larder_service::file_download(
+        &state.services.database,
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+    )
+    .await?;
+    let etag = format!("\"{}\"", ChunkId::from_bytes(file.content_hash));
+    let header = |name: header::HeaderName| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let modified = std::time::UNIX_EPOCH
+        + std::time::Duration::from_secs(u64::try_from(file.changed_at).unwrap_or_default());
+    let response = Response::builder()
+        .header(header::ETAG, &etag)
+        .header(header::LAST_MODIFIED, httpdate::fmt_http_date(modified))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, no-cache")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if none_match(header(header::IF_NONE_MATCH).as_deref(), &etag) {
+        return Ok(finish(
+            response.status(StatusCode::NOT_MODIFIED),
+            Body::empty(),
+        ));
+    }
+    let range = if range_allowed(header(header::IF_RANGE).as_deref(), &etag) {
+        parse_range(header(header::RANGE).as_deref(), file.size)
+    } else {
+        RangeRequest::Full
+    };
+    let (response, range) = match range {
+        RangeRequest::Full => (response.status(StatusCode::OK), 0..file.size),
+        RangeRequest::Partial(range) => (
+            response.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", range.start, range.end - 1, file.size),
+            ),
+            range,
+        ),
+        RangeRequest::Unsatisfiable => {
+            return Ok(finish(
+                response
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{}", file.size)),
+                Body::empty(),
+            ));
+        }
+    };
+    let body =
+        Body::from_stream(file.stream(Arc::clone(state.services.chunks.store()), range.clone()));
+    Ok(finish(
+        response
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_DISPOSITION, content_disposition(&file.name))
+            .header(header::CONTENT_LENGTH, range.end - range.start),
+        body,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct ZipQuery {
+    /// The folder.
+    path: String,
+    /// Entries of the folder to include, `/`-separated (names never contain
+    /// `/`); empty for everything in it.
+    #[serde(default)]
+    names: String,
+}
+
+/// `GET /libraries/{library}/zip?path=/a&names=x/y`: a zip of the folder's
+/// contents (or of the named entries in it), streamed while it is written.
+async fn download_zip(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<ZipQuery>,
+) -> Result<Response, ApiError> {
+    let names = query
+        .names
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            name.parse()
+                .map_err(|error| ApiError::from(FilesError::InvalidName(error)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let zip = larder_service::zip_download(
+        &state.services.database,
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        &names,
+    )
+    .await?;
+    let disposition = content_disposition(&zip.name);
+    let body = Body::from_stream(zip.stream(
+        state.services.database.clone(),
+        Arc::clone(state.services.chunks.store()),
+    ));
+    Ok(finish(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/zip")
+            .header(header::CONTENT_DISPOSITION, disposition)
+            .header(header::CACHE_CONTROL, "private, no-cache")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        body,
+    ))
+}
+
+/// Builds a response whose headers are all valid by construction.
+fn finish(builder: axum::http::response::Builder, body: Body) -> Response {
+    builder.body(body).unwrap_or_else(|error| {
+        tracing::error!("cannot build a download response: {error}");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })
 }

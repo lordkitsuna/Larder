@@ -79,14 +79,35 @@ pub fn folder_href(library_id: &str, path: &str) -> String {
         return format!("/library/{library_id}");
     }
     let mut href = format!("/library/{library_id}?p=");
-    for byte in path.bytes() {
+    push_query_value(&mut href, path);
+    href
+}
+
+/// Link that downloads the file at `path` (D-019).
+pub fn download_href(library_id: &str, path: &str) -> String {
+    let mut href = format!("/api/v1/libraries/{library_id}/download?path=");
+    push_query_value(&mut href, path);
+    href
+}
+
+/// Link that downloads the entry `name` of the folder `parent` as a zip.
+pub fn zip_href(library_id: &str, parent: &str, name: &str) -> String {
+    let mut href = format!("/api/v1/libraries/{library_id}/zip?path=");
+    push_query_value(&mut href, parent);
+    href.push_str("&names=");
+    push_query_value(&mut href, name);
+    href
+}
+
+/// Percent-encodes everything but unreserved characters and `/`.
+fn push_query_value(href: &mut String, value: &str) {
+    for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
             href.push(char::from(byte));
         } else {
             write!(href, "%{byte:02X}").expect("writing to a String cannot fail");
         }
     }
-    href
 }
 
 /// `parent` with `name` appended (`/` is the root).
@@ -117,6 +138,18 @@ mod tests {
             utc_date_time(951_782_400),
             "2000-02-29 00:00 UTC",
             "leap day"
+        );
+    }
+
+    #[test]
+    fn download_links() {
+        assert_eq!(
+            download_href("L", "/a b/c&d.txt"),
+            "/api/v1/libraries/L/download?path=/a%20b/c%26d.txt"
+        );
+        assert_eq!(
+            zip_href("L", "/x", "100% done"),
+            "/api/v1/libraries/L/zip?path=/x&names=100%25%20done"
         );
     }
 

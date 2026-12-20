@@ -30,6 +30,19 @@ pub struct CommittedFile {
     pub replaced: bool,
 }
 
+/// One entry below the folders a zip download starts from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtreeEntry {
+    /// `/`-separated path starting with the starting entry's name.
+    pub path: String,
+    pub is_folder: bool,
+    /// Files only.
+    pub file_version_id: Option<i64>,
+    pub size: Option<i64>,
+    /// Seconds since 1970.
+    pub changed_at: i64,
+}
+
 /// A chunk of a file version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionChunk {
@@ -250,6 +263,67 @@ impl Database {
                     offset: row.chunk_offset,
                     chunk_id: row.chunk_id.try_into().ok()?,
                 })
+            })
+            .collect())
+    }
+
+    /// The BLAKE3 content hash of a file version (D-017).
+    ///
+    /// # Panics
+    /// If the column holds something other than 32 bytes, which its CHECK
+    /// constraint rules out.
+    pub async fn content_hash(&self, file_version_id: i64) -> Result<[u8; 32], DatabaseError> {
+        let hash = sqlx::query_scalar!(
+            "SELECT content_hash FROM file_versions WHERE id = $1",
+            file_version_id,
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(hash
+            .try_into()
+            .expect("the content_hash column is 32 bytes (CHECK)"))
+    }
+
+    /// The live entries `roots` and everything below them, parents before
+    /// their children.
+    pub async fn subtree(
+        &self,
+        library_id: LibraryId,
+        roots: &[NodeId],
+    ) -> Result<Vec<SubtreeEntry>, DatabaseError> {
+        let roots: Vec<i64> = roots.iter().map(|node| node.get()).collect();
+        let rows = sqlx::query!(
+            r#"WITH RECURSIVE tree AS (
+                   SELECT e.node_id, e.name AS path, e.is_folder, e.file_version_id, e.valid_from
+                   FROM entries e
+                   WHERE e.library_id = $1 AND e.node_id = ANY($2) AND e.parent_node_id IS NOT NULL
+                   UNION ALL
+                   SELECT c.node_id, t.path || '/' || c.name, c.is_folder, c.file_version_id,
+                          c.valid_from
+                   FROM tree t
+                   JOIN entries c ON c.library_id = $1 AND c.parent_node_id = t.node_id
+                   WHERE t.is_folder
+               )
+               SELECT t.path AS "path!", t.is_folder AS "is_folder!", t.file_version_id,
+                      v.size AS "size?",
+                      extract(epoch FROM ch.created_at)::bigint AS "changed_at!"
+               FROM tree t
+               JOIN library_changes ch ON ch.library_id = $1 AND ch.seq = t.valid_from
+               LEFT JOIN file_versions v ON v.id = t.file_version_id
+               ORDER BY t.path COLLATE "C""#,
+            library_id.get(),
+            &roots,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| SubtreeEntry {
+                path: row.path,
+                is_folder: row.is_folder,
+                file_version_id: row.file_version_id,
+                size: row.size,
+                changed_at: row.changed_at,
             })
             .collect())
     }

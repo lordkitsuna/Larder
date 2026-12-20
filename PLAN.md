@@ -72,11 +72,21 @@ Test listing of 10,000 entries against the target.
 Migration for file_versions, file_version_chunks and chunks (D-015), and the
 foreign key from entries.file_version_id.
 ### 4.2 Browser uploader: Web Worker in WASM, parallel chunk PUTs, resume, progress dialog, folder upload (done, D-018)
-### 4.3 Download: streaming, Range, folder/multi-select zip (streamed, no temp file)
+### 4.3 Download: streaming, Range, folder/multi-select zip (streamed, no temp file) (done, D-019)
 
 ## Phase 5: File operations
 mkdir, new file, rename, move, copy (metadata-only), delete, multi-select, conflict
 naming ("name (1).ext").
+### 5.1 Rename, move and copy
+Rename in place; move and copy of files and folders into another folder of the same
+library (D-003: a move is one row update, a copy is new entries that point at the
+same file versions, one statement for a whole folder); conflict naming
+"name (1).ext"; refusal to move a folder into itself; a move/copy dialog with a
+folder tree.
+### 5.2 Multi-select and batch actions
+Checkbox column and select-all; toolbar actions for the selection (download as zip,
+move, copy, delete); "New File" (an empty file); deleting large folders in the
+background (D-015 follow-up) if measurements need it.
 
 ## Phase 6: History
 Trash with restore; file history with download/restore of old versions; library

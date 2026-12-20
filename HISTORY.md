@@ -142,3 +142,24 @@ recreates the tree. Bugs found on the way:
 - A `beforeunload` listener outlived the frame.
 - The worker had a name clash and a use-after-free.
 Measured WASM chunk+hash speed in Chromium: 701 MiB/s.
+
+## 4.3 Download (2026-12-20)
+`FileDownload` streams a file's chunks in 4 MiB pieces read one ahead. A
+range is mapped onto the chunk list by binary search, so only the needed
+pieces are read. `ZipDownload` walks a subtree (one recursive query) and
+writes a stored, streaming zip on a blocking thread, through a bounded
+channel. The server has `/download` (Range, If-None-Match, If-Range, ETag,
+RFC 8187 file names) and `/zip?path=&names=`. In the UI, file names
+download, and rows and the details panel have Download actions (zip for
+folders). Tests:
+- unit tests for range parsing, conditions, dispositions, piece mapping and
+  zip times;
+- an HTTP test covering full, partial, suffix, 416, multi-range, If-Range,
+  304, HEAD and errors, with zips read back with the zip crate;
+- e2e: clicking a name downloads the file in Chromium without navigating,
+  the big file's bytes come back intact, and a folder gives `Trip.zip`.
+
+The e2e harness now also cleans up after a failed test, so no work folder
+or database is left behind. My failed runs had left 8 of each, now removed.
+Measured with a hot cache: downloads at 2.1 GiB/s and zips at 2.4 GiB/s,
+against 3.2 GiB/s for a plain read (D-019).

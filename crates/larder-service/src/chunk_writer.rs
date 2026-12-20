@@ -55,7 +55,7 @@ impl ChunkWriter {
     }
 
     /// The store, for reading.
-    pub fn store(&self) -> &ChunkStore {
+    pub fn store(&self) -> &Arc<ChunkStore> {
         &self.store
     }
 

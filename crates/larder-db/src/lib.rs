@@ -15,6 +15,7 @@ pub use database::MIGRATOR;
 pub use database_url::DatabaseUrl;
 pub use files::CommittedFile;
 pub use files::NewFileVersion;
+pub use files::SubtreeEntry;
 pub use files::VersionChunk;
 pub use libraries::LibraryError;
 pub use libraries::LibraryRecord;

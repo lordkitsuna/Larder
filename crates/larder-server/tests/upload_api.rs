@@ -81,6 +81,42 @@ async fn send(
     (status, String::from_utf8_lossy(&body).into_owned())
 }
 
+/// Sends a same-origin request with extra headers; returns the status, the
+/// response headers and the body.
+async fn fetch(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: &str,
+    extra: &[(header::HeaderName, &str)],
+) -> (StatusCode, header::HeaderMap, Vec<u8>) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "localhost")
+        .header(header::COOKIE, cookie);
+    for (name, value) in extra {
+        request = request.header(name, *value);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).expect("the request is valid"))
+        .await
+        .expect("the router is infallible");
+    let (parts, body) = response.into_parts();
+    let body = to_bytes(body, usize::MAX)
+        .await
+        .expect("the body can be read");
+    (parts.status, parts.headers, body.to_vec())
+}
+
+fn text(headers: &header::HeaderMap, name: header::HeaderName) -> &str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+}
+
 fn bytes(seed: &str, length: usize) -> Vec<u8> {
     let mut data = vec![0; length];
     blake3::Hasher::new()
@@ -298,4 +334,265 @@ async fn whole_files_can_be_streamed(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "unknown library");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn files_download_whole_in_ranges_and_as_zips(pool: PgPool) {
+    let (app, cookie, library, _store) = setup(pool).await;
+    let base = format!("/api/v1/libraries/{library}");
+    let data = bytes("download", 20 * 1024 * 1024);
+    let size = data.len();
+    let octets = "application/octet-stream";
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("{base}/upload?path=/Docs/big%20file.bin"),
+        &cookie,
+        octets,
+        data.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the folder does not exist yet: {body}"
+    );
+    send(
+        &app,
+        Method::POST,
+        &format!("{base}/folders"),
+        &cookie,
+        "application/json",
+        br#"{"path":"/Docs/Empty"}"#.to_vec(),
+    )
+    .await;
+    for (path, content) in [
+        ("/Docs/big%20file.bin", data.clone()),
+        ("/Docs/a.txt", b"hello".to_vec()),
+        ("/top.txt", Vec::new()),
+    ] {
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("{base}/upload?path={path}"),
+            &cookie,
+            octets,
+            content,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    }
+
+    let url = format!("{base}/download?path=/Docs/big%20file.bin");
+    let (status, headers, body) = fetch(&app, Method::GET, &url, &cookie, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body == data, "the whole file comes back");
+    assert_eq!(text(&headers, header::CONTENT_LENGTH), size.to_string());
+    assert_eq!(text(&headers, header::ACCEPT_RANGES), "bytes");
+    assert_eq!(
+        text(&headers, header::CONTENT_DISPOSITION),
+        "attachment; filename=\"big file.bin\"; filename*=UTF-8''big%20file.bin"
+    );
+    let etag = text(&headers, header::ETAG).to_owned();
+    assert_eq!(etag.len(), 66, "a quoted BLAKE3 hash: {etag}");
+
+    let mib = 1024 * 1024;
+    for (range, expected) in [
+        ("bytes=1000-5000", 1000..5001),
+        // Across several chunk boundaries.
+        (
+            &*format!("bytes={}-{}", 3 * mib + 7, 17 * mib),
+            3 * mib + 7..17 * mib + 1,
+        ),
+        ("bytes=-10", size - 10..size),
+        (&*format!("bytes={}-", size - 1), size - 1..size),
+    ] {
+        let (status, headers, body) =
+            fetch(&app, Method::GET, &url, &cookie, &[(header::RANGE, range)]).await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{range}");
+        assert!(
+            body == data[expected.clone()],
+            "{range}: the requested bytes"
+        );
+        assert_eq!(
+            text(&headers, header::CONTENT_RANGE),
+            format!("bytes {}-{}/{size}", expected.start, expected.end - 1)
+        );
+        assert_eq!(
+            text(&headers, header::CONTENT_LENGTH),
+            expected.len().to_string()
+        );
+    }
+    let (status, headers, _) = fetch(
+        &app,
+        Method::GET,
+        &url,
+        &cookie,
+        &[(header::RANGE, &format!("bytes={size}-"))],
+    )
+    .await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        text(&headers, header::CONTENT_RANGE),
+        format!("bytes */{size}")
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &url,
+        &cookie,
+        &[(header::RANGE, "bytes=0-1,5-6")],
+    )
+    .await;
+    assert_eq!(
+        (status, body.len()),
+        (StatusCode::OK, size),
+        "several ranges: the whole file"
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &url,
+        &cookie,
+        &[
+            (header::RANGE, "bytes=0-1"),
+            (header::IF_RANGE, "\"stale\""),
+        ],
+    )
+    .await;
+    assert_eq!(
+        (status, body.len()),
+        (StatusCode::OK, size),
+        "changed since: the whole file"
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &url,
+        &cookie,
+        &[(header::RANGE, "bytes=0-1"), (header::IF_RANGE, &etag)],
+    )
+    .await;
+    assert_eq!(
+        (status, body.len()),
+        (StatusCode::PARTIAL_CONTENT, 2),
+        "unchanged: the range"
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &url,
+        &cookie,
+        &[(header::IF_NONE_MATCH, &etag)],
+    )
+    .await;
+    assert_eq!((status, body.len()), (StatusCode::NOT_MODIFIED, 0));
+    let (status, headers, body) = fetch(&app, Method::HEAD, &url, &cookie, &[]).await;
+    assert_eq!(
+        (status, body.len()),
+        (StatusCode::OK, 0),
+        "HEAD has no body"
+    );
+    assert_eq!(text(&headers, header::CONTENT_LENGTH), size.to_string());
+
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/download?path=/top.txt"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!((status, body.len()), (StatusCode::OK, 0), "an empty file");
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/download?path=/Docs"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "a folder is downloaded as a zip"
+    );
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/download?path=/missing"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = fetch(&app, Method::GET, &url, "larder_session=forged", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The whole library, then one folder of it.
+    let (status, headers, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/zip?path=/"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(text(&headers, header::CONTENT_TYPE), "application/zip");
+    assert!(text(&headers, header::CONTENT_DISPOSITION).contains("filename=\"Files.zip\""));
+    let entries = unzip(&body);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Docs/",
+            "Docs/Empty/",
+            "Docs/a.txt",
+            "Docs/big file.bin",
+            "top.txt"
+        ]
+    );
+    assert!(entries[3].1 == data, "the big file is intact");
+    assert_eq!(entries[2].1, b"hello");
+    let (status, headers, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/zip?path=/Docs&names=a.txt/Empty"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&headers, header::CONTENT_DISPOSITION).contains("filename=\"Docs.zip\""));
+    let names: Vec<String> = unzip(&body).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["Empty/", "a.txt"]);
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/zip?path=/Docs&names=nope"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The names and contents of a zip's entries, in order.
+fn unzip(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(data)).expect("a valid zip");
+    (0..archive.len())
+        .map(|index| {
+            let mut entry = archive.by_index(index).expect("the entry can be read");
+            let mut content = Vec::new();
+            entry
+                .read_to_end(&mut content)
+                .expect("the entry's CRC matches");
+            let name = entry.name().expect("the entry name is UTF-8").into_owned();
+            (name, content)
+        })
+        .collect()
 }

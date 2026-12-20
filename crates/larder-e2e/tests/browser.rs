@@ -49,6 +49,55 @@ struct Harness {
     handler_task: tokio::task::JoinHandle<()>,
     page: Page,
     problems: mpsc::UnboundedReceiver<String>,
+    /// Last, so it runs after the browser and server are dropped (killed).
+    cleanup: Cleanup,
+}
+
+/// Removes a failed test's work directory and database: a panic skips
+/// [`Harness::finish`]. Disarmed when `finish` has cleaned up itself.
+struct Cleanup {
+    armed: bool,
+    work_dir: PathBuf,
+    admin_url: String,
+    database: String,
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        // Chromium was just killed; its helper processes may still write a
+        // last file or two, so remove again until the folder stays gone.
+        for _ in 0..15 {
+            let _ = std::fs::remove_dir_all(&self.work_dir);
+            std::thread::sleep(Duration::from_millis(200));
+            if !self.work_dir.exists() {
+                break;
+            }
+        }
+        // A thread of its own: this may run inside the test's runtime.
+        let (admin_url, name) = (self.admin_url.clone(), self.database.clone());
+        let dropped = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the cleanup");
+            runtime.block_on(async {
+                let mut connection = PgConnection::connect(&admin_url).await.ok()?;
+                sqlx::raw_sql(AssertSqlSafe(format!(
+                    "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+                )))
+                .execute(&mut connection)
+                .await
+                .ok()
+            })
+        })
+        .join();
+        if !matches!(dropped, Ok(Some(_))) {
+            eprintln!("could not drop the test database {}", self.database);
+        }
+    }
 }
 
 impl Harness {
@@ -73,6 +122,12 @@ impl Harness {
         let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
         let page = browser.new_page("about:blank").await.expect("a page opens");
         let problems = collect_problems(&page).await;
+        let cleanup = Cleanup {
+            armed: true,
+            work_dir: work_dir.clone(),
+            admin_url: database.admin_url.clone(),
+            database: database.name.clone(),
+        };
         Self {
             work_dir,
             database,
@@ -82,6 +137,7 @@ impl Harness {
             handler_task,
             page,
             problems,
+            cleanup,
         }
     }
 
@@ -96,6 +152,25 @@ impl Harness {
         fill_login(&self.page, "alice", "correct horse").await;
         wait_until(&self.page, "location.pathname === '/'").await;
         wait_until(&self.page, "document.body.hasAttribute('data-hydrated')").await;
+    }
+
+    /// Lets the page download into a fresh folder in the work directory.
+    async fn allow_downloads(&self) -> PathBuf {
+        use chromiumoxide::cdp::browser_protocol::browser::SetDownloadBehaviorBehavior;
+        use chromiumoxide::cdp::browser_protocol::browser::SetDownloadBehaviorParams;
+        let folder = self.work_dir.join("downloads");
+        std::fs::create_dir_all(&folder).expect("the download folder can be created");
+        self.page
+            .execute(
+                SetDownloadBehaviorParams::builder()
+                    .behavior(SetDownloadBehaviorBehavior::Allow)
+                    .download_path(folder.to_string_lossy())
+                    .build()
+                    .expect("the parameters are complete"),
+            )
+            .await
+            .expect("Chromium accepts the download folder");
+        folder
     }
 
     /// The chunk ids (hex) of the file named `name`, in order.
@@ -126,6 +201,7 @@ impl Harness {
         self.handler_task.abort();
         std::fs::remove_dir_all(&self.work_dir).expect("the test's work directory can be removed");
         self.database.drop().await;
+        self.cleanup.armed = false;
     }
 }
 
@@ -353,6 +429,43 @@ async fn upload_files_and_folders() {
     assert!(expected.len() > 2, "the test file spans several chunks");
     assert_eq!(harness.chunks_of("big.bin").await, expected);
 
+    // Clicking a file's name downloads it; the page stays where it is.
+    let downloads = harness.allow_downloads().await;
+    let folder_url: String = page
+        .evaluate("location.href")
+        .await
+        .expect("the location can be read")
+        .into_value()
+        .expect("a string");
+    click_text(page, "a.item-name", "notes.txt").await;
+    let saved = wait_for_file(&downloads.join("notes.txt")).await;
+    assert_eq!(saved, b"hello larder\n");
+    let still_here: String = page
+        .evaluate("location.href")
+        .await
+        .expect("the location can be read")
+        .into_value()
+        .expect("a string");
+    assert_eq!(still_here, folder_url, "downloading does not navigate");
+    // The big file's link gives back exactly what was uploaded.
+    let check: String = page
+        .evaluate(format!(
+            "(async () => {{
+                const link = [...document.querySelectorAll('a.item-name')]
+                    .find(link => link.textContent.trim() === 'big.bin');
+                const got = new Uint8Array(await (await fetch(link.href)).arrayBuffer());
+                const want = pattern(1, {BIG});
+                if (got.length !== want.length) return 'length ' + got.length;
+                for (let i = 0; i < got.length; i++) if (got[i] !== want[i]) return 'byte ' + i;
+                return 'same';
+            }})()"
+        ))
+        .await
+        .expect("the download runs")
+        .into_value()
+        .expect("a string");
+    assert_eq!(check, "same");
+
     // The same bytes again, dropped on the folder: nothing needs sending.
     page.evaluate(format!("drop([new File([pattern(1, {BIG})], 'copy.bin')])"))
         .await
@@ -383,6 +496,29 @@ async fn upload_files_and_folders() {
     wait_for_text(page, ".item-name", "b.txt").await;
     screenshot(page, "folder-uploaded").await;
 
+    // A folder's Download action gives a zip of it.
+    click_text(page, ".crumb", "Files").await;
+    wait_for_text(page, "a.item-name", "Trip").await;
+    let zip: String = page
+        .evaluate(
+            "(async () => {
+                const row = [...document.querySelectorAll('tr')]
+                    .find(row => row.querySelector('a.item-name')?.textContent.trim() === 'Trip');
+                const response = await fetch(row.querySelector('a.row-action').href);
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                return response.headers.get('content-type') + ' ' + bytes[0] + ' ' + bytes[1]
+                    + ' ' + response.headers.get('content-disposition');
+            })()",
+        )
+        .await
+        .expect("the zip downloads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(
+        zip, "application/zip 80 75 attachment; filename=\"Trip.zip\"; filename*=UTF-8''Trip.zip",
+        "a zip (PK) named after the folder"
+    );
+
     // Closing the finished panel.
     click(page, ".upload-header button[aria-label=Close]").await;
     wait_until(page, "document.querySelector('.upload-panel') === null").await;
@@ -410,6 +546,23 @@ async fn upload_files_and_folders() {
     eprintln!("WASM chunk+hash: {:.0} MiB/s", 256.0 / seconds);
 
     harness.finish().await;
+}
+
+/// The contents of `path` once a download has finished writing it.
+async fn wait_for_file(path: &Path) -> Vec<u8> {
+    let start = Instant::now();
+    loop {
+        // Chromium writes to a `.crdownload` file and renames it when done.
+        if let Ok(content) = std::fs::read(path) {
+            return content;
+        }
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "{} did not appear within {TIMEOUT:?}",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// Size of the multi-chunk test file: 40 MiB.

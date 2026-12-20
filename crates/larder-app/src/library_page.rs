@@ -12,11 +12,13 @@ use crate::files_api::DeleteEntry;
 use crate::files_api::EntryInfo;
 use crate::files_api::FolderListing;
 use crate::files_api::list_folder;
+use crate::format::download_href;
 use crate::format::folder_href;
 use crate::format::format_size;
 use crate::format::join_path;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
+use crate::format::zip_href;
 use crate::icons::FileIcon;
 use crate::icons::FolderIcon;
 use crate::libraries_page::ActionError;
@@ -235,6 +237,7 @@ fn FolderView(
     };
     let library_id = library.id;
     let row_path = path;
+    let (panel_library, panel_path) = (library_id.clone(), row_path.clone());
 
     view! {
         <Title text=title/>
@@ -277,20 +280,33 @@ fn FolderView(
                                         move || selected.get().as_deref() == Some(name.as_str())
                                     };
                                     let target = entry.clone();
-                                    let href = entry.is_folder
-                                        .then(|| folder_href(&library_id, &join_path(&row_path, &entry.name)));
+                                    let entry_path = join_path(&row_path, &entry.name);
+                                    let href = entry.is_folder.then(|| folder_href(&library_id, &entry_path));
+                                    let download = download_link(&library_id, &row_path, &entry);
+                                    let file_link = (!entry.is_folder).then(|| download.clone());
                                     view! {
                                         <tr class:selected=is_selected on:click=move |_| selected.set(Some(name.clone()))>
                                             <td class="icon-cell">
                                                 {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
                                             </td>
                                             <td>
-                                                {match href {
-                                                    Some(href) => view! { <a class="item-name" href=href>{entry.name.clone()}</a> }.into_any(),
-                                                    None => view! { <span class="item-name">{entry.name.clone()}</span> }.into_any(),
+                                                {match (href, file_link) {
+                                                    (Some(href), _) => view! { <a class="item-name" href=href>{entry.name.clone()}</a> }.into_any(),
+                                                    (None, Some(link)) => view! {
+                                                        <a class="item-name" href=link download rel="external"
+                                                            on:click=|event| event.stop_propagation()>
+                                                            {entry.name.clone()}
+                                                        </a>
+                                                    }.into_any(),
+                                                    (None, None) => view! { <span class="item-name">{entry.name.clone()}</span> }.into_any(),
                                                 }}
                                             </td>
                                             <td class="actions-cell">
+                                                <a class="row-action" href=download download rel="external"
+                                                    title=if entry.is_folder { "Download as zip" } else { "Download" }
+                                                    on:click=|event| event.stop_propagation()>
+                                                    "Download"
+                                                </a>
                                                 <button type="button" class="row-action" title="Delete"
                                                     on:click=move |event| {
                                                         event.stop_propagation();
@@ -312,6 +328,7 @@ fn FolderView(
                     {move || {
                         let name = selected.get()?;
                         let entry = entries.with_value(|list| list.iter().find(|entry| entry.name == name).cloned())?;
+                        let download = download_link(&panel_library, &panel_path, &entry);
                         Some(view! {
                             <aside class="details-panel" aria-label="Details">
                                 <div class="details-header">
@@ -331,6 +348,7 @@ fn FolderView(
                                     <dd>{utc_date_time(entry.changed_at)}</dd>
                                 </dl>
                                 <div class="details-actions">
+                                    <a class="button subtle" href=download download rel="external">"Download"</a>
                                     <button type="button" class="button subtle"
                                         on:click=move |_| open(Dialog::Delete(entry.clone()))>
                                         "Delete"
@@ -343,6 +361,16 @@ fn FolderView(
             }
             .into_any()
         }}
+    }
+}
+
+/// Where an entry of the folder `parent` downloads from: the file itself, or
+/// a zip of the folder.
+fn download_link(library_id: &str, parent: &str, entry: &EntryInfo) -> String {
+    if entry.is_folder {
+        zip_href(library_id, parent, &entry.name)
+    } else {
+        download_href(library_id, &join_path(parent, &entry.name))
     }
 }
 

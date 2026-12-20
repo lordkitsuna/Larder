@@ -718,3 +718,14 @@ tr.selected .row-action,
   font: inherit;
   cursor: pointer;
 }
+
+/* Download links that look like the buttons next to them. */
+a.row-action,
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.button.subtle:hover {
+  text-decoration: none;
+}

@@ -424,3 +424,52 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
 - **Measured**: chunking and hashing in Chromium's WASM runs at 701 MiB/s on
   this machine, far above the 200 MB/s target, so one worker thread is
   enough. No SIMD build needed for now.
+
+## D-019 Downloads (2026-12-20)
+- **`GET /api/v1/libraries/{id}/download?path=`** streams the file's chunks in
+  order. Reads go through `spawn_blocking` in pieces of at most 4 MiB, one
+  piece ahead, so a download holds about 8 MiB whatever the file's size. A
+  range is mapped onto the chunk list by binary search on
+  `file_version_chunks.chunk_offset`; only the overlapping pieces are read.
+- **Headers**:
+  - `ETag` is the quoted BLAKE3 content hash: strong, and equal for equal
+    content.
+  - `Last-Modified` is the change that last wrote the entry.
+  - `Accept-Ranges: bytes`, `Cache-Control: private, no-cache` and
+    `X-Content-Type-Options: nosniff`.
+  - `Content-Type` is `application/octet-stream` with
+    `Content-Disposition: attachment`, with an ASCII fallback in `filename`
+    and the exact name in `filename*` (RFC 8187). Inline types come with the
+    previews in phase 7.
+- **Ranges**: one byte range (`a-b`, `a-`, `-n`) gets 206 with
+  `Content-Range`. A start at or past the end gets 416 with `bytes */size`.
+  Several ranges, malformed ranges and other units get 200 with the whole
+  file, as RFC 9110 allows; this avoids multipart/byteranges.
+  `If-None-Match` gives 304. `If-Range` honours the range only on a strong
+  ETag match: a date is ignored, because a file can change twice within a
+  second.
+- **`GET .../zip?path=/folder&names=a/b`**: the folder's contents, or the named
+  entries in it (names never contain `/`, so the list needs no other
+  escaping). One recursive query (`Database::subtree`) lists everything below,
+  parents first. The `zip` crate (9.10, default features off) runs in stream
+  mode on a blocking thread: entries are stored, not compressed, and each has
+  a data descriptor, with zip64 for entries from 4 GiB. Output goes through a
+  channel of 4 × 1 MiB pieces, so memory stays bounded and the thread stops
+  when the client disconnects. Empty folders are directory entries. Times are
+  UTC (zip has no time zone). The zip is named after the single named entry,
+  the folder, or the library at the root. No temporary file is used and no
+  Content-Length is sent.
+- **UI**: a file's name downloads it (`<a download rel="external">`, so the
+  router leaves it alone). Rows and the details panel have a Download action;
+  for folders it gives the zip.
+- **Measured** (1 GiB of random data through the release server with curl, page
+  cache hot):
+  - one download: 2.1 GiB/s;
+  - zip: 2.4 GiB/s;
+  - a plain `cat` of the same chunk files: 3.2 GiB/s.
+
+  So a download reaches 67 % of a plain read with the cache hot. The target in
+  ARCHITECTURE.md (80 % of a plain cold read) needs the page cache dropped,
+  which needs root, so that measurement is part of the phase 12 benchmarks.
+  `unzip -t` accepts the zip. Chunk contents are not re-hashed on download;
+  bit rot is the job of a scrub, planned with GC.

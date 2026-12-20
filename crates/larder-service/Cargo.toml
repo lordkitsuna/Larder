@@ -21,6 +21,7 @@ larder-core.workspace = true
 larder-db.workspace = true
 larder-store.workspace = true
 thiserror.workspace = true
+zip.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 

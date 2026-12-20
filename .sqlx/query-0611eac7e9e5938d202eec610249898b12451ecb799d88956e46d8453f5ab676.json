@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE tree AS (\n                   SELECT e.node_id, e.name AS path, e.is_folder, e.file_version_id, e.valid_from\n                   FROM entries e\n                   WHERE e.library_id = $1 AND e.node_id = ANY($2) AND e.parent_node_id IS NOT NULL\n                   UNION ALL\n                   SELECT c.node_id, t.path || '/' || c.name, c.is_folder, c.file_version_id,\n                          c.valid_from\n                   FROM tree t\n                   JOIN entries c ON c.library_id = $1 AND c.parent_node_id = t.node_id\n                   WHERE t.is_folder\n               )\n               SELECT t.path AS \"path!\", t.is_folder AS \"is_folder!\", t.file_version_id,\n                      v.size AS \"size?\",\n                      extract(epoch FROM ch.created_at)::bigint AS \"changed_at!\"\n               FROM tree t\n               JOIN library_changes ch ON ch.library_id = $1 AND ch.seq = t.valid_from\n               LEFT JOIN file_versions v ON v.id = t.file_version_id\n               ORDER BY t.path COLLATE \"C\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_folder!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "file_version_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "size?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_versions",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "changed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "0611eac7e9e5938d202eec610249898b12451ecb799d88956e46d8453f5ab676"
+}

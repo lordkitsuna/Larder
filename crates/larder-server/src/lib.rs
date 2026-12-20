@@ -6,6 +6,7 @@ mod app_state;
 mod assets;
 mod cli;
 mod config;
+mod download_headers;
 mod health;
 mod origin_check;
 mod router;
