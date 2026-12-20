@@ -13,6 +13,7 @@ mod login_page;
 mod modal;
 mod settings_page;
 mod shell;
+mod uploads;
 mod user_info;
 
 pub use app::App;

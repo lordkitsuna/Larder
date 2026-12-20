@@ -38,7 +38,12 @@ pub fn routes() -> Router<AppState> {
             // The largest chunk plus room for nothing else.
             put(upload_chunk).layer(DefaultBodyLimit::max(larder_service::max_chunk_size())),
         )
-        .route("/libraries/{library}/files", post(commit_file))
+        // A commit lists every chunk: 32 MiB is enough for a 2 TiB file.
+        .route(
+            "/libraries/{library}/files",
+            post(commit_file).layer(DefaultBodyLimit::max(32 << 20)),
+        )
+        .route("/libraries/{library}/folders", post(ensure_folder))
         // Streamed without a size limit (quotas come in phase 11).
         .route(
             "/libraries/{library}/upload",
@@ -210,6 +215,29 @@ async fn commit_file(
     )
     .await?;
     Ok(Json(committed.into()))
+}
+
+#[derive(Debug, Deserialize)]
+struct FolderRequest {
+    path: String,
+}
+
+/// `POST /libraries/{library}/folders` `{"path": "/a/b"}`: creates the folder
+/// and any missing folders above it; an existing folder is fine.
+async fn ensure_folder(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Json(request): Json<FolderRequest>,
+) -> Result<StatusCode, ApiError> {
+    larder_service::ensure_folder(
+        &state.services.database,
+        &user,
+        library_id(&library)?,
+        &entry_path(&request.path)?,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

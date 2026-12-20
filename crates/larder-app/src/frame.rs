@@ -6,12 +6,23 @@ use leptos_router::components::Outlet;
 
 use crate::auth::LogOut;
 use crate::auth::current_user;
+use crate::uploads::UploadPanel;
+use crate::uploads::Uploads;
 use crate::user_info::UserInfo;
 
 /// Top bar with the user menu, side navigation, and the routed page.
 #[component]
 pub fn Frame() -> impl IntoView {
     let user = Resource::new(|| (), |()| current_user());
+    let uploads = Uploads::new();
+    provide_context(uploads);
+    // Leaving the page would end the uploads: let the browser ask first.
+    let listener = window_event_listener(leptos::ev::beforeunload, move |event| {
+        if uploads.is_busy() {
+            event.prevent_default();
+        }
+    });
+    on_cleanup(move || listener.remove());
 
     view! {
         <div class="frame">
@@ -34,6 +45,7 @@ pub fn Frame() -> impl IntoView {
             <main class="main-pane">
                 <Outlet/>
             </main>
+            <UploadPanel/>
         </div>
     }
 }

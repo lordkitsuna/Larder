@@ -123,3 +123,22 @@ uploads: overlapping chunking with writes doubled tmpfs throughput to
 The step was interrupted by a failing SATA SSD in the bcachefs volume (ATA
 write timeouts and link resets that froze the dev database). The owner fixed
 the disk and rebooted; the database came back intact.
+
+## 4.2 Browser uploader (2026-12-20)
+The upload worker (`public/upload-worker.js`) loads the page's WASM bundle
+and uses its new `UploadChunker` export. It asks which chunks are needed in
+batches of 16, PUTs the needed ones (4 in flight, sent straight from
+`File.slice`), retries network failures and 5xx, and commits each file. The
+`Uploads` queue lives in the frame and has an upload panel with overall and
+per-file progress, cancel, retry and close. The folder toolbar has an Upload
+menu (files, or a folder via `webkitdirectory`). Drag and drop walks dropped
+folder trees. A new `/api/v1/.../folders` endpoint creates missing folders
+(`mkdir -p`). The e2e test uploads a small and a 40 MiB file and checks that
+the chunk ids in the database match native chunking of the same bytes. It
+also checks that a dropped copy sends 0 bytes and that a folder upload
+recreates the tree. Bugs found on the way:
+- `StoredValue::new_local` panicked during server rendering (thread-bound
+  drop). Browser state moved to a `thread_local`.
+- A `beforeunload` listener outlived the frame.
+- The worker had a name clash and a use-after-free.
+Measured WASM chunk+hash speed in Chromium: 701 MiB/s.

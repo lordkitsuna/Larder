@@ -98,6 +98,22 @@ impl Harness {
         wait_until(&self.page, "document.body.hasAttribute('data-hydrated')").await;
     }
 
+    /// The chunk ids (hex) of the file named `name`, in order.
+    async fn chunks_of(&self, name: &str) -> Vec<String> {
+        let mut connection = PgConnection::connect(&self.database.url)
+            .await
+            .expect("the test database accepts connections");
+        sqlx::query_scalar(
+            "SELECT encode(c.chunk_id, 'hex') FROM entries e
+             JOIN file_version_chunks c ON c.file_version_id = e.file_version_id
+             WHERE e.name = $1 ORDER BY c.chunk_offset",
+        )
+        .bind(name)
+        .fetch_all(&mut connection)
+        .await
+        .expect("the chunk list can be read")
+    }
+
     /// Checks that the browser reported no problems, then cleans up.
     async fn finish(mut self) {
         // Late console messages (e.g. a failed request) arrive asynchronously.
@@ -288,6 +304,160 @@ async fn manage_libraries_and_folders() {
 }
 
 /// JavaScript string literal for `text`.
+#[tokio::test]
+async fn upload_files_and_folders() {
+    let harness = Harness::start("uploads").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+
+    // Two files through "Upload Files": a tiny one and one of several chunks.
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [
+            new File(['hello larder\\n'], 'notes.txt'),
+            new File([pattern(1, {BIG})], 'big.bin'),
+        ])"
+    ))
+    .await
+    .expect("the files are picked");
+    wait_for_text(page, ".upload-header h2", "2 uploaded").await;
+    wait_for_text(page, ".item-name", "big.bin").await;
+    let sizes = texts(page, "td.size-cell").await;
+    assert_eq!(
+        sizes,
+        ["40.0 MiB", "13 B"],
+        "sizes of big.bin and notes.txt"
+    );
+    screenshot(page, "uploaded").await;
+
+    // The browser cut and hashed exactly like the server would.
+    let mut expected = Vec::new();
+    let mut chunker = larder_chunk::Chunker::new(larder_chunk::ChunkParams::default());
+    let collect = |chunk: larder_chunk::ChunkRef<'_>| {
+        expected.push(chunk.id.to_string());
+        Ok::<(), std::convert::Infallible>(())
+    };
+    let Ok(()) = chunker.push(&pattern(1, BIG), collect);
+    let Ok(()) = chunker.finish(|chunk| {
+        expected.push(chunk.id.to_string());
+        Ok::<(), std::convert::Infallible>(())
+    });
+    assert!(expected.len() > 2, "the test file spans several chunks");
+    assert_eq!(harness.chunks_of("big.bin").await, expected);
+
+    // The same bytes again, dropped on the folder: nothing needs sending.
+    page.evaluate(format!("drop([new File([pattern(1, {BIG})], 'copy.bin')])"))
+        .await
+        .expect("the file is dropped");
+    wait_for_text(page, ".upload-header h2", "3 uploaded").await;
+    let sent: String = page
+        .evaluate("[...document.querySelectorAll('.upload-row')].find(row => row.textContent.includes('copy.bin')).querySelector('.upload-done').title")
+        .await
+        .expect("the row can be read")
+        .into_value()
+        .expect("the title is a string");
+    assert_eq!(sent, "0 B sent", "a copy of stored content sends no chunks");
+
+    // "Upload Folder": the folder's structure is recreated.
+    page.evaluate(
+        "pick('.upload-menu input:not([multiple])', [
+            inFolder(new File(['a'], 'a.txt'), 'Trip/day 1/a.txt'),
+            inFolder(new File(['bb'], 'b.txt'), 'Trip/b.txt'),
+        ])",
+    )
+    .await
+    .expect("the folder is picked");
+    wait_for_text(page, ".upload-header h2", "5 uploaded").await;
+    wait_for_text(page, "a.item-name", "Trip").await;
+    click_text(page, "a.item-name", "Trip").await;
+    wait_for_text(page, ".crumb.current", "Trip").await;
+    wait_for_text(page, "a.item-name", "day 1").await;
+    wait_for_text(page, ".item-name", "b.txt").await;
+    screenshot(page, "folder-uploaded").await;
+
+    // Closing the finished panel.
+    click(page, ".upload-header button[aria-label=Close]").await;
+    wait_until(page, "document.querySelector('.upload-panel') === null").await;
+
+    // Speed of chunking and hashing in the page's WASM, for the record.
+    let seconds: f64 = page
+        .evaluate(
+            "(async () => {
+                const wasm = await import('/pkg/larder.js');
+                const data = pattern(7, 256 << 20);
+                const chunker = new wasm.UploadChunker();
+                const start = performance.now();
+                for (let at = 0; at < data.length; at += 8 << 20) {
+                    chunker.push(data.subarray(at, at + (8 << 20)));
+                }
+                chunker.finish();
+                chunker.free();
+                return (performance.now() - start) / 1000;
+            })()",
+        )
+        .await
+        .expect("the measurement runs")
+        .into_value()
+        .expect("a number of seconds");
+    eprintln!("WASM chunk+hash: {:.0} MiB/s", 256.0 / seconds);
+
+    harness.finish().await;
+}
+
+/// Size of the multi-chunk test file: 40 MiB.
+const BIG: usize = 40 << 20;
+
+/// Page helpers for the upload test: deterministic bytes (the same as
+/// [`pattern`]), picking files in an input and dropping them on the folder.
+const UPLOAD_HELPERS: &str = r"
+window.pattern = (seed, length) => {
+    const bytes = new Uint8Array(length);
+    let x = seed;
+    for (let i = 0; i < length; i += 4) {
+        x ^= x << 13; x ^= x >>> 17; x ^= x << 5; x >>>= 0;
+        bytes[i] = x & 255; bytes[i + 1] = (x >>> 8) & 255;
+        bytes[i + 2] = (x >>> 16) & 255; bytes[i + 3] = x >>> 24;
+    }
+    return bytes;
+};
+window.inFolder = (file, path) =>
+    Object.defineProperty(file, 'webkitRelativePath', { value: path });
+window.pick = (selector, files) => {
+    const input = document.querySelector(selector);
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+window.drop = (files) => {
+    const transfer = new DataTransfer();
+    for (const file of files) transfer.items.add(file);
+    document.querySelector('.drop-zone').dispatchEvent(
+        new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+};
+true
+";
+
+/// Xorshift32 bytes, little-endian; `UPLOAD_HELPERS`' `pattern` in Rust.
+fn pattern(seed: u32, length: usize) -> Vec<u8> {
+    let mut x = seed;
+    let mut bytes = Vec::with_capacity(length + 4);
+    while bytes.len() < length {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        bytes.extend_from_slice(&x.to_le_bytes());
+    }
+    bytes.truncate(length);
+    bytes
+}
+
 fn js_string(text: &str) -> String {
     let mut literal = String::from("\"");
     for character in text.chars() {

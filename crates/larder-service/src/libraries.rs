@@ -163,6 +163,46 @@ pub async fn create_folder(
     Ok(())
 }
 
+/// Makes sure a folder exists at `path`, creating it and any missing folders
+/// above it (`mkdir -p`). Fails with `NotAFolder` if a file is in the way.
+pub async fn ensure_folder(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<(), FilesError> {
+    library(database, user, id).await?;
+    let names = path.names();
+    let mut parent = database
+        .resolve_path(id, &[])
+        .await?
+        .ok_or(FilesError::LibraryNotFound)?;
+    for depth in 1..=names.len() {
+        let existing = match database.resolve_path(id, &names[..depth]).await? {
+            Some(entry) => entry,
+            None => {
+                match database
+                    .create_folder(id, parent.node_id, &names[depth - 1], user.id)
+                    .await
+                {
+                    // Another upload created it meanwhile: fine.
+                    Ok(_) | Err(TreeError::NameTaken) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                database
+                    .resolve_path(id, &names[..depth])
+                    .await?
+                    .ok_or(FilesError::NotFound)?
+            }
+        };
+        if !existing.is_folder {
+            return Err(FilesError::NotAFolder);
+        }
+        parent = existing;
+    }
+    Ok(())
+}
+
 /// Deletes the file or folder at `path` with everything in it. Returns how many
 /// entries were removed.
 pub async fn delete_path(

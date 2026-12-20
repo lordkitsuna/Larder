@@ -387,3 +387,40 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
   far above the disk. Large writes stay an open item (D-013, target 80 %). A
   re-run on an idle machine comes first, then read-ahead, `fallocate` and
   io_uring.
+
+## D-018 Browser uploader (2026-12-20)
+- **One module Web Worker** (`crates/larder-app/public/upload-worker.js`,
+  served at `/upload-worker.js`) imports the page's own WASM bundle and uses
+  its `UploadChunker` export (larder-wasm, built on `larder-chunk`). There is
+  no second WASM build: cargo-leptos builds one bundle, and the worker never
+  calls `hydrate`. The network code is a small JS file because it is only
+  fetch calls; chunking and hashing, the part that must match the server,
+  are Rust.
+- **Per file**: read 8 MiB slices and chunk them; ask `/chunks/needed` for
+  every 16 chunks (about 64 MiB), so sending starts soon after hashing; PUT
+  the needed chunks, at most 4 in flight. Each PUT body is `File.slice()` of
+  the chunk's range, so the browser streams from disk and nothing is held in
+  memory. Chunks repeated within a file are sent once. The file is committed
+  when all PUTs are done. Files go one at a time, in order.
+- **Retries**: network failures and 5xx are retried up to 4 times with
+  backoff. A failed file can be retried from the panel. Retry asks
+  `/chunks/needed` again, so it resumes where it stopped.
+- **Folders**: `POST /api/v1/libraries/{id}/folders` `{"path"}` creates
+  missing folders, like `mkdir -p`; an existing folder is fine and a file in
+  the way is 400. Only the first file of each new folder asks for it. Dropped
+  empty folders become jobs of their own. "Upload Folder" uses `webkitdirectory`.
+  Drops walk `webkitGetAsEntry()` trees, falling back to plain files when the
+  browser offers no entries.
+- **The queue belongs to the frame** (context `Uploads`): uploads continue
+  while the user browses other folders and libraries. Folder views refetch
+  when files land, at most once a second plus once when the queue empties.
+  While anything is uploading, leaving the page asks first (`beforeunload`).
+  Browser-only state (the worker, kept messages) is in a `thread_local`, never
+  in reactive storage, so server rendering stays free of it.
+- **Cancel** ends the worker, which aborts its requests. A worker error fails
+  the files in flight and the next upload starts a new worker.
+- **Commits** may carry up to 32 MiB of JSON (chunk ids for files of about
+  2 TiB).
+- **Measured**: chunking and hashing in Chromium's WASM runs at 701 MiB/s on
+  this machine, far above the 200 MB/s target, so one worker thread is
+  enough. No SIMD build needed for now.

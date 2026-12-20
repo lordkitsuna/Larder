@@ -19,8 +19,10 @@ pub const LOGIN_PATH: &str = "/login";
 /// Pages and files anyone may fetch. Server functions (`/api/...`) check the
 /// user themselves; everything else needs a session.
 fn is_public(path: &str) -> bool {
-    matches!(path, LOGIN_PATH | "/healthz" | "/favicon.svg")
-        || path.starts_with("/pkg/")
+    matches!(
+        path,
+        LOGIN_PATH | "/healthz" | "/favicon.svg" | "/upload-worker.js"
+    ) || path.starts_with("/pkg/")
         || path.starts_with("/api/")
 }
 

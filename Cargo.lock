@@ -1587,6 +1587,7 @@ name = "larder-app"
 version = "0.1.0"
 dependencies = [
  "http",
+ "js-sys",
  "larder-core",
  "larder-service",
  "leptos",
@@ -1594,6 +1595,9 @@ dependencies = [
  "leptos_meta",
  "leptos_router",
  "serde",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -1632,6 +1636,7 @@ version = "0.1.0"
 dependencies = [
  "chromiumoxide",
  "futures",
+ "larder-chunk",
  "sqlx",
  "tokio",
 ]
@@ -1699,6 +1704,7 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "larder-app",
+ "larder-chunk",
  "leptos",
  "wasm-bindgen",
 ]

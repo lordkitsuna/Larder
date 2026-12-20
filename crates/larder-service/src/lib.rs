@@ -32,6 +32,7 @@ pub use libraries::create_folder;
 pub use libraries::create_library;
 pub use libraries::delete_library;
 pub use libraries::delete_path;
+pub use libraries::ensure_folder;
 pub use libraries::library;
 pub use libraries::list_folder;
 pub use libraries::list_libraries;

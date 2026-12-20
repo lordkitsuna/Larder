@@ -216,6 +216,49 @@ async fn chunks_are_negotiated_uploaded_and_committed(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("report.pdf"), "the file is listed: {html}");
     assert!(html.contains("293.0 KiB"), "with its size: {html}");
+
+    let folders = format!("{base}/folders");
+    for _ in 0..2 {
+        let (status, body) = send(
+            &app,
+            Method::POST,
+            &folders,
+            &cookie,
+            json,
+            br#"{"path":"/Photos/2026/May"}"#.to_vec(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NO_CONTENT,
+            "missing folders are created, existing ones kept: {body}"
+        );
+    }
+    let (status, html) = send(
+        &app,
+        Method::GET,
+        &format!("/library/{library}?p=/Photos/2026"),
+        &cookie,
+        "text/plain",
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(">May<"), "the nested folder exists: {html}");
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        &folders,
+        &cookie,
+        json,
+        br#"{"path":"/report.pdf/inside"}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a file is in the way: {body}"
+    );
 }
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]

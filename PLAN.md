@@ -71,7 +71,7 @@ Test listing of 10,000 entries against the target.
 ### 4.1 Chunked upload API and plain streaming upload (D-006) (done, D-017)
 Migration for file_versions, file_version_chunks and chunks (D-015), and the
 foreign key from entries.file_version_id.
-### 4.2 Browser uploader: Web Worker in WASM, parallel chunk PUTs, resume, progress dialog, folder upload
+### 4.2 Browser uploader: Web Worker in WASM, parallel chunk PUTs, resume, progress dialog, folder upload (done, D-018)
 ### 4.3 Download: streaming, Range, folder/multi-select zip (streamed, no temp file)
 
 ## Phase 5: File operations

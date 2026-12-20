@@ -22,6 +22,10 @@ use crate::icons::FolderIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
 use crate::modal::Modal;
+use crate::uploads::Uploads;
+use crate::uploads::dropped_entries;
+use crate::uploads::dropped_items;
+use crate::uploads::picked_items;
 
 /// Column the listing is sorted by; folders always come first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +52,7 @@ pub fn LibraryPage() -> impl IntoView {
 
     let create = ServerAction::<CreateFolder>::new();
     let delete = ServerAction::<DeleteEntry>::new();
+    let uploads = expect_context::<Uploads>();
     let listing = Resource::new(
         move || {
             (
@@ -55,10 +60,19 @@ pub fn LibraryPage() -> impl IntoView {
                 path(),
                 create.version().get(),
                 delete.version().get(),
+                uploads.landed.get(),
             )
         },
-        |(id, path, _, _)| list_folder(id, path),
+        |(id, path, ..)| list_folder(id, path),
     );
+    // Drags over the page that carry files; a counter because entering a child
+    // element leaves its parent.
+    let drag_depth = RwSignal::new(0_i32);
+    let carries_files = |event: &leptos::ev::DragEvent| {
+        event
+            .data_transfer()
+            .is_some_and(|transfer| transfer.types().includes(&"Files".into(), 0))
+    };
     let dialog = RwSignal::new(None::<Dialog>);
     let selected = RwSignal::new(None::<String>);
     let sort = RwSignal::new((SortKey::Name, true));
@@ -82,6 +96,25 @@ pub fn LibraryPage() -> impl IntoView {
     };
 
     view! {
+        <div class="drop-zone" class:dragging=move || { drag_depth.get() > 0 }
+            on:dragenter=move |event: leptos::ev::DragEvent| if carries_files(&event) {
+                event.prevent_default();
+                drag_depth.update(|depth| *depth += 1);
+            }
+            on:dragover=move |event: leptos::ev::DragEvent| if carries_files(&event) {
+                event.prevent_default();
+            }
+            on:dragleave=move |_| drag_depth.update(|depth| *depth = (*depth - 1).max(0))
+            on:drop=move |event: leptos::ev::DragEvent| {
+                drag_depth.set(0);
+                let Some(transfer) = event.data_transfer() else { return };
+                event.prevent_default();
+                let entries = dropped_entries(&transfer);
+                let (library, folder) = (library_id(), path());
+                leptos::task::spawn_local(async move {
+                    uploads.add(&library, &folder, dropped_items(entries).await);
+                });
+            }>
         <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
             {move || {
                 listing.get().map(|result| match result {
@@ -98,6 +131,8 @@ pub fn LibraryPage() -> impl IntoView {
                 })
             }}
         </Transition>
+        <div class="drop-hint">"Drop files or folders to upload them here"</div>
+        </div>
         {move || dialog.get().map(|current| {
             let close = Callback::new(move |()| dialog.set(None));
             let id = library_id();
@@ -206,7 +241,8 @@ fn FolderView(
         <div class="pane-title">
             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
             <div class="toolbar">
-                <button type="button" class="button" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
+                <UploadMenu library_id=library_id.clone() path=row_path.clone()/>
+                <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
             </div>
         </div>
         {if is_empty {
@@ -307,6 +343,40 @@ fn FolderView(
             }
             .into_any()
         }}
+    }
+}
+
+/// The Upload button: a menu with "Upload Files" and "Upload Folder", each a
+/// label around a hidden file input.
+#[component]
+fn UploadMenu(library_id: String, path: String) -> impl IntoView {
+    let uploads = expect_context::<Uploads>();
+    let menu = NodeRef::<leptos::html::Details>::new();
+    let target = StoredValue::new((library_id, path));
+    let picked = move |event: leptos::ev::Event| {
+        let input = event_target::<leptos::web_sys::HtmlInputElement>(&event);
+        let items = picked_items(&input);
+        // Picking the same files again must fire `change` again.
+        input.set_value("");
+        if let Some(menu) = menu.get() {
+            menu.set_open(false);
+        }
+        target.with_value(|(library, folder)| uploads.add(library, folder, items));
+    };
+    view! {
+        <details class="upload-menu" node_ref=menu>
+            <summary class="button">"Upload"</summary>
+            <div class="menu" role="menu">
+                <label class="menu-item" role="menuitem">
+                    "Upload Files"
+                    <input type="file" multiple hidden on:change=picked/>
+                </label>
+                <label class="menu-item" role="menuitem">
+                    "Upload Folder"
+                    <input type="file" prop:webkitdirectory=true hidden on:change=picked/>
+                </label>
+            </div>
+        </details>
     }
 }
 

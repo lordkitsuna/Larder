@@ -1,0 +1,195 @@
+// Upload worker (D-018): chunks and hashes files with the WASM bundle, asks
+// the server which chunks it lacks, PUTs those straight from the File (no copy
+// in memory), then commits the file. Files are handled one at a time in the
+// order they arrive.
+//
+// Messages in:  {id, library, folder, path, file}
+//   folder: path of a folder to create first (with its parents), or null
+//   path:   path of the file in the library; null for a folder-only job
+// Messages out: {id, kind: "progress", done, total}
+//               {id, kind: "done", size, sent}   (sent: bytes PUT)
+//               {id, kind: "error", message}
+
+import init, { UploadChunker } from "/pkg/larder.js";
+
+const ready = init({ module_or_path: "/pkg/larder.wasm" });
+
+// Bytes read from the file per step of hashing.
+const SLICE = 8 << 20;
+// Chunks asked about in one /chunks/needed request (about 64 MiB of file),
+// so sending starts soon after hashing does.
+const BATCH = 16;
+// Chunk PUTs in flight at once.
+const PARALLEL = 4;
+// Attempts for a request that fails on the network or with a server error.
+const ATTEMPTS = 4;
+
+const queue = [];
+let running = false;
+
+self.onmessage = (event) => {
+  queue.push(event.data);
+  if (!running) {
+    run();
+  }
+};
+
+async function run() {
+  running = true;
+  await ready;
+  while (queue.length > 0) {
+    const job = queue.shift();
+    try {
+      const { size, sent } = await upload(job);
+      self.postMessage({ id: job.id, kind: "done", size, sent });
+    } catch (error) {
+      self.postMessage({ id: job.id, kind: "error", message: error.message || String(error) });
+    }
+  }
+  running = false;
+}
+
+async function upload(job) {
+  const base = `/api/v1/libraries/${encodeURIComponent(job.library)}`;
+  if (job.folder) {
+    await request("POST", `${base}/folders`, json({ path: job.folder }));
+  }
+  if (job.path === null) {
+    return { size: 0, sent: 0 };
+  }
+  const file = job.file;
+  const total = file.size;
+  let done = 0;
+  let sent = 0;
+  const progress = (bytes) => {
+    done += bytes;
+    self.postMessage({ id: job.id, kind: "progress", done, total });
+  };
+  progress(0);
+
+  const chunker = new UploadChunker();
+  const ids = [];
+  // Chunks found but not yet asked about: {id, offset, length}.
+  let pending = [];
+  // Chunks of this file already sent or being sent, to send repeats once.
+  const scheduled = new Set();
+  const inFlight = new Set();
+  let failure = null;
+  let offset = 0;
+
+  const collect = () => {
+    const found = chunker.take_ids();
+    const lengths = chunker.take_lengths();
+    for (let i = 0; i < found.length; i++) {
+      ids.push(found[i]);
+      pending.push({ id: found[i], offset, length: lengths[i] });
+      offset += lengths[i];
+    }
+  };
+  const put = (chunk) => {
+    const body = file.slice(chunk.offset, chunk.offset + chunk.length);
+    const task = request("PUT", `${base}/chunks/${chunk.id}`, {
+      body,
+      headers: { "Content-Type": "application/octet-stream" },
+    })
+      .then(() => {
+        sent += chunk.length;
+        progress(chunk.length);
+      })
+      .catch((error) => {
+        failure ??= error;
+      })
+      .finally(() => inFlight.delete(task));
+    inFlight.add(task);
+  };
+  const flush = async () => {
+    if (pending.length === 0) {
+      return;
+    }
+    const batch = pending;
+    pending = [];
+    const answer = await request(
+      "POST",
+      `${base}/chunks/needed`,
+      json({ chunks: batch.map((chunk) => chunk.id) }),
+    );
+    const needed = new Set((await answer.json()).needed);
+    for (const chunk of batch) {
+      if (!needed.has(chunk.id) || scheduled.has(chunk.id)) {
+        progress(chunk.length);
+        continue;
+      }
+      scheduled.add(chunk.id);
+      while (inFlight.size >= PARALLEL) {
+        await Promise.race(inFlight);
+      }
+      if (failure) {
+        throw failure;
+      }
+      put(chunk);
+    }
+  };
+
+  for (let start = 0; start < total; start += SLICE) {
+    const piece = await file.slice(start, start + SLICE).arrayBuffer();
+    chunker.push(new Uint8Array(piece));
+    collect();
+    if (pending.length >= BATCH) {
+      await flush();
+    }
+  }
+  chunker.finish();
+  collect();
+  chunker.free();
+  await flush();
+  await Promise.all(inFlight);
+  if (failure) {
+    throw failure;
+  }
+
+  const answer = await request("POST", `${base}/files`, json({ path: job.path, chunks: ids }));
+  return { size: (await answer.json()).size, sent };
+}
+
+function json(value) {
+  return { body: JSON.stringify(value), headers: { "Content-Type": "application/json" } };
+}
+
+// Sends a request, retrying network failures and server errors; throws an
+// Error with the server's message for anything else that is not 2xx.
+async function request(method, url, options) {
+  for (let attempt = 1; ; attempt++) {
+    let response;
+    try {
+      response = await fetch(url, { method, credentials: "same-origin", ...options });
+    } catch (error) {
+      if (attempt >= ATTEMPTS) {
+        throw new Error("The server cannot be reached.");
+      }
+      await sleep(attempt);
+      continue;
+    }
+    if (response.ok) {
+      return response;
+    }
+    if (response.status >= 500 && attempt < ATTEMPTS) {
+      await sleep(attempt);
+      continue;
+    }
+    if (response.status === 401) {
+      throw new Error("Your session has ended; log in again.");
+    }
+    let message = `The server answered ${response.status}.`;
+    try {
+      const text = (await response.json()).error;
+      message = text.charAt(0).toUpperCase() + text.slice(1) + ".";
+    } catch {
+      // Not our JSON error: keep the status.
+    }
+    throw new Error(message);
+  }
+}
+
+function sleep(attempt) {
+  return new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+}
