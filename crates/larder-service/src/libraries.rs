@@ -6,6 +6,7 @@ use larder_core::EntryPath;
 use larder_core::InvalidName;
 use larder_core::LibraryId;
 use larder_core::NodeId;
+use larder_db::ChangeRecord;
 use larder_db::Database;
 use larder_db::DatabaseError;
 use larder_db::EntryRecord;
@@ -413,6 +414,93 @@ pub async fn restore_from_trash(
     let (folder, name) = database
         .restore_from_trash(id, node, deleted_seq, user.id)
         .await?;
+    Ok(path_in(database, id, folder).await?.join(name))
+}
+
+/// The library's changes, newest first: at most `limit`, all before `before`
+/// if given.
+pub async fn list_changes(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<ChangeRecord>, FilesError> {
+    library(database, user, id).await?;
+    Ok(database.list_changes(id, before, limit).await?)
+}
+
+/// The change `seq` of the library.
+pub async fn change(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    seq: i64,
+) -> Result<ChangeRecord, FilesError> {
+    library(database, user, id).await?;
+    database.change(id, seq).await?.ok_or(FilesError::NotFound)
+}
+
+/// The contents of the folder at `path` as it was after change `seq`.
+pub async fn list_folder_at(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    seq: i64,
+    path: &EntryPath,
+) -> Result<Vec<EntryRecord>, FilesError> {
+    library(database, user, id).await?;
+    let folder = database
+        .resolve_path_at(id, seq, path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    if !folder.is_folder {
+        return Err(FilesError::NotAFolder);
+    }
+    Ok(database.list_folder_at(id, seq, folder.node_id).await?)
+}
+
+/// Restores the entry at `path` as it was after change `seq` (see
+/// `Database::restore_from_snapshot`). Returns the path it has now.
+pub async fn restore_from_snapshot(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    seq: i64,
+    path: &EntryPath,
+) -> Result<EntryPath, FilesError> {
+    if path.is_root() {
+        return Err(FilesError::IsRoot);
+    }
+    library(database, user, id).await?;
+    let entry = database
+        .resolve_path_at(id, seq, path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    let (folder, name) = database
+        .restore_from_snapshot(id, seq, entry.node_id, user.id)
+        .await?;
+    Ok(path_in(database, id, folder).await?.join(name))
+}
+
+/// Makes the whole library as it was after change `seq`, as one change.
+/// Returns whether anything changed.
+pub async fn restore_library(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    seq: i64,
+) -> Result<bool, FilesError> {
+    library(database, user, id).await?;
+    Ok(database.restore_library(id, seq, user.id).await?)
+}
+
+/// The path of the live folder `folder`.
+async fn path_in(
+    database: &Database,
+    id: LibraryId,
+    folder: NodeId,
+) -> Result<EntryPath, FilesError> {
     let names = database
         .path_of(id, folder)
         .await?
@@ -421,7 +509,7 @@ pub async fn restore_from_trash(
     for name in names {
         path = path.join(name.parse()?);
     }
-    Ok(path.join(name))
+    Ok(path)
 }
 
 /// The versions of the file at `path`, newest first.

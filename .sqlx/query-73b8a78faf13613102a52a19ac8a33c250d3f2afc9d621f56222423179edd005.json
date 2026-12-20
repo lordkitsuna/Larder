@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE walk (node_id, is_folder, name, valid_from, file_version_id, depth) AS (\n                   SELECT r.node_id, true, ''::text, r.valid_from, NULL::bigint, 0\n                   FROM entries r JOIN libraries l ON l.id = r.library_id\n                   WHERE r.library_id = $1 AND r.node_id = l.root_node_id\n                     AND l.deleted_at IS NULL AND l.head_seq >= $2\n                   UNION ALL\n                   SELECT s.node_id, s.is_folder, s.name, s.valid_from, s.file_version_id,\n                          w.depth + 1\n                   FROM walk w CROSS JOIN LATERAL (\n                       SELECT e.node_id, e.is_folder, e.name, e.valid_from, e.file_version_id\n                       FROM entries e\n                       WHERE e.library_id = $1 AND e.parent_node_id = w.node_id\n                         AND e.name = ($3::text[])[w.depth + 1] AND e.valid_from <= $2\n                       UNION ALL\n                       SELECT h.node_id, h.is_folder, h.name, h.valid_from, h.file_version_id\n                       FROM entry_history h\n                       WHERE h.library_id = $1 AND h.parent_node_id = w.node_id\n                         AND h.name = ($3::text[])[w.depth + 1]\n                         AND h.valid_from <= $2 AND h.valid_to > $2\n                   ) s\n                   WHERE w.depth < cardinality($3::text[]) AND w.is_folder\n               )\n               SELECT w.node_id AS \"node_id!\", w.name AS \"name!\", w.is_folder AS \"is_folder!\",\n                      w.valid_from AS \"valid_from!\", w.file_version_id,\n                      extract(epoch FROM c.created_at)::bigint AS \"changed_at!\",\n                      v.size AS \"size?\"\n               FROM walk w\n               JOIN library_changes c ON c.library_id = $1 AND c.seq = w.valid_from\n               LEFT JOIN file_versions v ON v.id = w.file_version_id\n               WHERE w.depth = cardinality($3::text[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "node_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "is_folder!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "valid_from!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "file_version_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "changed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "size?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_versions",
+            "name": "size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "73b8a78faf13613102a52a19ac8a33c250d3f2afc9d621f56222423179edd005"
+}

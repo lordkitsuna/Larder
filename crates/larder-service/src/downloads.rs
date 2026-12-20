@@ -14,6 +14,7 @@ use larder_core::EntryName;
 use larder_core::EntryPath;
 use larder_core::LibraryId;
 use larder_db::Database;
+use larder_db::EntryRecord;
 use larder_db::SubtreeEntry;
 use larder_db::UserRecord;
 use larder_db::VersionChunk;
@@ -41,19 +42,18 @@ pub struct FileDownload {
 }
 
 /// Looks up the file at `path` for downloading: its current version, or
-/// `version` if the file has had it.
+/// `version` if the file has had it; or with `at`, the file at `path` in the
+/// library as it was after that change (then `version` must be `None`).
 pub async fn file_download(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
     version: Option<i64>,
+    at: Option<i64>,
 ) -> Result<FileDownload, FilesError> {
     library(database, user, id).await?;
-    let entry = database
-        .resolve_path(id, path.names())
-        .await?
-        .ok_or(FilesError::NotFound)?;
+    let entry = resolve(database, id, at, path).await?;
     let (false, Some(current)) = (entry.is_folder, entry.file_version_id) else {
         return Err(FilesError::IsAFolder);
     };
@@ -63,6 +63,7 @@ pub async fn file_download(
         Some(version) if version == current => {
             (current, entry.size.unwrap_or_default(), entry.changed_at)
         }
+        Some(_) if at.is_some() => return Err(FilesError::NotFound),
         Some(version) => {
             let record = database
                 .file_history(id, entry.node_id)
@@ -143,24 +144,40 @@ pub struct ZipDownload {
     entries: Vec<SubtreeEntry>,
 }
 
+/// The entry at `path`, live or (with `at`) after that change.
+async fn resolve(
+    database: &Database,
+    id: LibraryId,
+    at: Option<i64>,
+    path: &EntryPath,
+) -> Result<EntryRecord, FilesError> {
+    match at {
+        None => database.resolve_path(id, path.names()).await,
+        Some(seq) => database.resolve_path_at(id, seq, path.names()).await,
+    }?
+    .ok_or(FilesError::NotFound)
+}
+
 /// Collects `names` in the folder `folder` (all of its contents when `names`
-/// is empty) with everything below them.
+/// is empty) with everything below them; with `at`, as they were after that
+/// change.
 pub async fn zip_download(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     folder: &EntryPath,
     names: &[EntryName],
+    at: Option<i64>,
 ) -> Result<ZipDownload, FilesError> {
     let library = library(database, user, id).await?;
-    let parent = database
-        .resolve_path(id, folder.names())
-        .await?
-        .ok_or(FilesError::NotFound)?;
+    let parent = resolve(database, id, at, folder).await?;
     if !parent.is_folder {
         return Err(FilesError::NotAFolder);
     }
-    let children = database.list_folder(id, parent.node_id).await?;
+    let children = match at {
+        None => database.list_folder(id, parent.node_id).await?,
+        Some(seq) => database.list_folder_at(id, seq, parent.node_id).await?,
+    };
     let roots: Vec<_> = if names.is_empty() {
         children.iter().map(|child| child.node_id).collect()
     } else {
@@ -182,7 +199,10 @@ pub async fn zip_download(
     };
     Ok(ZipDownload {
         name: format!("{base}.zip"),
-        entries: database.subtree(id, &roots).await?,
+        entries: match at {
+            None => database.subtree(id, &roots).await?,
+            Some(seq) => database.subtree_at(id, seq, &roots).await?,
+        },
     })
 }
 

@@ -659,6 +659,47 @@ async fn deleting_a_huge_folder(pool: PgPool) {
         1000
     );
     assert_eq!(orphans(&pool).await, 0);
+
+    // A snapshot from before the delete: the trash brought back the same
+    // rows, so the library is as it was then; deleted again, restoring the
+    // library to it brings back all of it.
+    let before_delete = items[0].deleted_seq - 1;
+    let start = std::time::Instant::now();
+    let listed = larder_service::list_folder_at(
+        &database,
+        &alice,
+        id,
+        before_delete,
+        &path("/huge/folder 7"),
+    )
+    .await
+    .expect("the snapshot can be listed");
+    let listed_in = start.elapsed();
+    assert_eq!(listed.len(), 1000);
+    assert!(
+        !larder_service::restore_library(&database, &alice, id, before_delete)
+            .await
+            .expect("the library can be restored"),
+        "nothing differs"
+    );
+    larder_service::delete_path(&database, &alice, id, &path("/huge"))
+        .await
+        .expect("deleting again works");
+    let start = std::time::Instant::now();
+    assert!(
+        larder_service::restore_library(&database, &alice, id, before_delete)
+            .await
+            .expect("the library can be restored")
+    );
+    eprintln!(
+        "snapshot of it: folder listed in {listed_in:?}, library restored in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        names(&database, &alice, id, "/huge/folder 7").await.len(),
+        1000
+    );
+    assert_eq!(orphans(&pool).await, 0);
     assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
 }
 

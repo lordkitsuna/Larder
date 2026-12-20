@@ -101,7 +101,7 @@ with a numbered name if its own is taken.
 A file's versions with time, author and size; download any of them, and
 restore one as a new current version.
 
-### 6.3 Library snapshots
+### 6.3 Library snapshots (done, D-025)
 A library's list of changes; browse the library as it was after any change,
 download from it, restore an entry from it, or restore the whole library to
 it (one new change).

@@ -284,6 +284,8 @@ struct DownloadQuery {
     path: String,
     /// An earlier version of the file (6.2).
     version: Option<i64>,
+    /// The file as it was after this change of the library (6.3).
+    at: Option<i64>,
 }
 
 /// `GET /libraries/{library}/download?path=/a/b.txt`: the file's bytes, with
@@ -301,6 +303,7 @@ async fn download(
         library_id(&library)?,
         &entry_path(&query.path)?,
         query.version,
+        query.at,
     )
     .await?;
     let etag = format!("\"{}\"", ChunkId::from_bytes(file.content_hash));
@@ -366,6 +369,8 @@ struct ZipQuery {
     /// `/`); empty for everything in it.
     #[serde(default)]
     names: String,
+    /// The library as it was after this change (6.3).
+    at: Option<i64>,
 }
 
 /// `GET /libraries/{library}/zip?path=/a&names=x/y`: a zip of the folder's
@@ -391,6 +396,7 @@ async fn download_zip(
         library_id(&library)?,
         &entry_path(&query.path)?,
         &names,
+        query.at,
     )
     .await?;
     let disposition = content_disposition(&zip.name);

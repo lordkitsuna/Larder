@@ -895,3 +895,24 @@ tr.checked {
 .history-table td:nth-child(2) {
   min-width: 0;
 }
+
+/* Library history and snapshots. */
+.changes-table .change-description {
+  word-break: break-word;
+}
+
+.changes-table .actions-cell,
+.snapshot-table .actions-cell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.snapshot-table td:nth-child(2) {
+  min-width: 120px;
+  word-break: break-all;
+}
+
+.more-changes {
+  margin: 12px 0;
+  text-align: center;
+}

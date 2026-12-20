@@ -1,0 +1,104 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH item AS (\n                   SELECT parent_node_id, name, is_folder, file_version_id FROM entries\n                   WHERE library_id = $1 AND node_id = $2 AND valid_from <= $3\n                   UNION ALL\n                   SELECT parent_node_id, name, is_folder, file_version_id FROM entry_history\n                   WHERE library_id = $1 AND node_id = $2 AND valid_from <= $3 AND valid_to > $3\n               )\n               SELECT i.parent_node_id AS \"parent!\", i.name AS \"name!\", i.is_folder AS \"is_folder!\",\n                      i.file_version_id,\n                      live.parent_node_id AS \"live_parent?\", live.name AS \"live_name?\",\n                      live.file_version_id AS \"live_version?\",\n                      live.node_id IS NOT NULL AS \"is_live!\",\n                      EXISTS (SELECT 1 FROM entries p WHERE p.library_id = $1\n                              AND p.node_id = i.parent_node_id AND p.is_folder) AS \"parent_live!\",\n                      (SELECT node_id FROM entries r WHERE r.library_id = $1\n                       AND r.parent_node_id IS NULL) AS \"root!\"\n               FROM item i\n               LEFT JOIN entries live ON live.library_id = $1 AND live.node_id = $2\n               WHERE i.parent_node_id IS NOT NULL AND $3 < $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "parent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "is_folder!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "file_version_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "live_parent?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "parent_node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "live_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "live_version?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "file_version_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "is_live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "parent_live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "root!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      true,
+      false,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "44612ea4dbcc616128cc702db12ca52e290965d1af4320d82038c9d864799175"
+}

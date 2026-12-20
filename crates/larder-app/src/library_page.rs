@@ -17,6 +17,7 @@ use crate::files_api::FolderListing;
 use crate::files_api::RenameEntry;
 use crate::files_api::TransferEntries;
 use crate::files_api::list_folder;
+use crate::format::changes_href;
 use crate::format::download_href;
 use crate::format::folder_href;
 use crate::format::format_size;
@@ -363,11 +364,13 @@ fn FolderView(
                 let names = checked.get();
                 if names.is_empty() {
                     let trash = format!("/library/{library_id}/trash");
+                    let changes = changes_href(&library_id, None);
                     view! {
                         <div class="toolbar">
                             <UploadMenu library_id path=folder/>
                             <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
                             <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
+                            <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
                             <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
                         </div>
                     }

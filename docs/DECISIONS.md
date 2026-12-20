@@ -577,3 +577,34 @@ Decided with the user.
   restore can itself be undone. Restoring the current version does nothing.
 - **UI**: a History page per file (`/library/:id/history?p=`), linked from
   the row's More menu and the details panel.
+
+## D-025 Library snapshots (2026-12-20)
+- **A snapshot is a change number.** The library after change `seq` is every
+  row with `valid_from <= seq` that is live or has `valid_to > seq`; no
+  snapshot is stored. Listing a folder of one is the live listing's query
+  plus the same on `entry_history` (indexed by parent): 1,000 entries in
+  about 6 ms next to 100,101 history rows.
+- **The library's History page** lists its changes, newest first, 50 a page
+  (`/library/:id/changes?before=`), each with "View snapshot"
+  (`/library/:id/snapshot?at=&p=`). Downloads from a snapshot are the normal
+  download and zip endpoints with `at=`.
+- **Restoring an entry** is one change ("Restored \"x\" from a snapshot"):
+  - a file that is live now gets its content back where it is now (moves
+    since are kept); nothing happens if it is unchanged;
+  - a file that is not live comes back with its node, so its history goes
+    on, into the folder it was in if that is live, else the root, under a
+    numbered name if taken (as the trash does, D-023);
+  - a folder is copied from the snapshot with new nodes, as a copy is
+    (D-020), into the same place; restoring it again gives "x (1)". Merging
+    into a live folder was left out: what should win on each name is a
+    question per file.
+- **Restoring the library** is one change ("Restored the library to how it
+  was after \"...\""). Live rows that started after `seq` and differ from the
+  node's row then go to history (so new entries show in the trash); then the
+  rows that were live then and aren't now come back with their nodes. Rows
+  that are as they were are untouched, so a second restore changes nothing
+  and makes no change. A live row that started at or before `seq` was live
+  then too, so no other rows need comparing. Restoring 100,101 entries took
+  0.68 s. A restore can be undone by restoring to the change before it.
+- Retention (6.5) will hide snapshots whose versions are gone.
+

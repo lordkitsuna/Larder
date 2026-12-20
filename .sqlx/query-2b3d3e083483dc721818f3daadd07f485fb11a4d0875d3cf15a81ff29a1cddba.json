@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder,\n                                  file_version_id, valid_from)\n             SELECT h.library_id, h.node_id, h.parent_node_id, h.name, h.is_folder,\n                    h.file_version_id, $3\n             FROM entry_history h\n             WHERE h.library_id = $1 AND h.valid_from <= $2 AND h.valid_to > $2\n               AND NOT EXISTS (SELECT 1 FROM entries e\n                               WHERE e.library_id = $1 AND e.node_id = h.node_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b3d3e083483dc721818f3daadd07f485fb11a4d0875d3cf15a81ff29a1cddba"
+}

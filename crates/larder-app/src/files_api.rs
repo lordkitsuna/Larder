@@ -455,3 +455,145 @@ pub async fn restore_file_version(
     .await
     .map_err(server::files_error)
 }
+
+/// One change of a library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeInfo {
+    pub seq: i64,
+    /// Seconds since 1970.
+    pub created_at: i64,
+    pub author: Option<String>,
+    pub description: String,
+}
+
+/// A page of a library's changes, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryChanges {
+    pub now: i64,
+    pub library: LibraryInfo,
+    pub changes: Vec<ChangeInfo>,
+    /// Whether there are older changes than these.
+    pub more: bool,
+}
+
+/// Changes per page of the library's history.
+#[cfg(feature = "ssr")]
+const CHANGES_PER_PAGE: usize = 50;
+
+#[cfg(feature = "ssr")]
+fn change_info(change: larder_service::ChangeRecord) -> ChangeInfo {
+    ChangeInfo {
+        seq: change.seq,
+        created_at: change.created_at,
+        author: change.author,
+        description: change.description,
+    }
+}
+
+/// The library's changes, newest first, all before `before` if given.
+#[server(endpoint = "library_changes")]
+pub async fn list_changes(
+    library_id: String,
+    before: Option<i64>,
+) -> Result<LibraryChanges, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let library = larder_service::library(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    let limit = i64::try_from(CHANGES_PER_PAGE + 1).unwrap_or(i64::MAX);
+    let mut changes = larder_service::list_changes(&services.database, &user, id, before, limit)
+        .await
+        .map_err(server::files_error)?;
+    let more = changes.len() > CHANGES_PER_PAGE;
+    changes.truncate(CHANGES_PER_PAGE);
+    Ok(LibraryChanges {
+        now: server::now(),
+        library: server::library_info(&library),
+        changes: changes.into_iter().map(change_info).collect(),
+        more,
+    })
+}
+
+/// One folder of a library as it was after a change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotListing {
+    pub now: i64,
+    pub library: LibraryInfo,
+    pub change: ChangeInfo,
+    /// Normalised path of the folder (`/` for the root).
+    pub path: String,
+    pub entries: Vec<EntryInfo>,
+}
+
+/// The folder at `path` as it was after change `at`.
+#[server(endpoint = "snapshot")]
+pub async fn list_snapshot(
+    library_id: String,
+    at: i64,
+    path: String,
+) -> Result<SnapshotListing, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let path = server::entry_path(&path)?;
+    let library = larder_service::library(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
+    let change = larder_service::change(&services.database, &user, id, at)
+        .await
+        .map_err(server::files_error)?;
+    let entries = larder_service::list_folder_at(&services.database, &user, id, at, &path)
+        .await
+        .map_err(server::files_error)?;
+    Ok(SnapshotListing {
+        now: server::now(),
+        library: server::library_info(&library),
+        change: change_info(change),
+        path: path.to_string(),
+        entries: entries
+            .into_iter()
+            .map(|entry| EntryInfo {
+                name: entry.name,
+                is_folder: entry.is_folder,
+                changed_at: entry.changed_at,
+                size: entry.size,
+            })
+            .collect(),
+    })
+}
+
+/// Restores the entry at `path` as it was after change `at`; returns the
+/// path it has now.
+#[server(endpoint = "restore_from_snapshot")]
+pub async fn restore_snapshot_entry(
+    library_id: String,
+    at: i64,
+    path: String,
+) -> Result<String, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::restore_from_snapshot(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        at,
+        &server::entry_path(&path)?,
+    )
+    .await
+    .map(|path| path.to_string())
+    .map_err(server::files_error)
+}
+
+/// Makes the whole library as it was after change `at`; returns whether
+/// anything changed.
+#[server(endpoint = "restore_library")]
+pub async fn restore_library(library_id: String, at: i64) -> Result<bool, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::restore_library(
+        &services.database,
+        &user,
+        server::library_id(&library_id)?,
+        at,
+    )
+    .await
+    .map_err(server::files_error)
+}

@@ -16,6 +16,8 @@ use crate::libraries_page::LibrariesPage;
 use crate::library_page::LibraryPage;
 use crate::login_page::LoginPage;
 use crate::settings_page::SettingsPage;
+use crate::snapshots_page::ChangesPage;
+use crate::snapshots_page::SnapshotPage;
 use crate::trash_page::TrashPage;
 
 /// The whole application. Signed-out visitors only ever see the login page:
@@ -35,6 +37,8 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("library/:id") view=LibraryPage/>
                     <Route path=path!("library/:id/trash") view=TrashPage/>
                     <Route path=path!("library/:id/history") view=HistoryPage/>
+                    <Route path=path!("library/:id/changes") view=ChangesPage/>
+                    <Route path=path!("library/:id/snapshot") view=SnapshotPage/>
                     <Route path=path!("settings") view=SettingsPage/>
                 </ParentRoute>
             </Routes>

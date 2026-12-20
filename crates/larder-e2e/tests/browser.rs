@@ -854,6 +854,93 @@ async fn file_history() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn library_snapshots() {
+    let harness = Harness::start("snapshots").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    for (content, size) in [("one", "3 B"), ("second", "6 B")] {
+        page.evaluate(format!(
+            "pick('.upload-menu input[multiple]', [new File([{}], 'a.txt')])",
+            js_string(content)
+        ))
+        .await
+        .expect("the file is picked");
+        wait_for_text(page, ".size-cell", size).await;
+    }
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['bee'], 'b.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 2",
+    )
+    .await;
+
+    // The list of changes, newest first; the snapshot after the first upload.
+    click_text(page, ".pane-title .toolbar a", "History").await;
+    wait_for_text(page, ".crumb.current", "History").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.changes-table tbody tr').length >= 3",
+    )
+    .await;
+    screenshot(page, "changes").await;
+    page.evaluate(
+        "document.querySelectorAll('.changes-table tbody tr')[2].querySelector('a').click()",
+    )
+    .await
+    .expect("the snapshot link can be clicked");
+    wait_for_text(page, ".crumb.current", "Snapshot").await;
+    wait_for_text(page, ".snapshot-table .size-cell", "3 B").await;
+    assert_eq!(texts(page, ".snapshot-table .item-name").await, ["a.txt"]);
+    screenshot(page, "snapshot").await;
+    let old: String = page
+        .evaluate(
+            "(async () => {
+                const link = document.querySelector('.snapshot-table a.item-name');
+                return await (await fetch(link.href)).text();
+            })()",
+        )
+        .await
+        .expect("the snapshot's file downloads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(old, "one");
+
+    click_text(page, ".snapshot-table button", "Restore").await;
+    wait_for_text(page, ".notice", "Restored to /a.txt").await;
+    click_text(page, ".pane-title .toolbar button", "Restore library").await;
+    wait_until(page, "document.querySelector('.modal') !== null").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".notice a", "Open it").await;
+    click_text(page, ".notice a", "Open it").await;
+    wait_for_text(page, ".size-cell", "3 B").await;
+    assert_eq!(texts(page, ".item-table .item-name").await, ["a.txt"]);
+    let current: String = page
+        .evaluate(
+            "(async () => {
+                const link = document.querySelector('.item-table a.item-name');
+                return await (await fetch(link.href)).text();
+            })()",
+        )
+        .await
+        .expect("the file downloads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(current, "one", "the library is as it was");
+    harness.finish().await;
+}
+
 /// Ticks the checkbox of the row named `name`.
 async fn check_row(page: &Page, name: &str) {
     page.evaluate(format!(

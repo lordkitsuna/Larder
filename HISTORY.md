@@ -242,3 +242,28 @@ The e2e cleanup guard is now armed right after the test database is made.
 A run with no server build had failed inside `Harness::start`, before the
 guard existed, and left 7 folders and 7 databases; they were removed, and a
 forced failed start (`LARDER_BIN` set to a missing file) now leaves none.
+
+## 6.3 Library snapshots (2026-12-20)
+New `snapshots.rs` in larder-db: `list_changes`, `change`,
+`resolve_path_at`, `list_folder_at`, `subtree_at`, `restore_from_snapshot`
+and `restore_library`. The service has the matching functions, and
+`file_download` and `zip_download` take an optional change (`at=` on the
+download and zip endpoints). The app has a library History page with the
+changes, and a Snapshot page to browse a snapshot, download from it and
+restore an entry or the whole library; the folder toolbar links to History.
+
+The first library restore moved every row whose `valid_from` was after the
+snapshot, so a second restore churned all rows again. It now moves only rows
+that differ from the node's row at the snapshot.
+
+Tests:
+- DB: changes list in pages; a snapshot lists and downloads as it was; a
+  live file is restored in place (twice is no change), a deleted folder comes
+  back and then as "docs (1)"; the library restore brings back the old tree,
+  puts new files in the trash, makes no change when repeated, and is undone
+  by restoring to the change before it;
+- the 100,101-entry test lists a snapshot folder (6 ms) and restores the
+  whole library after deleting the folder (0.68 s);
+- e2e: three uploads, view the snapshot after the first, download from it,
+  restore the file and then the library, and check the folder.
+

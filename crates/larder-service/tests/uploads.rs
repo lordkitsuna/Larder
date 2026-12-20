@@ -347,7 +347,8 @@ async fn download(
     version: Option<i64>,
 ) -> Result<Vec<u8>, larder_service::FilesError> {
     use futures::StreamExt;
-    let found = larder_service::file_download(database, user, id, &path(file), version).await?;
+    let found =
+        larder_service::file_download(database, user, id, &path(file), version, None).await?;
     let mut stream =
         std::pin::pin!(found.stream(std::sync::Arc::clone(store.writer.store()), 0..found.size));
     let mut content = Vec::new();
@@ -484,4 +485,254 @@ async fn file_history_downloads_and_restores_versions(pool: PgPool) {
             .len(),
         4
     );
+}
+
+/// The whole content of the file at `file` as it was after change `at`.
+async fn content_at(
+    database: &Database,
+    store: &TempStore,
+    user: &UserRecord,
+    id: larder_core::LibraryId,
+    file: &str,
+    at: i64,
+) -> Result<Vec<u8>, larder_service::FilesError> {
+    use futures::StreamExt;
+    let found =
+        larder_service::file_download(database, user, id, &path(file), None, Some(at)).await?;
+    let mut stream =
+        std::pin::pin!(found.stream(std::sync::Arc::clone(store.writer.store()), 0..found.size));
+    let mut content = Vec::new();
+    while let Some(piece) = stream.next().await {
+        content.extend(piece.expect("the chunks can be read"));
+    }
+    Ok(content)
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn snapshots_are_browsed_and_restored(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("snapshots");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    let upload = |name: &'static str, data: &'static [u8]| {
+        let (database, store, alice) = (&database, &store, &alice);
+        async move {
+            larder_service::upload_stream(
+                database,
+                &store.writer,
+                alice,
+                id,
+                &path(name),
+                body(data),
+            )
+            .await
+            .expect("the upload works")
+        }
+    };
+    let head = || async {
+        larder_service::list_changes(&database, &alice, id, None, 1)
+            .await
+            .expect("the changes load")[0]
+            .seq
+    };
+    let names_at = |folder: &'static str, at: i64| {
+        let (database, alice) = (&database, &alice);
+        async move {
+            larder_service::list_folder_at(database, alice, id, at, &path(folder))
+                .await
+                .map(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|entry| entry.name)
+                        .collect::<Vec<_>>()
+                })
+        }
+    };
+    let names = |folder: &'static str| {
+        let (database, alice) = (&database, &alice);
+        async move {
+            larder_service::list_folder(database, alice, id, &path(folder))
+                .await
+                .expect("the folder lists")
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
+        }
+    };
+
+    upload("/a.txt", b"one").await;
+    larder_service::create_folder(&database, &alice, id, &path("/docs"))
+        .await
+        .expect("the folder can be created");
+    upload("/docs/x.txt", b"x one").await;
+    let snapshot = head().await;
+
+    upload("/a.txt", b"two").await;
+    upload("/docs/x.txt", b"x two").await;
+    upload("/new.txt", b"new").await;
+    larder_service::delete_path(&database, &alice, id, &path("/docs"))
+        .await
+        .expect("deleting works");
+
+    // The list of changes, newest first, in pages.
+    let changes = larder_service::list_changes(&database, &alice, id, None, 100)
+        .await
+        .expect("the changes load");
+    assert_eq!(changes[0].description, "Deleted \"docs\"");
+    assert!(changes.windows(2).all(|pair| pair[0].seq > pair[1].seq));
+    assert!(
+        changes
+            .iter()
+            .all(|change| change.author.as_deref() == Some("alice"))
+    );
+    let older = larder_service::list_changes(&database, &alice, id, Some(changes[1].seq), 2)
+        .await
+        .expect("the changes load");
+    assert_eq!(older, changes[2..4]);
+    let change = larder_service::change(&database, &alice, id, snapshot)
+        .await
+        .expect("the change exists");
+    assert_eq!(change.seq, snapshot);
+
+    // Browsing and downloading the snapshot.
+    assert_eq!(names_at("/", snapshot).await.unwrap(), ["a.txt", "docs"]);
+    assert_eq!(names_at("/docs", snapshot).await.unwrap(), ["x.txt"]);
+    assert_eq!(names("/").await, ["a.txt", "new.txt"]);
+    assert_eq!(
+        content_at(&database, &store, &alice, id, "/a.txt", snapshot)
+            .await
+            .unwrap(),
+        b"one"
+    );
+    assert_eq!(
+        content_at(&database, &store, &alice, id, "/docs/x.txt", snapshot)
+            .await
+            .unwrap(),
+        b"x one"
+    );
+    let zip = larder_service::zip_download(&database, &alice, id, &path("/"), &[], Some(snapshot))
+        .await
+        .expect("the snapshot can be zipped");
+    assert_eq!(zip.name, "Files.zip");
+    let missing = names_at("/new.txt", snapshot).await;
+    assert!(matches!(missing, Err(FilesError::NotFound)), "{missing:?}");
+    let future = names_at("/", head().await + 1).await;
+    assert!(matches!(future, Err(FilesError::NotFound)), "{future:?}");
+    let foreign = larder_service::list_folder_at(&database, &bob, id, snapshot, &path("/")).await;
+    assert!(
+        matches!(foreign, Err(FilesError::LibraryNotFound)),
+        "{foreign:?}"
+    );
+    let foreign = larder_service::restore_library(&database, &bob, id, snapshot).await;
+    assert!(
+        matches!(foreign, Err(FilesError::LibraryNotFound)),
+        "{foreign:?}"
+    );
+
+    // A live file gets its old content in place; again, nothing happens.
+    let restored =
+        larder_service::restore_from_snapshot(&database, &alice, id, snapshot, &path("/a.txt"))
+            .await
+            .expect("restoring works");
+    assert_eq!(restored.to_string(), "/a.txt");
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/a.txt").await,
+        b"one"
+    );
+    let before = head().await;
+    larder_service::restore_from_snapshot(&database, &alice, id, snapshot, &path("/a.txt"))
+        .await
+        .expect("restoring again works");
+    assert_eq!(head().await, before, "no change for nothing");
+
+    // A deleted folder comes back with its contents as they were, and a
+    // second time under a numbered name.
+    let restored =
+        larder_service::restore_from_snapshot(&database, &alice, id, snapshot, &path("/docs"))
+            .await
+            .expect("restoring works");
+    assert_eq!(restored.to_string(), "/docs");
+    assert_eq!(names("/docs").await, ["x.txt"]);
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/docs/x.txt").await,
+        b"x one"
+    );
+    let again =
+        larder_service::restore_from_snapshot(&database, &alice, id, snapshot, &path("/docs"))
+            .await
+            .expect("restoring again works");
+    assert_eq!(again.to_string(), "/docs (1)");
+    assert_eq!(
+        head_description(&database, &alice, id).await,
+        "Restored \"docs (1)\" from a snapshot"
+    );
+
+    // The whole library, as one change; then undone the same way.
+    let before_library_restore = head().await;
+    assert!(
+        larder_service::restore_library(&database, &alice, id, snapshot)
+            .await
+            .expect("restoring the library works")
+    );
+    assert_eq!(names("/").await, ["a.txt", "docs"]);
+    assert_eq!(names("/docs").await, ["x.txt"]);
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/a.txt").await,
+        b"one"
+    );
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/docs/x.txt").await,
+        b"x one"
+    );
+    assert!(
+        head_description(&database, &alice, id)
+            .await
+            .starts_with("Restored the library to how it was after ")
+    );
+    let trash: Vec<String> = larder_service::list_trash(&database, &alice, id)
+        .await
+        .expect("the trash loads")
+        .into_iter()
+        .map(|item| item.name)
+        .collect();
+    assert!(trash.contains(&"new.txt".to_owned()), "{trash:?}");
+    let after = head().await;
+    assert!(
+        !larder_service::restore_library(&database, &alice, id, snapshot)
+            .await
+            .expect("restoring again works")
+    );
+    assert_eq!(head().await, after, "no change for nothing");
+    assert!(
+        larder_service::restore_library(&database, &alice, id, before_library_restore)
+            .await
+            .expect("undoing works")
+    );
+    assert_eq!(names("/").await, ["a.txt", "docs", "docs (1)", "new.txt"]);
+    let orphans: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM entries c
+         WHERE c.parent_node_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM entries p
+             WHERE p.library_id = c.library_id AND p.node_id = c.parent_node_id AND p.is_folder)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("the orphan check runs");
+    assert_eq!(orphans, 0);
+}
+
+async fn head_description(
+    database: &Database,
+    user: &UserRecord,
+    id: larder_core::LibraryId,
+) -> String {
+    larder_service::list_changes(database, user, id, None, 1)
+        .await
+        .expect("the changes load")
+        .remove(0)
+        .description
 }

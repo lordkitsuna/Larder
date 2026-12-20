@@ -14,6 +14,7 @@ mod login_page;
 mod modal;
 mod settings_page;
 mod shell;
+mod snapshots_page;
 mod trash_page;
 mod uploads;
 mod user_info;

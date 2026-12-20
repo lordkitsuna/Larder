@@ -102,6 +102,26 @@ pub fn history_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// The library's list of changes; with `before`, the page of changes before it.
+pub fn changes_href(library_id: &str, before: Option<i64>) -> String {
+    match before {
+        None => format!("/library/{library_id}/changes"),
+        Some(seq) => format!("/library/{library_id}/changes?before={seq}"),
+    }
+}
+
+/// The folder at `path` as it was after change `at`.
+pub fn snapshot_href(library_id: &str, at: i64, path: &str) -> String {
+    let mut href = format!("/library/{library_id}/snapshot?at={at}&p=");
+    push_query_value(&mut href, if path.is_empty() { "/" } else { path });
+    href
+}
+
+/// Link that downloads the file at `path` as it was after change `at`.
+pub fn snapshot_download_href(library_id: &str, path: &str, at: i64) -> String {
+    format!("{}&at={at}", download_href(library_id, path))
+}
+
 /// Link that downloads the entry `name` of the folder `parent` as a zip.
 pub fn zip_href(library_id: &str, parent: &str, name: &str) -> String {
     let mut href = format!("/api/v1/libraries/{library_id}/zip?path=");
