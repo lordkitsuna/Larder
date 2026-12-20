@@ -827,9 +827,10 @@ async fn retention_prunes_old_history_and_the_trash(pool: PgPool) {
             .await
             .expect("deleting works");
     }
-    let report = larder_service::run_maintenance(&database)
-        .await
-        .expect("maintenance runs");
+    let report =
+        larder_service::run_maintenance(&database, store.writer.store(), std::time::Duration::ZERO)
+            .await
+            .expect("maintenance runs");
     assert_eq!(report.libraries, 2, "the unlimited library is skipped");
 
     let versions = |id| {
@@ -893,12 +894,199 @@ async fn retention_prunes_old_history_and_the_trash(pool: PgPool) {
     let hidden = larder_service::restore_library(&database, &alice, limited, oldest - 1).await;
     assert!(matches!(hidden, Err(FilesError::NotFound)), "{hidden:?}");
 
-    let again = larder_service::run_maintenance(&database)
-        .await
-        .expect("maintenance runs again");
+    let again =
+        larder_service::run_maintenance(&database, store.writer.store(), std::time::Duration::ZERO)
+            .await
+            .expect("maintenance runs again");
     assert_eq!(
         again.pruned,
         larder_service::Pruned::default(),
         "nothing more to prune"
+    );
+}
+
+/// Rows and files of the chunks of `data` (chunked as uploads chunk it).
+async fn chunk_state(pool: &PgPool, store: &TempStore, data: &[u8]) -> Vec<(bool, bool)> {
+    let mut ids = Vec::new();
+    let mut chunker = larder_chunk::Chunker::new(larder_chunk::ChunkParams::default());
+    let mut collect = |chunk: larder_chunk::ChunkRef<'_>| {
+        ids.push(chunk.id);
+        Ok::<(), std::convert::Infallible>(())
+    };
+    chunker.push(data, &mut collect).expect("chunking works");
+    chunker.finish(&mut collect).expect("chunking works");
+    let mut state = Vec::new();
+    for id in ids {
+        let row: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chunks WHERE id = $1)")
+            .bind(id.as_bytes().as_slice())
+            .fetch_one(pool)
+            .await
+            .expect("the chunk query runs");
+        state.push((
+            row,
+            store
+                .writer
+                .store()
+                .contains(&id)
+                .expect("the store answers"),
+        ));
+    }
+    state
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn gc_deletes_what_nothing_uses(pool: PgPool) {
+    use std::time::Duration;
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("gc");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    let gone = larder_service::create_library(&database, &alice, "Gone")
+        .await
+        .expect("the library can be created")
+        .id;
+    let shared = bytes("shared", 300_000);
+    let alone = bytes("alone", 200_000);
+    let text = b"compressible text, line after line\n".repeat(20_000);
+    for (library, name, data) in [
+        (id, "/a.bin", &shared),
+        (id, "/b.bin", &alone),
+        (id, "/c.bin", &shared),
+        (id, "/text.txt", &text),
+        (gone, "/g.bin", &bytes("gone", 100_000)),
+    ] {
+        larder_service::upload_stream(
+            &database,
+            &store.writer,
+            &alice,
+            library,
+            &path(name),
+            body(data),
+        )
+        .await
+        .expect("the upload works");
+    }
+    let (size, stored): (i32, Option<i32>) =
+        sqlx::query_as("SELECT size, stored_size FROM chunks ORDER BY size DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .expect("the chunk row loads");
+    assert_eq!(size, i32::try_from(text.len()).expect("small"));
+    assert!(
+        stored.expect("recorded") < size / 10,
+        "the stored size is the compressed one"
+    );
+
+    // A chunk uploaded but never committed, and a file left without a row.
+    let pending = bytes("pending", 50_000);
+    larder_service::upload_chunk(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        ChunkId::for_data(&pending),
+        pending.clone(),
+    )
+    .await
+    .expect("the chunk uploads");
+    let orphan = bytes("orphan", 40_000);
+    store
+        .writer
+        .store()
+        .write(&ChunkId::for_data(&orphan), &orphan)
+        .expect("the orphan is written");
+
+    for name in ["/a.bin", "/b.bin"] {
+        larder_service::delete_path(&database, &alice, id, &path(name))
+            .await
+            .expect("deleting works");
+    }
+    larder_service::delete_library(&database, &alice, gone)
+        .await
+        .expect("the library can be deleted");
+    age(&pool, id, 40).await;
+    sqlx::query("UPDATE libraries SET deleted_at = deleted_at - interval '40 days' WHERE id = $1")
+        .bind(gone.get())
+        .execute(&pool)
+        .await
+        .expect("the library can be aged");
+
+    // Within the grace period, new chunks and files stay.
+    let report =
+        larder_service::run_maintenance(&database, store.writer.store(), Duration::from_secs(3600))
+            .await
+            .expect("maintenance runs");
+    assert_eq!(report.purged_libraries, 1);
+    assert_eq!(
+        report.versions, 2,
+        "b.bin's and a.bin's (c.bin has its own)"
+    );
+    assert_eq!((report.chunks, report.orphan_files), (0, 0), "all recent");
+    assert_eq!(chunk_state(&pool, &store, &alone).await, [(true, true)]);
+
+    let report = larder_service::run_maintenance(&database, store.writer.store(), Duration::ZERO)
+        .await
+        .expect("maintenance runs");
+    assert_eq!(report.chunks, 3, "b.bin's, g.bin's and the uncommitted one");
+    assert_eq!(report.orphan_files, 1);
+    assert_eq!(chunk_state(&pool, &store, &alone).await, [(false, false)]);
+    assert_eq!(
+        chunk_state(&pool, &store, &shared).await,
+        [(true, true)],
+        "c.bin uses it"
+    );
+    assert_eq!(chunk_state(&pool, &store, &pending).await, [(false, false)]);
+    assert!(
+        !store
+            .writer
+            .store()
+            .contains(&ChunkId::for_data(&orphan))
+            .expect("answers")
+    );
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/c.bin").await,
+        shared
+    );
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/text.txt").await,
+        text
+    );
+
+    // Uploading swept content again stores it again.
+    larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/b2.bin"),
+        body(&alone),
+    )
+    .await
+    .expect("the upload works");
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/b2.bin").await,
+        alone
+    );
+
+    // A row whose file went missing (a sweep between the check and the
+    // record): uploading the chunk again writes the file back.
+    let chunk = ChunkId::for_data(&pending);
+    larder_service::upload_chunk(&database, &store.writer, &alice, id, chunk, pending.clone())
+        .await
+        .expect("the chunk uploads");
+    store
+        .writer
+        .store()
+        .remove(&chunk)
+        .expect("the file can be removed");
+    larder_service::upload_chunk(&database, &store.writer, &alice, id, chunk, pending.clone())
+        .await
+        .expect("the chunk uploads again");
+    assert_eq!(
+        store.writer.store().read(&chunk).expect("the file is back"),
+        pending
     );
 }

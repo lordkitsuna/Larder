@@ -21,18 +21,15 @@ startup, and opens the chunk store in `data_dir`. What works:
   from it, restore an entry or the whole library (D-025).
 - Chunks are stored zstd-compressed when that saves space (D-026).
 - Retention: the trash keeps 30 days, history a year (the previous version
-  always), or everything per library; an hourly job prunes (D-027).
+  always), or everything per library; an hourly job prunes, then deletes
+  unused file versions, chunks and chunk files (D-027).
 
 Decisions: docs/DECISIONS.md D-001 to D-027.
 
 ## Next
-Step 6.5, the rest (PLAN.md "6.5"), committed to `main`:
-- the GC sweep in the job loop: file versions no row references, then
-  chunks no version references (older than a grace period; an upload's
-  `record_chunk` refreshes `created_at`, and after recording, the upload
-  checks that the chunk file still exists and writes it again if a sweep
-  removed it), chunk files with no row (by mtime), and libraries deleted
-  more than 30 days ago (`purge_library`); record `chunks.stored_size`;
-- the library history setting in the UI (1 year or unlimited) with the
-  space history takes, and the trash and history notes following it.
-Deletes stay synchronous: 100,101 entries take under a second (D-021).
+Step 6.5, the rest (PLAN.md "6.5"), committed to `main`: the library history
+setting in the UI (1 year or unlimited, `set_history_days`) with the space
+the library and its history take (`chunks.stored_size`, falling back to
+`size`), and the trash and history notes following the setting. Deletes
+stay synchronous: 100,101 entries take under a second (D-021). Then phase 7
+(encrypted libraries).

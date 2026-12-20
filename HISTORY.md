@@ -306,3 +306,24 @@ Tests:
 - the 100,101-entry test purges the deleted folder after 40 days (300,303
   rows in 0.5 s).
 
+## 6.5b The GC sweep (2026-12-20)
+Migration 0005 (index on `entries.file_version_id`). New `gc.rs` in
+larder-db: `delete_unreferenced_versions`, `begin_chunk_deletion` (returns
+a `ChunkDeletion` that holds the transaction while the files go),
+`chunks_without_rows`, `libraries_deleted_before`. `run_maintenance` now
+takes the store and a grace period and runs the sweep after retention;
+`ChunkStore::modified` gives a file's mtime. `ChunkWriter::write` returns
+what it stored, `record_chunk` records `stored_size` and refreshes
+`created_at`, and an upload that did not write a chunk's file checks it
+after recording and writes it again if needed. The server sweeps hourly
+with a 24-hour grace period.
+
+Tests:
+- DB: within the grace period only the deleted library and unused versions
+  go; then the unused chunks (a deleted file's, the purged library's, an
+  uncommitted upload's) lose row and file, a chunk shared with a live file
+  stays, an orphan file goes, the stored size of a text chunk is its
+  compressed size; swept content uploads again; a chunk whose file vanished
+  under its row is written back when uploaded again;
+- the 100,101-entry purge now also runs the sweep (0.9 s).
+

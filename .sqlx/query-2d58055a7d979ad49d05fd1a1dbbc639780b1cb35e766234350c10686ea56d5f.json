@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM file_versions v\n             WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.file_version_id = v.id)\n               AND NOT EXISTS (SELECT 1 FROM entry_history h WHERE h.file_version_id = v.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2d58055a7d979ad49d05fd1a1dbbc639780b1cb35e766234350c10686ea56d5f"
+}

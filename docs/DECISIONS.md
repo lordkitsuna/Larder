@@ -678,5 +678,27 @@ Carries out D-022.
 - **Job loop**: `larder serve` runs maintenance a minute after startup, then
   hourly (`jobs.rs`); stopping mid-run loses nothing.
 - Measured: purging 300,303 history rows (a 100,101-entry folder deleted
-  three times, 40 days ago) took 0.5 s.
+  three times, 40 days ago) took 0.5 s; with the GC sweep after it, 0.9 s.
+- **GC sweep**, after retention in the same run:
+  1. libraries deleted more than 30 days ago are purged (`purge_library`);
+  2. file versions no live or history row refers to are deleted, with their
+     chunk lists (copies share versions, so this is by reference, D-020);
+     migration 0005 indexes `entries.file_version_id` for the foreign key's
+     check;
+  3. chunks no version uses, recorded longer ago than the grace period, are
+     deleted 1,000 at a time: the rows are deleted (`FOR UPDATE SKIP
+     LOCKED`), their files removed, then the transaction commits;
+  4. chunk files with no row (a crash between the rename and the row) are
+     removed if their mtime is older than the grace period.
+  The server's grace period is 24 hours: an upload's chunks are unused until
+  its file is committed.
+- **Uploads against the sweep**: `record_chunk` now refreshes the row's
+  `created_at` (and records `stored_size`), so a recorded chunk is safe from
+  the sweep for the grace period, and a recording waits while a sweep holds
+  the row. An upload that did not write the chunk file itself (the row or
+  the file already existed) checks after recording that the file is still
+  there, and writes it again if a sweep removed it in between. A commit
+  that names chunks the client was told were present, and that a sweep
+  removed meanwhile, fails cleanly (foreign key and library check): the
+  client uploads again.
 

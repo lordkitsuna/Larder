@@ -64,21 +64,31 @@ impl Database {
 
     /// Records that chunk `id` is durable in the store and that its bytes were
     /// uploaded into `library_id`. Call only after the chunk file is durable.
+    /// `stored_size` is what the file takes, if this upload wrote it. An
+    /// existing row gets a fresh `created_at`, which keeps the GC sweep away
+    /// from it for its grace period (D-027).
     ///
     /// # Panics
-    /// If `size` exceeds `i32::MAX`; chunks are at most 16 MiB.
+    /// If a size exceeds `i32::MAX`; chunks are at most 16 MiB.
     pub async fn record_chunk(
         &self,
         library_id: LibraryId,
         id: &[u8; 32],
         size: u32,
+        stored_size: Option<usize>,
     ) -> Result<(), DatabaseError> {
         let size = i32::try_from(size).expect("chunks are at most 16 MiB");
+        let stored_size =
+            stored_size.map(|bytes| i32::try_from(bytes).expect("chunks are at most 16 MiB"));
         let mut transaction = self.pool().begin().await?;
         sqlx::query!(
-            "INSERT INTO chunks (id, size) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO chunks (id, size, stored_size) VALUES ($1, $2, $3)
+             ON CONFLICT (id) DO UPDATE
+             SET created_at = now(),
+                 stored_size = COALESCE(EXCLUDED.stored_size, chunks.stored_size)",
             id.as_slice(),
             size,
+            stored_size,
         )
         .execute(&mut *transaction)
         .await?;

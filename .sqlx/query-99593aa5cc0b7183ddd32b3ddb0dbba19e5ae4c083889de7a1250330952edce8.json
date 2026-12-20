@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM chunks WHERE id IN (\n                 SELECT c.id FROM chunks c\n                 WHERE c.created_at < now() - make_interval(secs => $1::bigint)\n                   AND NOT EXISTS (SELECT 1 FROM file_version_chunks f WHERE f.chunk_id = c.id)\n                 LIMIT $2\n                 FOR UPDATE SKIP LOCKED)\n             RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "chunks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "99593aa5cc0b7183ddd32b3ddb0dbba19e5ae4c083889de7a1250330952edce8"
+}

@@ -713,8 +713,21 @@ async fn deleting_a_huge_folder(pool: PgPool) {
     .execute(&pool)
     .await
     .expect("the changes can be aged");
+    /// Removes the temp store however the test ends.
+    struct TempRoot(std::path::PathBuf);
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root =
+        TempRoot(std::env::temp_dir().join(format!("larder-huge-store-{}", std::process::id())));
+    let store = std::sync::Arc::new(
+        larder_store::ChunkStore::open(&root.0, larder_store::StoreOptions::default())
+            .expect("the temp store opens"),
+    );
     let start = std::time::Instant::now();
-    let report = larder_service::run_maintenance(&database)
+    let report = larder_service::run_maintenance(&database, &store, std::time::Duration::ZERO)
         .await
         .expect("maintenance runs");
     eprintln!("retention purged {report:?} in {:?}", start.elapsed());

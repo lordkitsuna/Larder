@@ -110,8 +110,8 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
 ### Baseline
 73 tests in `cargo test --workspace` (larder-app 6, larder-chunk 11, larder-core 7,
 larder-db 4, larder-server 19 unit + 7 router, larder-service 12, larder-store 7);
-database suite 28 (larder-db 2, larder-server 1 healthz + 4 login + 3 upload_api,
-larder-service 5 auth + 8 libraries + 5 uploads; the command runs 70 including
+database suite 29 (larder-db 2, larder-server 1 healthz + 4 login + 3 upload_api,
+larder-service 5 auth + 8 libraries + 6 uploads; the command runs 71 including
 those crates' other tests); e2e 8
 (`tests/browser.rs`: login flow, libraries and folders). Update when the
 counts change.

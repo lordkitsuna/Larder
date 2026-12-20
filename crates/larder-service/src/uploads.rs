@@ -15,6 +15,7 @@ use larder_db::NewFileVersion;
 use larder_db::UserRecord;
 
 use crate::chunk_writer::ChunkWriter;
+use crate::chunk_writer::Stored;
 use crate::libraries::FilesError;
 use crate::libraries::library;
 
@@ -78,6 +79,12 @@ pub async fn upload_chunk(
 
 /// Makes a verified chunk durable (unless the store has it) and records it
 /// for the library.
+///
+/// The GC sweep (D-027) deletes a chunk's row and then its file, under the
+/// row's lock; recording refreshes the row's time, so the sweep leaves it
+/// alone afterwards. A file that was there when this looked may still be
+/// gone by the time it is recorded, so after recording a chunk it did not
+/// write, this checks the file and writes it again if needed.
 async fn store_chunk(
     database: &Database,
     writer: &ChunkWriter,
@@ -85,17 +92,42 @@ async fn store_chunk(
     id: ChunkId,
     data: Vec<u8>,
 ) -> Result<(), FilesError> {
+    let storage = |error: std::io::Error| FilesError::Storage(error.to_string());
     let size = u32::try_from(data.len()).map_err(|_| FilesError::ChunkSize)?;
-    if !database.chunk_exists(id.as_bytes()).await? {
-        writer
-            .write(id, data)
-            .await
-            .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let mut kept = Some(data);
+    let mut stored_size = None;
+    if !database.chunk_exists(id.as_bytes()).await?
+        && let Some(data) = kept.take()
+        && let Stored::Written { stored_size: bytes } =
+            writer.write(id, data).await.map_err(storage)?
+    {
+        stored_size = Some(bytes);
     }
     database
-        .record_chunk(library_id, id.as_bytes(), size)
+        .record_chunk(library_id, id.as_bytes(), size, stored_size)
         .await?;
+    if stored_size.is_none() && !chunk_file_exists(writer, id).await? {
+        let data = kept.ok_or_else(|| {
+            FilesError::Storage("the chunk was removed while it was stored; try again".to_owned())
+        })?;
+        if let Stored::Written { stored_size: bytes } =
+            writer.write(id, data).await.map_err(storage)?
+        {
+            database
+                .record_chunk(library_id, id.as_bytes(), size, Some(bytes))
+                .await?;
+        }
+    }
     Ok(())
+}
+
+/// Whether the store has the chunk's file.
+async fn chunk_file_exists(writer: &ChunkWriter, id: ChunkId) -> Result<bool, FilesError> {
+    let store = std::sync::Arc::clone(writer.store());
+    tokio::task::spawn_blocking(move || store.contains(&id))
+        .await
+        .map_err(|error| FilesError::Storage(error.to_string()))?
+        .map_err(|error| FilesError::Storage(error.to_string()))
 }
 
 /// Puts a file made of `chunks` (in order, all uploaded into this library) at

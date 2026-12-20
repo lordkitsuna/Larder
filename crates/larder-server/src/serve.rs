@@ -54,12 +54,15 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         source,
     })?;
     tracing::info!("chunk store ready in {}", config.data_dir.display());
-    crate::jobs::spawn(database.clone());
     let services = Services {
         database,
         cookie_scheme: config.cookie_scheme(),
         chunks: ChunkWriter::start(store),
     };
+    crate::jobs::spawn(
+        services.database.clone(),
+        std::sync::Arc::clone(services.chunks.store()),
+    );
 
     let listener = TcpListener::bind(config.listen)
         .await

@@ -4,6 +4,7 @@
 mod database;
 mod database_url;
 mod files;
+mod gc;
 mod history;
 mod libraries;
 mod retention;
@@ -21,6 +22,7 @@ pub use files::CommittedFile;
 pub use files::NewFileVersion;
 pub use files::SubtreeEntry;
 pub use files::VersionChunk;
+pub use gc::ChunkDeletion;
 pub use history::VersionRecord;
 pub use libraries::LibraryError;
 pub use libraries::LibraryRecord;

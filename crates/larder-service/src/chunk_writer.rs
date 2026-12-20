@@ -9,6 +9,7 @@ use std::sync::Arc;
 use larder_chunk::ChunkId;
 use larder_store::ChunkStore;
 use larder_store::EncodedChunk;
+use larder_store::WriteOutcome;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
@@ -19,7 +20,16 @@ const QUEUE_LENGTH: usize = 16;
 struct Job {
     id: ChunkId,
     chunk: EncodedChunk,
-    done: oneshot::Sender<io::Result<()>>,
+    done: oneshot::Sender<io::Result<Stored>>,
+}
+
+/// What [`ChunkWriter::write`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    /// Wrote the chunk file, taking this many bytes.
+    Written { stored_size: usize },
+    /// The store already had the chunk.
+    AlreadyPresent,
 }
 
 /// Handle to the writer thread. Cheap to clone; the thread ends when the last
@@ -64,7 +74,7 @@ impl ChunkWriter {
     /// of `data` (verify ids received from clients first). The chunk is
     /// compressed (if that pays) on a blocking thread of the caller's, so
     /// the writer thread only writes (D-026).
-    pub async fn write(&self, id: ChunkId, data: Vec<u8>) -> io::Result<()> {
+    pub async fn write(&self, id: ChunkId, data: Vec<u8>) -> io::Result<Stored> {
         let chunk = tokio::task::spawn_blocking(move || EncodedChunk::encode(data))
             .await
             .map_err(io::Error::other)?;
@@ -90,7 +100,12 @@ fn run(store: &ChunkStore, mut receiver: mpsc::Receiver<Job>) {
         let mut batch = store.batch();
         let mut results = Vec::with_capacity(jobs.len());
         for job in &jobs {
-            results.push(batch.add(&job.id, &job.chunk).map(|_| ()));
+            results.push(batch.add(&job.id, &job.chunk).map(|outcome| match outcome {
+                WriteOutcome::Written => Stored::Written {
+                    stored_size: job.chunk.stored_len(),
+                },
+                WriteOutcome::AlreadyPresent => Stored::AlreadyPresent,
+            }));
         }
         let committed = batch.commit();
         for (job, result) in jobs.into_iter().zip(results) {
@@ -132,7 +147,15 @@ mod tests {
         // A compressible chunk is stored compressed; tiny ones are not.
         let text = b"the writer compresses what pays\n".repeat(10_000);
         let id = ChunkId::for_data(&text);
-        writer.write(id, text.clone()).await.unwrap();
+        let stored = writer.write(id, text.clone()).await.unwrap();
+        assert!(
+            matches!(stored, Stored::Written { stored_size } if stored_size < text.len() / 10),
+            "{stored:?}"
+        );
+        assert_eq!(
+            writer.write(id, text.clone()).await.unwrap(),
+            Stored::AlreadyPresent
+        );
         assert!(writer.store().compressed_path(&id).exists(), "compressed");
         assert_eq!(writer.store().read(&id).unwrap(), text, "reads back");
         assert!(

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id AS \"id!\" FROM unnest($1::bytea[]) AS u (id)\n               WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.id = u.id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "ByteaArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b5b69b759ddc7dada3c4344faffdc332366220377ee648ef8efd133c34c4c07e"
+}

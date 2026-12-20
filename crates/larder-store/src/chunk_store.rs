@@ -235,6 +235,16 @@ impl ChunkStore {
         Ok(removed)
     }
 
+    /// When the chunk's file was last written.
+    pub fn modified(&self, id: &ChunkId) -> io::Result<std::time::SystemTime> {
+        match fs::metadata(self.path(id)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                fs::metadata(self.compressed_path(id))?.modified()
+            }
+            result => result?.modified(),
+        }
+    }
+
     /// Every stored chunk id, for the GC sweep. File names that aren't chunk ids
     /// are skipped.
     pub fn ids(&self) -> io::Result<Vec<ChunkId>> {
