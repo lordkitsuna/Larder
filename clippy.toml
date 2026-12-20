@@ -1,0 +1,13 @@
+# Advisory only: run `cargo clippy --workspace -- -W clippy::too_many_lines`
+# (STYLE.md "Modules"). Not enabled in the workspace lints.
+too-many-lines-threshold = 100
+
+disallowed-methods = [
+    { path = "std::sync::PoisonError::into_inner", reason = "never reach into a poisoned mutex (STYLE.md Errors)" },
+    { path = "std::sync::PoisonError::get_ref", reason = "never reach into a poisoned mutex (STYLE.md Errors)" },
+    { path = "std::sync::PoisonError::get_mut", reason = "never reach into a poisoned mutex (STYLE.md Errors)" },
+    { path = "std::panic::catch_unwind", reason = "don't call catch_unwind (STYLE.md Errors)" },
+]
+
+# Tests may unwrap (STYLE.md Errors).
+allow-unwrap-in-tests = true

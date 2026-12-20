@@ -1,0 +1,86 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/lordkitsuna/Larder"
+publish = false
+
+[workspace.dependencies]
+larder-app = { path = "crates/larder-app" }
+
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+console_error_panic_hook = "0.1.7"
+http = "1.6.0"
+leptos = "0.8.23"
+leptos_axum = "0.8.10"
+leptos_meta = "0.8.7"
+leptos_router = "0.8.17"
+rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+toml = "1.2.3"
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+wasm-bindgen = "0.2.130"
+
+# Lints enforcing the rules marked [lint] in STYLE.md. Each crate opts in with
+# `[lints] workspace = true`.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+wildcard_imports = "deny"
+redundant_clone = "deny"
+ptr_arg = "deny"
+fn_params_excessive_bools = "deny"
+unwrap_used = "deny"
+manual_let_else = "deny"
+unnecessary_unwrap = "deny"
+missing_assert_message = "deny"
+disallowed_methods = "deny"
+should_implement_trait = "deny"
+derivable_impls = "deny"
+new_ret_no_self = "deny"
+wrong_self_convention = "deny"
+len_without_is_empty = "deny"
+return_self_not_must_use = "deny"
+needless_for_each = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_panics_doc = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# Profile cargo-leptos uses for the browser bundle (lib-profile-release).
+# opt-level 3, not "z": the upload worker chunks and hashes in WASM, so speed
+# matters more than a few kilobytes.
+[profile.wasm-release]
+inherits = "release"
+opt-level = 3
+panic = "abort"
+
+[[workspace.metadata.leptos]]
+name = "larder"
+bin-package = "larder-server"
+bin-target = "larder"
+# cargo-leptos otherwise expects the executable to be named after the package.
+bin-exe-name = "larder"
+lib-package = "larder-wasm"
+output-name = "larder"
+site-root = "target/site"
+site-pkg-dir = "pkg"
+style-file = "crates/larder-app/style/main.css"
+assets-dir = "crates/larder-app/public"
+site-addr = "127.0.0.1:3000"
+reload-port = 3001
+bin-args = ["serve"]
+lib-profile-release = "wasm-release"
+env = "DEV"

@@ -1,0 +1,100 @@
+/* Larder base styles. Values modelled on Seafile's web UI
+   (docs/inventory/seafile-features.md). */
+
+:root {
+  --accent: #ed7109;
+  --text: #212529;
+  --text-muted: #666;
+  --border: #eee;
+  --side-bg: #f8f8f8;
+  --top-bar-height: 48px;
+  --side-nav-width: 240px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.frame {
+  display: grid;
+  grid-template-columns: var(--side-nav-width) 1fr;
+  grid-template-rows: var(--top-bar-height) 1fr;
+  grid-template-areas:
+    "top top"
+    "side main";
+  height: 100vh;
+}
+
+.top-bar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.logo {
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.side-nav {
+  grid-area: side;
+  padding: 16px 8px;
+  background: var(--side-bg);
+  border-right: 1px solid var(--border);
+}
+
+.side-nav-heading {
+  margin: 0 8px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.side-nav-item {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.side-nav-item.active {
+  background: #fff3e8;
+  color: var(--accent);
+}
+
+.main-pane {
+  grid-area: main;
+  padding: 0 16px;
+  overflow: auto;
+}
+
+.pane-title h1 {
+  margin: 12px 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.empty {
+  color: var(--text-muted);
+}
+
+.button {
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}

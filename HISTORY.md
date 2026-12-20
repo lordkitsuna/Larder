@@ -11,3 +11,14 @@ with a keyed-hash lookup column, content as large FastCDC/BLAKE3 chunks on disk,
 and end-to-end encrypted libraries in WASM. Read seafile-server, seafile and seahub (shallow clones in the git-ignored
 `scratch/ref/`) to find Seafile's bottlenecks (D-002). Nothing installed. Done in a
 local session acting under the cloud-session primer.
+
+## 1.1 Workspace skeleton and single binary (2026-12-19)
+Cargo workspace with seven crates (core, chunk, store, db as stubs; app, wasm,
+server working), workspace lints and clippy.toml for STYLE.md's [lint] rules.
+`larder serve` renders a Seafile-style frame with Leptos 0.8.23 SSR and hydrates it;
+config from `larder.toml` plus `LARDER_LISTEN`/`LARDER_DATA_DIR`; graceful
+shutdown on Ctrl-C/SIGTERM. Site assets embedded with rust-embed, with brotli/gzip
+variants, ETag revalidation and `..` rejection. Verified: the release binary alone
+in an empty directory serves the page, WASM, CSS and favicon. Installed:
+cargo-leptos 0.3.13 (`~/.cargo/bin`); the owner installed Arch `rust-wasm` and
+updated `rust` to the same release. Gotchas in D-011. Local session.

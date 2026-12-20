@@ -1,0 +1,7 @@
+[env]
+# leptos 0.8 names the WASM file in the page `<name>.wasm` only when
+# LEPTOS_OUTPUT_NAME is set at compile time (cargo-leptos sets it), and
+# `<name>_bg.wasm` otherwise. Setting it for every build keeps plain
+# `cargo build`/`cargo test` consistent with `cargo leptos build`.
+# Must match `output-name` in Cargo.toml.
+LEPTOS_OUTPUT_NAME = "larder"

@@ -34,7 +34,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
   commit includes `PROGRESS.md`, a `HISTORY.md` entry and any new lasting gotchas in
   `docs/`.
 
-## Layout (planned; step 1.1 creates it, update this map as crates appear)
+## Layout (crates exist since step 1.1; most are stubs until their step)
 | Path | Job |
 |---|---|
 | `crates/larder-core` | Domain types and rules, no I/O: ids, path names, permissions, errors. |
@@ -42,23 +42,32 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 | `crates/larder-store` | Chunk store on disk (atomic writes, reads, GC sweep). |
 | `crates/larder-db` | sqlx queries and embedded migrations (`crates/larder-db/migrations`). |
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. |
-| `crates/larder-server` | The `larder` binary: Axum router, config, CLI, embedded assets. |
+| `crates/larder-server` | The `larder` binary: Axum router, config, CLI, embedded assets (`build.rs` prepares `target/site`). |
 | `crates/larder-wasm` | Browser entry point: hydration, upload worker (chunk, hash, encrypt). |
-| `scripts/` | Dev helpers, e.g. `dev-db.sh` (podman Postgres 19). |
+| `crates/larder-app/style/main.css`, `crates/larder-app/public/` | Stylesheet (served as `/pkg/larder.css`) and static files copied to the site root. |
+| `scripts/` | Dev helpers, e.g. `dev-db.sh` (podman Postgres 19, from step 1.2). |
 | `scratch/` | Git-ignored. Reference clones (`scratch/ref/`), experiments. |
 | `.agent-tmp/` | Git-ignored. `TASK.md`, `WORK.md`. |
 
-## Build and test (to be filled in by step 1.1; these are the intended commands)
+## Build and test
+Tools: Arch's `rust` and `rust-wasm` packages (no rustup; both must be the same
+package release, see D-011), `cargo-leptos` 0.3.13 in `~/.cargo/bin` (not on PATH:
+call it as `~/.cargo/bin/cargo-leptos` or add it to PATH).
 - Format: `cargo fmt --all --check`
 - Lints: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - WASM check: `cargo check -p larder-chunk -p larder-wasm --target wasm32-unknown-unknown`
 - Tests (no database): `cargo test --workspace`
-- Database tests: `scripts/dev-db.sh up`, then
-  `LARDER_TEST_DATABASE_URL=... cargo test --workspace --features db-tests -- --test-threads=4`.
+- Release build (the single binary):
+  `~/.cargo/bin/cargo-leptos build --release --precompress` → `target/release/larder`.
+  Always pass `--precompress`: without it the server may embed a stale bundle
+  (D-011). A plain `cargo build --release` gives a binary without the browser
+  bundle (it warns at startup).
+- Dev server with reload: `~/.cargo/bin/cargo-leptos watch` → http://127.0.0.1:3000
+- Database tests (from step 1.2): `scripts/dev-db.sh up`, then
+  `LARDER_TEST_DATABASE_URL=... cargo test --workspace --features db-tests`.
   Never run at the same time as the regular suite.
-- Release build: `cargo leptos build --release` → `target/release/larder`.
 - Advisory long-function check: `cargo clippy --workspace -- -W clippy::too_many_lines`.
-- Baseline: 0 tests (no code yet). Update this line whenever the count changes.
+- Baseline: 10 tests (larder-server: 7 unit, 3 router). Update when the count changes.
 
 ## Rules specific to this project
 - **No code copied from Seafile.** seafile-server is AGPLv3, the client GPLv2 and

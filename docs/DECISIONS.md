@@ -124,3 +124,36 @@ web UI are a reference only, and no Seafile code is copied (AGPLv3/GPLv2).
 GPL-3.0-only (`LICENSE`), repository `lordkitsuna/Larder` on GitHub. GPLv3 has no
 network clause, so it doesn't oblige hosted instances to publish changes (AGPLv3
 would). Compatible with D-008: no Seafile code is used.
+
+## D-010 Leptos 0.8 stable, not 0.9 (step 1.1, 2026-12-19)
+leptos 0.8.23 with leptos_axum 0.8.10, leptos_meta 0.8.7, leptos_router 0.8.17
+(the sub-crates have their own version numbers) and cargo-leptos 0.3.13. 0.9 was at
+0.9.0-rc2; move to it in a separate `deps` step once it is stable.
+
+## D-011 Build gotchas found in step 1.1
+- **Front end before server.** cargo-leptos 0.3.13 builds the WASM front end and the
+  server in parallel unless `release && precompress`
+  (`cargo-leptos/src/command/build.rs`, `build_proj`). `precompress` is only a CLI
+  flag (`--precompress`/`-P`, `src/config/cli.rs`); a `precompress` key in the
+  workspace metadata is silently ignored. So release builds must use
+  `cargo leptos build --release --precompress`; then `rust-embed` sees the fresh
+  `target/site`, and the `.br`/`.gz` copies are embedded and served (the WASM
+  bundle goes from 372 KB to 105 KB with brotli).
+- **Executable name.** cargo-leptos looks for the server executable under the
+  package name (`larder-server`) unless `bin-exe-name = "larder"` is set.
+- **`target/site` must exist** for `rust-embed` to compile; `larder-server/build.rs`
+  creates it and tells cargo to rebuild when it changes. The embed path is relative
+  to the crate (`../../target/site`), so a custom `CARGO_TARGET_DIR` breaks it.
+- **WASM file name.** leptos 0.8's `HydrationScripts` links `<name>.wasm` only when
+  `LEPTOS_OUTPUT_NAME` was set at compile time, `<name>_bg.wasm` otherwise
+  (`leptos/src/hydration/mod.rs`). `.cargo/config.toml` sets it for every build.
+- **Feature unification.** `larder-wasm` depends on `larder-app/hydrate` only under
+  `cfg(target_arch = "wasm32")`, so `cargo clippy --workspace` on the host never
+  enables `hydrate` and `ssr` together.
+- **AutoReload** renders only when `LEPTOS_WATCH` is set (`cargo leptos watch`), so
+  the shell can always include it.
+- **Arch toolchain.** `rust` and `rust-wasm` must be the same package release
+  (`1:1.100.1-1` with `-2` fails with E0514 "compiled by an incompatible version
+  of rustc"). Upgrade both together.
+- **Leptos options** are built in code (`router.rs`), not read from Cargo.toml or
+  `LEPTOS_*` variables, so the binary runs anywhere without them.

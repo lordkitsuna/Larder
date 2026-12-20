@@ -1,0 +1,21 @@
+[package]
+name = "larder-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Only for the browser target: on the host this crate is empty, so workspace-wide
+# builds never enable `larder-app/hydrate` next to `larder-app/ssr`.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook.workspace = true
+larder-app = { workspace = true, features = ["hydrate"] }
+leptos = { workspace = true, features = ["hydrate"] }
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true
