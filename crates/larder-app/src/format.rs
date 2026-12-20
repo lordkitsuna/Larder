@@ -1,0 +1,118 @@
+//! Formatting shared by the server render and the browser, so both produce the
+//! same text (no hydration mismatches): times relative to a `now` sent by the
+//! server, and links to folders.
+
+use std::fmt::Write;
+
+/// "just now", "5 minutes ago", "3 hours ago", "2 days ago", or the date for
+/// anything older than 30 days. Times are seconds since 1970.
+pub fn relative_time(now: i64, then: i64) -> String {
+    let seconds = (now - then).max(0);
+    let plural = |count: i64, unit: &str| {
+        if count == 1 {
+            format!("1 {unit} ago")
+        } else {
+            format!("{count} {unit}s ago")
+        }
+    };
+    match seconds {
+        0..60 => "just now".to_owned(),
+        60..3_600 => plural(seconds / 60, "minute"),
+        3_600..86_400 => plural(seconds / 3_600, "hour"),
+        86_400..2_592_000 => plural(seconds / 86_400, "day"),
+        _ => utc_date_time(then)[..10].to_owned(),
+    }
+}
+
+/// `YYYY-MM-DD HH:MM UTC` for seconds since 1970.
+pub fn utc_date_time(time: i64) -> String {
+    let days = time.div_euclid(86_400);
+    let seconds = time.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        seconds / 3_600,
+        seconds % 3_600 / 60
+    )
+}
+
+/// Gregorian date of a day count since 1970-01-01 (Howard Hinnant's
+/// `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// Link to a folder of a library. The path goes in the query string (`p`),
+/// which the server and the browser decode the same way (D-016).
+pub fn folder_href(library_id: &str, path: &str) -> String {
+    if path.is_empty() || path == "/" {
+        return format!("/library/{library_id}");
+    }
+    let mut href = format!("/library/{library_id}?p=");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            href.push(char::from(byte));
+        } else {
+            write!(href, "%{byte:02X}").expect("writing to a String cannot fail");
+        }
+    }
+    href
+}
+
+/// `parent` with `name` appended (`/` is the root).
+pub fn join_path(parent: &str, name: &str) -> String {
+    format!("{}/{name}", parent.trim_end_matches('/'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_times() {
+        let now = 1_000_000_000;
+        assert_eq!(relative_time(now, now - 5), "just now");
+        assert_eq!(relative_time(now, now + 5), "just now", "clock skew");
+        assert_eq!(relative_time(now, now - 60), "1 minute ago");
+        assert_eq!(relative_time(now, now - 7_200), "2 hours ago");
+        assert_eq!(relative_time(now, now - 86_400 * 3), "3 days ago");
+        assert_eq!(relative_time(now, now - 86_400 * 40), "2001-07-31");
+    }
+
+    #[test]
+    fn utc_dates() {
+        assert_eq!(utc_date_time(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc_date_time(1_798_675_200 + 3_661), "2026-12-31 01:01 UTC");
+        assert_eq!(
+            utc_date_time(951_782_400),
+            "2000-02-29 00:00 UTC",
+            "leap day"
+        );
+    }
+
+    #[test]
+    fn folder_links_escape_names() {
+        assert_eq!(folder_href("id", "/"), "/library/id");
+        assert_eq!(
+            folder_href("id", "/a b/100%/x?#&+"),
+            "/library/id?p=/a%20b/100%25/x%3F%23%26%2B"
+        );
+        assert_eq!(folder_href("id", "/日"), "/library/id?p=/%E6%97%A5");
+        assert_eq!(join_path("/", "a"), "/a");
+        assert_eq!(join_path("/a", "b"), "/a/b");
+    }
+}

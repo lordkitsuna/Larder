@@ -66,24 +66,14 @@ pub async fn change_password(
     repeat_password: String,
 ) -> Result<(), ServerFnError> {
     use larder_service::AuthError;
-    use larder_service::CurrentUser;
-    use larder_service::Services;
 
     if new_password != repeat_password {
         return Err(ServerFnError::new("The new passwords differ."));
     }
-    let services = expect_context::<Services>();
+    let (services, user) = signed_in()?;
     let parts = expect_context::<http::request::Parts>();
-    let user = parts
-        .extensions
-        .get::<CurrentUser>()
-        .and_then(|CurrentUser(user)| user.as_ref());
-    let token = larder_service::session_token_from_headers(&parts.headers);
-    let (Some(user), Some(token)) = (user, token) else {
-        return Err(ServerFnError::new(
-            "Your session has ended. Please log in again.",
-        ));
-    };
+    let token =
+        larder_service::session_token_from_headers(&parts.headers).ok_or_else(session_ended)?;
     let result = larder_service::change_password(
         &services.database,
         user.id,
@@ -129,6 +119,26 @@ pub async fn current_user() -> Result<Option<UserInfo>, ServerFnError> {
         display_name: user.display_name.clone(),
         is_admin: user.role.is_admin(),
     }))
+}
+
+/// The services and the signed-in user, for server functions that need one.
+#[cfg(feature = "ssr")]
+pub(crate) fn signed_in()
+-> Result<(larder_service::Services, larder_service::UserRecord), ServerFnError> {
+    use larder_service::CurrentUser;
+
+    let parts = expect_context::<http::request::Parts>();
+    let user = parts
+        .extensions
+        .get::<CurrentUser>()
+        .and_then(|CurrentUser(user)| user.clone())
+        .ok_or_else(session_ended)?;
+    Ok((expect_context::<larder_service::Services>(), user))
+}
+
+#[cfg(feature = "ssr")]
+fn session_ended() -> ServerFnError {
+    ServerFnError::new("Your session has ended. Please log in again.")
 }
 
 /// The message to show for a failed server function call.

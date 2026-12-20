@@ -11,7 +11,8 @@ use leptos_router::components::Routes;
 use leptos_router::path;
 
 use crate::frame::Frame;
-use crate::home_page::HomePage;
+use crate::libraries_page::LibrariesPage;
+use crate::library_page::LibraryPage;
 use crate::login_page::LoginPage;
 use crate::settings_page::SettingsPage;
 
@@ -28,7 +29,8 @@ pub fn App() -> impl IntoView {
             <Routes fallback=|| view! { <p class="empty">"Page not found."</p> }>
                 <Route path=path!("/login") view=LoginPage/>
                 <ParentRoute path=path!("") view=Frame>
-                    <Route path=path!("") view=HomePage/>
+                    <Route path=path!("") view=LibrariesPage/>
+                    <Route path=path!("library/:id") view=LibraryPage/>
                     <Route path=path!("settings") view=SettingsPage/>
                 </ParentRoute>
             </Routes>

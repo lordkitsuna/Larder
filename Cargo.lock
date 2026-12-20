@@ -1581,6 +1581,7 @@ name = "larder-app"
 version = "0.1.0"
 dependencies = [
  "http",
+ "larder-core",
  "larder-service",
  "leptos",
  "leptos_axum",

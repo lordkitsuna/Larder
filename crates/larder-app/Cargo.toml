@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 http = { workspace = true, optional = true }
+larder-core = { workspace = true, optional = true }
 larder-service = { workspace = true, optional = true }
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
@@ -24,6 +25,7 @@ ssr = [
     "leptos_meta/ssr",
     "leptos_router/ssr",
     "dep:http",
+    "dep:larder-core",
     "dep:larder-service",
     "dep:leptos_axum",
 ]

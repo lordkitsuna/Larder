@@ -216,3 +216,44 @@ async fn folders_can_be_created_listed_and_deleted(pool: PgPool) {
         "the name is free after the delete: {again:?}"
     );
 }
+
+/// docs/ARCHITECTURE.md target: listing a 10,000-entry folder takes under 50 ms
+/// of server time. The bound here is looser because the test machine is shared;
+/// run with `--nocapture` to see the measured time.
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn listing_ten_thousand_entries_is_fast(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let library = larder_service::create_library(&database, &alice, "Big")
+        .await
+        .unwrap();
+    larder_service::create_folder(&database, &alice, library.id, &path("/big"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, valid_from)
+         SELECT $1, nextval('node_ids'), p.node_id, 'folder ' || n, true, p.valid_from
+         FROM entries p, generate_series(1, 10000) n
+         WHERE p.library_id = $1 AND p.name = 'big'",
+    )
+    .bind(library.id.get())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE entries").execute(&pool).await.unwrap();
+
+    let mut fastest = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        let entries = larder_service::list_folder(&database, &alice, library.id, &path("/big"))
+            .await
+            .unwrap();
+        fastest = fastest.min(start.elapsed());
+        assert_eq!(entries.len(), 10_000, "every entry is listed");
+    }
+    eprintln!("listing 10,000 entries: fastest of 5 runs {fastest:?}");
+    assert!(
+        fastest < std::time::Duration::from_millis(250),
+        "took {fastest:?}"
+    );
+}

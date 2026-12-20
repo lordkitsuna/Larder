@@ -1,6 +1,7 @@
 //! The release binary, run alone in an empty directory, in a real browser:
-//! an account made with `larder admin create-user` can log in, see the home
-//! page and log out, the pages hydrate, and the browser logs no errors.
+//! an account made with `larder admin create-user` can log in and out, change
+//! its password, and manage libraries and folders; the pages hydrate and the
+//! browser logs no errors.
 //!
 //! Needs `cargo leptos build --release --precompress` first, Chromium
 //! (`chromium` on PATH, or `LARDER_CHROME`) and `DATABASE_URL` pointing at a
@@ -37,45 +38,103 @@ use tokio::sync::mpsc;
 /// How long to wait for the server to listen and for the page to hydrate.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+/// One test's world: a throwaway database with the user `alice` (password
+/// "correct horse"), the release binary serving it, and a browser page.
+struct Harness {
+    work_dir: PathBuf,
+    database: ThrowawayDatabase,
+    _server: Child,
+    url: String,
+    browser: Browser,
+    handler_task: tokio::task::JoinHandle<()>,
+    page: Page,
+    problems: mpsc::UnboundedReceiver<String>,
+}
+
+impl Harness {
+    /// Sets everything up; `tag` keeps parallel tests' directories and
+    /// databases apart.
+    async fn start(tag: &str) -> Self {
+        let work_dir =
+            std::env::temp_dir().join(format!("larder-e2e-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&work_dir).expect("the work directory can be created");
+        let database = ThrowawayDatabase::create(tag).await;
+        create_user(&work_dir, &database.url, "alice", "Alice", "correct horse").await;
+        let (server, url) = start_server(&work_dir, &database.url).await;
+        let (browser, mut handler) = Browser::launch(
+            BrowserConfig::builder()
+                .chrome_executable(chrome_executable())
+                .user_data_dir(work_dir.join("chromium-profile"))
+                .build()
+                .expect("the browser configuration is valid"),
+        )
+        .await
+        .expect("Chromium starts");
+        let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
+        let page = browser.new_page("about:blank").await.expect("a page opens");
+        let problems = collect_problems(&page).await;
+        Self {
+            work_dir,
+            database,
+            _server: server,
+            url,
+            browser,
+            handler_task,
+            page,
+            problems,
+        }
+    }
+
+    /// Opens the site and logs in as alice.
+    async fn log_in(&self) {
+        self.page
+            .goto(self.url.as_str())
+            .await
+            .expect("the site opens");
+        wait_until(&self.page, "location.pathname === '/login'").await;
+        wait_until(&self.page, "document.body.hasAttribute('data-hydrated')").await;
+        fill_login(&self.page, "alice", "correct horse").await;
+        wait_until(&self.page, "location.pathname === '/'").await;
+        wait_until(&self.page, "document.body.hasAttribute('data-hydrated')").await;
+    }
+
+    /// Checks that the browser reported no problems, then cleans up.
+    async fn finish(mut self) {
+        // Late console messages (e.g. a failed request) arrive asynchronously.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = drain(&mut self.problems);
+        assert!(seen.is_empty(), "browser reported problems: {seen:#?}");
+        self.browser.close().await.expect("Chromium closes");
+        // Chromium writes to its profile until it exits; wait before removing it.
+        self.browser.wait().await.expect("Chromium exits");
+        self.handler_task.abort();
+        std::fs::remove_dir_all(&self.work_dir).expect("the test's work directory can be removed");
+        self.database.drop().await;
+    }
+}
+
 #[tokio::test]
-async fn log_in_see_home_and_log_out() {
-    let work_dir = std::env::temp_dir().join(format!("larder-e2e-{}", std::process::id()));
-    std::fs::create_dir_all(&work_dir).unwrap();
-    let database = ThrowawayDatabase::create().await;
-    create_user(&work_dir, &database.url, "alice", "Alice", "correct horse").await;
-    let (_server, url) = start_server(&work_dir, &database.url).await;
-
-    let (mut browser, mut handler) = Browser::launch(
-        BrowserConfig::builder()
-            .chrome_executable(chrome_executable())
-            .user_data_dir(work_dir.join("chromium-profile"))
-            .build()
-            .unwrap(),
-    )
-    .await
-    .unwrap();
-    let handler_task = tokio::spawn(async move { while handler.next().await.is_some() {} });
-
-    let page = browser.new_page("about:blank").await.unwrap();
-    let mut problems = collect_problems(&page).await;
-
+async fn log_in_change_password_and_log_out() {
+    let mut harness = Harness::start("login").await;
+    let page = &harness.page;
+    let url = harness.url.clone();
     // Signed out: the home page sends us to the login page.
     page.goto(url.as_str()).await.unwrap();
-    wait_until(&page, "location.pathname === '/login'").await;
-    wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
-    screenshot(&page, "login").await;
+    wait_until(page, "location.pathname === '/login'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    screenshot(page, "login").await;
 
     // A wrong password shows an error and stays on the page. The failed server
     // function answers 500, which the browser logs; that one is expected.
-    fill_login(&page, "alice", "wrong horse").await;
-    wait_until(&page, "document.querySelector('.form-error') !== null").await;
+    fill_login(page, "alice", "wrong horse").await;
+    wait_until(page, "document.querySelector('.form-error') !== null").await;
     let error = page.find_element(".form-error").await.unwrap();
     assert_eq!(
         error.inner_text().await.unwrap().as_deref(),
         Some("Wrong username or password.")
     );
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let unexpected: Vec<String> = drain(&mut problems)
+    let unexpected: Vec<String> = drain(&mut harness.problems)
         .into_iter()
         .filter(|problem| !(problem.contains("500") && problem.contains("/api/login")))
         .collect();
@@ -85,54 +144,200 @@ async fn log_in_see_home_and_log_out() {
     );
 
     // The right password lands on the home page with the user's name shown.
-    fill_login(&page, "alice", "correct horse").await;
-    wait_until(&page, "location.pathname === '/'").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
     wait_until(
-        &page,
+        page,
         "document.querySelector('.user-name')?.innerText === 'Alice'",
     )
     .await;
-    wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
 
     // Settings, through the user menu: change the password.
-    open_user_menu(&page).await;
-    screenshot(&page, "home-menu").await;
-    click(&page, ".user-menu a[href='/settings']").await;
-    wait_until(&page, "location.pathname === '/settings'").await;
-    wait_until(&page, "!document.querySelector('.user-menu').open").await;
+    open_user_menu(page).await;
+    screenshot(page, "home-menu").await;
+    click(page, ".user-menu a[href='/settings']").await;
+    wait_until(page, "location.pathname === '/settings'").await;
+    wait_until(page, "!document.querySelector('.user-menu').open").await;
     for (name, text) in [
         ("current_password", "correct horse"),
         ("new_password", "battery staple"),
         ("repeat_password", "battery staple"),
     ] {
-        type_into(&page, &format!("input[name={name}]"), text).await;
+        type_into(page, &format!("input[name={name}]"), text).await;
     }
-    click(&page, ".narrow-form button[type=submit]").await;
-    wait_until(&page, "document.querySelector('.form-success') !== null").await;
-    screenshot(&page, "settings").await;
+    click(page, ".narrow-form button[type=submit]").await;
+    wait_until(page, "document.querySelector('.form-success') !== null").await;
+    screenshot(page, "settings").await;
 
     // Logging out ends the session: the home page is closed again.
-    log_out(&page).await;
+    log_out(page).await;
     page.goto(url.as_str()).await.unwrap();
-    wait_until(&page, "location.pathname === '/login'").await;
+    wait_until(page, "location.pathname === '/login'").await;
 
     // Only the new password works now.
-    wait_until(&page, "document.body.hasAttribute('data-hydrated')").await;
-    fill_login(&page, "alice", "battery staple").await;
-    wait_until(&page, "location.pathname === '/'").await;
-    log_out(&page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "battery staple").await;
+    wait_until(page, "location.pathname === '/'").await;
+    log_out(page).await;
 
-    // Late console messages (e.g. a failed request) arrive asynchronously.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let seen = drain(&mut problems);
-    assert!(seen.is_empty(), "browser reported problems: {seen:#?}");
+    harness.finish().await;
+}
 
-    browser.close().await.unwrap();
-    // Chromium writes to its profile until it exits; wait before removing it.
-    browser.wait().await.unwrap();
-    handler_task.abort();
-    std::fs::remove_dir_all(&work_dir).expect("the test's work directory can be removed");
-    database.drop().await;
+#[tokio::test]
+async fn manage_libraries_and_folders() {
+    let harness = Harness::start("files").await;
+    harness.log_in().await;
+    let page = &harness.page;
+
+    // No libraries yet: the empty state; then create two.
+    wait_until(page, "document.querySelector('.empty-state') !== null").await;
+    for name in ["Photos", "Archive"] {
+        click(page, ".pane-title .toolbar button").await;
+        type_into(page, ".modal input[name=name]", name).await;
+        click(page, ".modal button[type=submit]").await;
+        wait_for_text(page, "a.item-name", name).await;
+        wait_until(page, "document.querySelector('.modal') === null").await;
+    }
+    assert_eq!(
+        texts(page, "a.item-name").await,
+        ["Archive", "Photos"],
+        "sorted by name"
+    );
+    screenshot(page, "libraries").await;
+
+    // A folder whose name needs escaping in links.
+    let folder = "Trip #1? 100% & more";
+    click_text(page, "a.item-name", "Photos").await;
+    wait_until(page, "location.pathname.startsWith('/library/')").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", folder).await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", folder).await;
+
+    // Opening it shows it in the breadcrumbs, also after a full reload (the
+    // server resolves the same escaped path).
+    click_text(page, "a.item-name", folder).await;
+    wait_for_text(page, ".crumb.current", folder).await;
+    let location: String = page
+        .evaluate("location.href")
+        .await
+        .expect("the location can be read")
+        .into_value()
+        .expect("location.href is a string");
+    page.goto(location.as_str())
+        .await
+        .expect("the folder reloads");
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_for_text(page, ".crumb.current", folder).await;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "inner").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "inner").await;
+
+    // Back to the library root through the breadcrumbs; select the folder to
+    // see its details, then delete it with everything in it.
+    click(page, "a.crumb").await;
+    wait_for_text(page, ".crumb.current", "Photos").await;
+    wait_for_text(page, "a.item-name", folder).await;
+    click(page, ".item-table tbody tr .time-cell").await;
+    wait_for_text(page, ".details-panel h2", folder).await;
+    screenshot(page, "folder-details").await;
+    click(page, ".details-actions button").await;
+    wait_until(page, "document.querySelector('.modal') !== null").await;
+    screenshot(page, "delete-dialog").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+
+    // Back on My Libraries: rename one library and delete the other.
+    click(page, ".side-nav a").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_for_text(page, "a.item-name", "Archive").await;
+    click(
+        page,
+        ".item-table tbody tr:first-child .row-action[title=Rename]",
+    )
+    .await;
+    // Clear the prefilled name (clicking into the field would undo a selection).
+    page.evaluate("document.querySelector('.modal input[name=name]').value = ''")
+        .await
+        .expect("the name field can be cleared");
+    type_into(page, ".modal input[name=name]", "Old stuff").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Old stuff").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click(
+        page,
+        ".item-table tbody tr:first-child .row-action[title=Delete]",
+    )
+    .await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('a.item-name').length === 1",
+    )
+    .await;
+    assert_eq!(
+        texts(page, "a.item-name").await,
+        ["Photos"],
+        "Old stuff is gone"
+    );
+
+    harness.finish().await;
+}
+
+/// JavaScript string literal for `text`.
+fn js_string(text: &str) -> String {
+    let mut literal = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' | '\\' => {
+                literal.push('\\');
+                literal.push(character);
+            }
+            _ => literal.push(character),
+        }
+    }
+    literal.push('"');
+    literal
+}
+
+/// Waits until an element matching `selector` has exactly `text` as its text.
+async fn wait_for_text(page: &Page, selector: &str, text: &str) {
+    wait_until(
+        page,
+        &format!(
+            "[...document.querySelectorAll({})].some(e => e.innerText.trim() === {})",
+            js_string(selector),
+            js_string(text)
+        ),
+    )
+    .await;
+}
+
+/// Clicks the element matching `selector` whose text is `text`.
+async fn click_text(page: &Page, selector: &str, text: &str) {
+    wait_for_text(page, selector, text).await;
+    page.evaluate(format!(
+        "[...document.querySelectorAll({})].find(e => e.innerText.trim() === {}).click()",
+        js_string(selector),
+        js_string(text)
+    ))
+    .await
+    .unwrap_or_else(|error| panic!("cannot click {selector} {text:?}: {error}"));
+}
+
+/// The texts of all elements matching `selector`, in document order.
+async fn texts(page: &Page, selector: &str) -> Vec<String> {
+    page.evaluate(format!(
+        "[...document.querySelectorAll({})].map(e => e.innerText.trim())",
+        js_string(selector)
+    ))
+    .await
+    .unwrap_or_else(|error| panic!("cannot read {selector}: {error}"))
+    .into_value()
+    .expect("the texts are strings")
 }
 
 /// Saves a PNG of `page` as `<name>.png` in `LARDER_E2E_SCREENSHOTS`, if set.
@@ -249,10 +454,10 @@ struct ThrowawayDatabase {
 }
 
 impl ThrowawayDatabase {
-    async fn create() -> Self {
+    async fn create(tag: &str) -> Self {
         let admin_url = std::env::var("DATABASE_URL")
             .expect("DATABASE_URL must point at PostgreSQL (scripts/dev-db.sh url)");
-        let name = format!("larder_e2e_{}", std::process::id());
+        let name = format!("larder_e2e_{}_{tag}", std::process::id());
         let mut connection = PgConnection::connect(&admin_url)
             .await
             .expect("DATABASE_URL must be reachable");

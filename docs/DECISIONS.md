@@ -309,3 +309,27 @@ cold chunk reads 57 %; try reading the next chunk ahead while streaming one,
   uses them. `entries.file_version_id` gets its foreign key then.
 - Library ids are random UUIDs (`gen_random_uuid()`), so URLs reveal nothing
   about other libraries; node ids stay internal.
+
+## D-016 Folder URLs and the browsing UI (2026-12-19)
+- **The folder path goes in the query string**: `/library/<id>?p=/Photos/2026`,
+  not in the path as Seafile does (`/library/<id>/<name>/Photos/2026`). In
+  leptos_router 0.8 the server percent-decodes path parameters fully, while the
+  browser uses `decodeURI`, which leaves `%3F`, `%23`, `%40` and the other
+  reserved characters encoded. A folder named `a?b` or `#1` would then resolve
+  differently during hydration than on the server. Query strings are
+  form-decoded the same way on both sides (`url` crate and `URLSearchParams`).
+  `format::folder_href` escapes everything except unreserved characters and
+  `/`, so links stay readable.
+- **Relative times** ("5 minutes ago") are computed against a `now` that the
+  server sends with each listing, so the server render and hydration produce the
+  same text. Absolute times show as UTC in tooltips and the details panel; local
+  time zones can come with user settings.
+- **Details panel**: beside the table on wide windows, sliding over it below
+  1100 px (as Seafile does). It repeats the row actions, because it covers them
+  on narrow windows.
+- **List/grid toggle** waits for thumbnails (phase 7): a grid of identical
+  folder icons shows nothing a list doesn't.
+- Measured: listing a 10,000-entry folder through the service (path resolve,
+  access check, listing joined with library_changes for the times) takes 43 ms,
+  fastest of 5, on the busy dev machine. The target is under 50 ms. A DB test
+  guards against regressions with a 250 ms bound.

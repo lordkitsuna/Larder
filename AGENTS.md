@@ -74,6 +74,13 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
 - Dev server with reload:
   `LARDER_DATABASE_URL="$(scripts/dev-db.sh url)" ~/.cargo/bin/cargo-leptos watch`
   → http://127.0.0.1:3000
+- Build output: run `scripts/clean-builds.sh` after every step (after the
+  commit) and whenever `target/` grows past ~20 GB. Each edit of a workspace
+  crate leaves a new ~700 MB build directory that Cargo never removes; the
+  script deletes Larder's own artifacts and incremental caches but keeps the
+  compiled dependencies. `cargo clean` (everything) only after dependency
+  changes. The machine is shared with other projects: don't leave builds,
+  temp folders or databases behind.
 - Advisory long-function check: `cargo clippy --workspace -- -W clippy::too_many_lines`.
 - Benchmarks (only when touching chunking or the store): `cargo bench -p larder-chunk`;
   `cargo run --release -p larder-store --example store_bench -- <new empty dir> [GiB]`
@@ -99,10 +106,11 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-57 tests in `cargo test --workspace` (larder-chunk 11, larder-core 6, larder-db 4,
-larder-server 16 unit + 6 router, larder-service 9, larder-store 5); database suite
-13 (larder-db 2, larder-server 1 healthz + 3 login, larder-service 5 auth + 2
-libraries; the command runs 48 including those crates' other tests); e2e 1 (`login_flow`). Update when the
+60 tests in `cargo test --workspace` (larder-app 3, larder-chunk 11, larder-core 6,
+larder-db 4, larder-server 16 unit + 6 router, larder-service 9, larder-store 5);
+database suite 15 (larder-db 2, larder-server 1 healthz + 4 login, larder-service 5
+auth + 3 libraries; the command runs 50 including those crates' other tests); e2e 2
+(`tests/browser.rs`: login flow, libraries and folders). Update when the
 counts change.
 
 ## Rules specific to this project

@@ -62,7 +62,7 @@ Migrations for libraries, library_changes, nodes, entries, entry_history,
 file_versions, file_version_chunks, chunks (D-003). Library create/rename/delete.
 Folder delete moves the whole subtree to history (D-003); measure it on a
 1,000,000-entry subtree and batch inside the transaction if it is too slow.
-### 3.2 Browsing UI
+### 3.2 Browsing UI (done, D-016; list/grid toggle moved to phase 7)
 My Libraries list; folder view with breadcrumbs, list/grid, sorting; empty states;
 the right-hand details panel (library/file info).
 Test listing of 10,000 entries against the target.

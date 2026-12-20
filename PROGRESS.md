@@ -1,25 +1,30 @@
 # Progress
 
 ## State
-Phases 1-2 and step 3.1 are done. One `larder` binary server-renders the
-Seafile-style shell with its embedded WASM bundle, connects to PostgreSQL 19 and
-migrates at startup. Accounts, sessions, login/logout, the user menu and password
-change work (D-014). The library schema exists (migration 0002: libraries,
-library_changes, entries, entry_history, the node_ids sequence) with service
-functions to create, list, rename and delete libraries and to list, create and
-delete folders; folder delete moves the subtree to history in one statement
-(D-015). No library UI yet. `larder-chunk` and `larder-store` exist with
-benchmarks (D-013) but are not wired in. Decisions: docs/DECISIONS.md D-001 to
-D-015.
+Phases 1-3 are done. One `larder` binary server-renders the Seafile-style UI with
+its embedded WASM bundle, connects to PostgreSQL 19 and migrates at startup.
+Accounts, sessions, the user menu and password change work (D-014). My Libraries
+lists, creates, renames and deletes libraries. The library view
+(`/library/<id>?p=<path>`, D-016) shows breadcrumbs, a sortable folders-first
+table, New Folder, delete with confirmation, and a details panel. Folder delete
+moves the subtree to history in one statement (D-015). There are no files yet:
+`larder-chunk` and `larder-store` exist with benchmarks (D-013) but are not wired
+in. Decisions: docs/DECISIONS.md D-001 to D-016.
 
 ## Next
-Step 3.2, browsing UI (PLAN.md "3.2"), committed to `main`. Server functions over
-the 3.1 service functions. My Libraries page: table of the user's libraries
-(name, modified), New Library dialog, rename and delete from a row menu, empty
-state. Library view at `/library/<id>/<path>`: breadcrumbs, folder table (name,
-modified; size once files exist), folders first then by name, sortable by name
-and modified, New Folder, delete with confirmation; list/grid toggle can wait for
-thumbnails (phase 7) if the grid has nothing to show. Right-hand details panel for
-the selected library or entry. Test: router/DB tests for the server functions,
-e2e flow create library → folder → open → delete, screenshots checked, and a
-listing of 10,000 entries timed against docs/ARCHITECTURE.md's target.
+Step 4.1, the chunked upload API and plain streaming upload (PLAN.md "4.1",
+D-006), committed to `main`. Re-read D-004 to D-006, D-013 and D-015 first.
+- Migration for `file_versions`, `file_version_chunks` (PK `(file_version_id,
+  chunk_offset)`, an index on `chunk_id` for the existence check and GC) and
+  `chunks`, plus the foreign key from `entries.file_version_id`. Record the
+  final shape in D-017.
+- Wire `ChunkStore` into the server: `data_dir/chunks`, opened at startup; a
+  setting for `SyncMode` (open item in D-013).
+- API (Axum routes, not server functions, since bodies are binary and
+  streamed): ask which chunks of a list are needed (the same-library rule from
+  D-006), PUT a chunk (verify its BLAKE3 id and size; batch commits), commit a
+  file version as an ordered chunk list at a path (new file or new version),
+  and a plain streaming upload that chunks on the server.
+- Tests: DB tests for the commit transaction and the existence oracle; router
+  tests for the PUT checks (wrong hash, too large); a 1 GiB streaming-upload
+  measurement against the targets in docs/ARCHITECTURE.md.

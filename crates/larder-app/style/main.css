@@ -254,3 +254,283 @@ body {
   margin: 0 0 16px;
   color: #c62828;
 }
+
+/* Title bar of the main pane: title or breadcrumbs, then the toolbar. */
+.pane-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  border-bottom: 1px solid var(--border);
+}
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+}
+
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+}
+
+.crumb {
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.crumb:hover {
+  color: var(--accent);
+}
+
+.crumb.current {
+  font-weight: 500;
+}
+
+.crumb-separator {
+  color: var(--text-muted);
+}
+
+.icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+/* Tables of libraries, files and folders. */
+.with-details {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.item-table {
+  flex: 1;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.item-table th {
+  padding: 8px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-weight: 500;
+  text-align: left;
+}
+
+.item-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.item-table tbody tr {
+  cursor: default;
+}
+
+.item-table tbody tr:hover {
+  background: #f7f7f7;
+}
+
+.item-table tbody tr.selected {
+  background: #fff3e8;
+}
+
+.icon-cell {
+  width: 40px;
+}
+
+.actions-cell {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.time-cell {
+  width: 1%;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* The name column takes the remaining width but never gets crushed. */
+.item-table td:nth-child(2) {
+  min-width: 180px;
+}
+
+.item-name {
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.item-name:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.row-action {
+  visibility: hidden;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+tr:hover .row-action,
+tr.selected .row-action,
+.row-action:focus-visible {
+  visibility: visible;
+}
+
+.row-action:hover {
+  background: #eaeaea;
+  color: var(--text);
+}
+
+.sort-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 64px 16px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.empty-state .icon {
+  width: 64px;
+  height: 64px;
+}
+
+.empty-state p {
+  margin: 8px 0 0;
+}
+
+/* Right-hand details panel. */
+.details-panel {
+  position: sticky;
+  top: 0;
+  flex: 0 0 260px;
+  padding: 16px;
+  border-left: 1px solid var(--border);
+}
+
+.details-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.details-header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.details-panel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  margin: 16px 0 0;
+}
+
+.details-panel dt {
+  color: var(--text-muted);
+}
+
+.details-panel dd {
+  margin: 0;
+}
+
+.details-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Dialogs. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 15vh;
+  background: rgb(0 0 0 / 0.4);
+}
+
+.modal {
+  width: min(480px, calc(100vw - 32px));
+  padding: 16px 24px 24px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.2);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.modal-close {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  color: var(--text);
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Narrow windows: the details panel slides over the table instead of
+   squeezing it. */
+@media (max-width: 1100px) {
+  .details-panel {
+    position: fixed;
+    top: var(--top-bar-height);
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: 300px;
+    background: #fff;
+    box-shadow: -4px 0 16px rgb(0 0 0 / 0.1);
+    overflow-y: auto;
+  }
+}

@@ -89,3 +89,19 @@ two per-row foreign keys brought it to 38 s (4.7 s for 200,000 rows) on the busy
 dev machine (D-015). The owner switched the machine's disks to the bfq I/O
 scheduler during this step, because other projects share the disks. File tables
 moved to step 4.1. Local session.
+
+## 3.2 Browsing UI (2026-12-19)
+Server functions over the 3.1 service (`files_api.rs`). My Libraries page (table,
+New Library, rename and delete dialogs, empty state, details panel) and library
+view (breadcrumbs, folders-first table sortable by name or modified, New Folder,
+delete confirmation, details panel). The folder path goes in the `p` query
+parameter, because leptos_router decodes path parameters differently on the
+server and in the browser (D-016). Relative times use the server's clock from
+the listing. Tests: format unit tests, a server-render test for an escaped folder
+path, a timed 10,000-entry listing (43 ms; target 50 ms), and a second e2e test
+covering libraries and folders end to end (the e2e file is now `browser.rs` with
+a shared harness). Screenshots led to two layout fixes: the name column is no
+longer crushed, and the details panel overlays narrow windows and carries its
+own actions. Added `scripts/clean-builds.sh` after the owner noted that build
+output piles up: `target/` had reached 43 GB of stale per-edit build directories
+and went down to 11 GB. Local session.

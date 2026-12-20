@@ -118,3 +118,59 @@ async fn forged_cookie_is_treated_as_signed_out(pool: PgPool) {
         "an unknown token must not open pages"
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn folder_pages_are_server_rendered_from_the_query_path(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let app = app(pool).await;
+    let alice = larder_service::log_in(&database, "alice", "correct horse")
+        .await
+        .expect("alice can log in")
+        .1;
+    let library = larder_service::create_library(&database, &alice, "Photos")
+        .await
+        .expect("the library can be created");
+    let folder: larder_core::EntryPath = "/a b?#%".parse().expect("the path is valid");
+    larder_service::create_folder(&database, &alice, library.id, &folder)
+        .await
+        .expect("the folder can be created");
+
+    let (_, headers) = post_login(&app, "correct%20horse").await;
+    let set_cookie = headers
+        .get(header::SET_COOKIE)
+        .expect("login sets the session cookie");
+    let cookie = set_cookie
+        .to_str()
+        .expect("the cookie is text")
+        .split(';')
+        .next()
+        .unwrap_or_default();
+
+    let (status, html) = get_with_cookie(&app, &format!("/library/{}", library.id), cookie).await;
+    assert_eq!(status, StatusCode::OK, "body: {html}");
+    assert!(html.contains("a b?#%"), "the folder is listed: {html}");
+    assert!(
+        html.contains("p=/a%20b%3F%23%25"),
+        "its link escapes the name: {html}"
+    );
+
+    let (status, html) = get_with_cookie(
+        &app,
+        &format!("/library/{}?p=/a%20b%3F%23%25", library.id),
+        cookie,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {html}");
+    assert!(
+        html.contains("This folder is empty."),
+        "the folder itself is shown: {html}"
+    );
+
+    let (status, html) = get_with_cookie(&app, "/library/not-a-uuid", cookie).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "errors render inside the page: {html}"
+    );
+    assert!(html.contains("The library does not exist."), "{html}");
+}

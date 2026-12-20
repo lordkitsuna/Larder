@@ -3,9 +3,14 @@
 
 mod app;
 mod auth;
+mod files_api;
+mod format;
 mod frame;
-mod home_page;
+mod icons;
+mod libraries_page;
+mod library_page;
 mod login_page;
+mod modal;
 mod settings_page;
 mod shell;
 mod user_info;
