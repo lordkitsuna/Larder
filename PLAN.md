@@ -188,6 +188,38 @@ changes or removes it in place.
 Download links (password, expiry, view of folder), upload links (plain streaming
 upload), link management pages.
 
+Defaults: a link is made by the library's owner or anyone with read-write
+access to it (through a library or folder share, within that share); it
+lives until it expires or is deleted, and stops working while its file or
+folder is deleted or the maker loses access. Links name the node, so a
+moved or renamed item keeps its link. Tokens are 128 random bits in the
+URL; passwords are hashed like account passwords.
+
+### 9.1 Download links for files
+A `share_links` table (token, library, node, maker, kind, optional password
+hash and expiry, view and download counts). "Share link" in a file's menu
+makes or shows its link, with an optional password and expiry. A public
+page `/d/<token>` (no account needed) shows the file's name, size and
+preview, with a download button; a password form first when it has one
+(a cookie for that link afterwards). Expired, deleted or revoked links say
+so plainly.
+
+### 9.2 Download links for folders
+The same for folders: `/d/<token>` browses the folder read-only (folders,
+files, previews, single downloads and zips), never anything above it.
+
+### 9.3 Upload links
+A folder's upload link: `/u/<token>` lets anyone with the link (and
+password, if set) upload files into that folder, streamed like ordinary
+uploads; existing files are never replaced (a taken name gets a number).
+The uploader can't see what is in the folder.
+
+### 9.4 Link management and attempt limits
+"Links" in Share Admin lists the user's download and upload links (item,
+created, expiry, counts), copies or deletes them. Wrong passwords for links
+and for logging in are limited (per link or account and per address), so
+neither can be guessed at speed.
+
 ## Phase 10: Encrypted libraries (D-007)
 WASM crypto (Argon2id, XChaCha20-Poly1305, keyed BLAKE3); create/unlock/change
 password; encrypted upload and download in the browser; encrypted names with a

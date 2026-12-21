@@ -42,5 +42,4 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-034.
 
 ## Next
-Phase 9, share links (PLAN.md "Phase 9"): plan it in steps first, then
-build them one at a time, each committed to `main`.
+Step 9.1, download links for files (PLAN.md "9.1"), committed to `main`.
