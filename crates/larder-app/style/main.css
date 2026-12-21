@@ -1304,3 +1304,15 @@ tr.checked {
 .link-facts {
   margin: 8px 0 16px;
 }
+
+.link-table .row-action {
+  visibility: visible;
+}
+
+.link-title .breadcrumbs {
+  font-size: 18px;
+}
+
+.link-trail {
+  margin-bottom: 8px;
+}

@@ -986,3 +986,99 @@ async fn share_links_serve_files_without_a_session(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn folder_links_reach_only_their_folder(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let (app, cookie, library, _store) = setup(pool).await;
+    let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
+        .await
+        .expect("alice can log in");
+    larder_service::ensure_folder(
+        &database,
+        &alice,
+        library.parse().expect("a library id"),
+        &"/Docs/sub".parse().expect("valid"),
+    )
+    .await
+    .expect("the folders can be made");
+    for (path, content) in [
+        ("/Docs/a.txt", "inside"),
+        ("/Docs/sub/b.txt", "deeper"),
+        ("/secret.txt", "outside"),
+    ] {
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/libraries/{library}/upload?path={path}"),
+            &cookie,
+            "application/octet-stream",
+            content.as_bytes().to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let link = larder_service::create_download_link(
+        &database,
+        &alice,
+        library.parse().expect("a library id"),
+        &"/Docs".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    let base = format!("/api/v1/links/{}", link.token);
+
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/download?path=/sub/b.txt"),
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"deeper");
+    for escape in ["/../secret.txt", "/..%2Fsecret.txt", "/%2E%2E/secret.txt"] {
+        let (status, _, body) = fetch(
+            &app,
+            Method::GET,
+            &format!("{base}/download?path={escape}"),
+            "",
+            &[],
+        )
+        .await;
+        assert_ne!(
+            status,
+            StatusCode::OK,
+            "{escape} must not escape the folder"
+        );
+        assert_ne!(body, b"outside");
+    }
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/download?path=/secret.txt"),
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "paths start at the folder");
+
+    let (status, headers, body) = fetch(&app, Method::GET, &format!("{base}/zip"), "", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&headers, header::CONTENT_DISPOSITION).contains("Docs.zip"));
+    let mut names: Vec<String> = unzip(&body).into_iter().map(|(name, _)| name).collect();
+    names.sort();
+    assert_eq!(names, ["a.txt", "sub/", "sub/b.txt"]);
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}/zip?path=/sub&names=b.txt"),
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unzip(&body), [("b.txt".to_owned(), b"deeper".to_vec())]);
+}

@@ -1703,6 +1703,116 @@ async fn share_a_file_by_link() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn share_a_folder_by_link() {
+    let harness = Harness::start("folder_link").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Trip").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Trip").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    for folder in ["Photos", "Other"] {
+        click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+        type_into(page, ".modal input[name=name]", folder).await;
+        click(page, ".modal button[type=submit]").await;
+        wait_for_text(page, "a.item-name", folder).await;
+    }
+    click_text(page, "a.item-name", "Photos").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Days").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Days").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['packing list'], 'list.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(page, "a.item-name", "list.txt").await;
+    click_text(page, "a.item-name", "Days").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File(['# Day one\\n\\nBeach.'], 'one.md')])",
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, "a.item-name", "one.md").await;
+
+    // Alice links the Photos folder, without a password.
+    click_text(page, ".crumb", "Trip").await;
+    wait_for_text(page, "a.item-name", "Photos").await;
+    page.evaluate(
+        "[...document.querySelectorAll('.item-table tbody tr')]
+            .find(row => row.querySelector('a.item-name')?.textContent === 'Photos')
+            .querySelector('.row-menu').open = true",
+    )
+    .await
+    .expect("the menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "Share link").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal button[type=submit]') !== null",
+    )
+    .await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-url-field')?.value.includes('/d/') === true",
+    )
+    .await;
+    let link: String = page
+        .evaluate("document.querySelector('.link-url-field').value")
+        .await
+        .expect("the link can be read")
+        .into_value()
+        .expect("a string");
+    click(page, ".modal .modal-close").await;
+    log_out(page).await;
+
+    // Signed out: browse the folder, open a file inside, go back up.
+    page.goto(link.as_str()).await.expect("the link opens");
+    wait_for_text(page, ".link-title .crumb.current", "Photos").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    assert_eq!(texts(page, "a.item-name").await, ["Days", "list.txt"]);
+    screenshot(page, "folder-link").await;
+    let zip: f64 = page
+        .evaluate(
+            "fetch([...document.querySelectorAll('.toolbar a')].find(a => a.textContent === 'Download all').href)
+                .then(response => response.status)",
+        )
+        .await
+        .expect("the zip can be fetched")
+        .into_value()
+        .expect("a number");
+    assert_eq!(zip, 200.0);
+    click_text(page, "a.item-name", "Days").await;
+    wait_for_text(page, ".link-title .crumb.current", "Days").await;
+    click_text(page, "a.item-name", "one.md").await;
+    wait_for_text(page, ".link-title h1", "one.md").await;
+    wait_for_text(page, ".preview-markdown h1", "Day one").await;
+    click_text(page, ".link-trail .crumb", "Photos").await;
+    wait_for_text(page, ".link-title .crumb.current", "Photos").await;
+    let other = format!("{link}?p=/../Other");
+    page.goto(other.as_str()).await.expect("the page opens");
+    wait_until(
+        page,
+        "document.querySelector('.form-error, .empty-state') !== null",
+    )
+    .await;
+    assert!(
+        texts(page, "a.item-name").await.is_empty(),
+        "nothing outside the folder is listed"
+    );
+    harness.finish().await;
+}
+
 /// JavaScript for the Download link in the row of the file named `name`.
 fn download_link(name: &str) -> String {
     format!(

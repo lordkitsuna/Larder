@@ -114,6 +114,31 @@ pub fn view_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// The page of the share link `token` at `path` inside it (D-035).
+pub fn link_page_href(token: &str, path: &str) -> String {
+    let mut href = format!("/d/{token}");
+    if path != "/" && !path.is_empty() {
+        href.push_str("?p=");
+        push_query_value(&mut href, path);
+    }
+    href
+}
+
+/// The file at `path` inside the share link `token`: `what` is
+/// `download` or `view`.
+pub fn link_file_href(token: &str, path: &str, what: &str) -> String {
+    let mut href = format!("/api/v1/links/{token}/{what}?path=");
+    push_query_value(&mut href, path);
+    href
+}
+
+/// A zip of the folder at `path` inside the share link `token`.
+pub fn link_zip_href(token: &str, path: &str) -> String {
+    let mut href = format!("/api/v1/links/{token}/zip?path=");
+    push_query_value(&mut href, path);
+    href
+}
+
 /// Link that downloads the earlier version `version` of the file at `path`.
 pub fn version_download_href(library_id: &str, path: &str, version: i64) -> String {
     format!("{}&version={version}", download_href(library_id, path))

@@ -204,7 +204,7 @@ preview, with a download button; a password form first when it has one
 (a cookie for that link afterwards). Expired, deleted or revoked links say
 so plainly.
 
-### 9.2 Download links for folders
+### 9.2 Download links for folders (done, D-036)
 The same for folders: `/d/<token>` browses the folder read-only (folders,
 files, previews, single downloads and zips), never anything above it.
 

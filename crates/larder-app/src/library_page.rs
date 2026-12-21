@@ -61,7 +61,7 @@ enum Dialog {
     DeleteMany(Vec<String>),
     /// The path of a folder to share (D-033).
     Share(String),
-    /// The path and name of a file to make a link to (D-035).
+    /// The path and name of a file or folder to make a link to (D-035).
     Link(String, String),
 }
 
@@ -645,7 +645,7 @@ fn ItemTable(
                                     <RowMenu entry=target
                                         history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path))
                                         share=(entry.is_folder && can_share).then(|| entry_path.clone())
-                                        link=(!entry.is_folder && can_write).then(|| entry_path.clone())
+                                        link=can_write.then(|| entry_path.clone())
                                         can_write open/>
                                 </td>
                                 <td class="size-cell">{entry.size.map(format_size)}</td>
@@ -768,7 +768,7 @@ fn RowMenu(
     history: Option<String>,
     /// Folders the user may share: the folder's path (D-033).
     share: Option<String>,
-    /// Files the user may make a link to: the file's path (D-035).
+    /// What the user may make a link to: the item's path (D-035).
     link: Option<String>,
     /// Without it, only History is offered (D-031).
     can_write: bool,
@@ -981,13 +981,17 @@ fn UploadMenu(library_id: String, path: String) -> impl IntoView {
 /// Links for the library root and each folder on the way to `path`; the last
 /// item is plain text.
 pub(crate) fn breadcrumbs(library_id: &str, library_name: &str, path: &str) -> Vec<AnyView> {
+    crumbs(library_name, path, |folder| folder_href(library_id, folder))
+}
+
+/// Breadcrumbs from `root_name` down to `path`; `href` links a folder path.
+pub(crate) fn crumbs(root_name: &str, path: &str, href: impl Fn(&str) -> String) -> Vec<AnyView> {
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
     let mut items = Vec::with_capacity(names.len() + 1);
     let root = if names.is_empty() {
-        view! { <span class="crumb current">{library_name.to_owned()}</span> }.into_any()
+        view! { <span class="crumb current">{root_name.to_owned()}</span> }.into_any()
     } else {
-        view! { <a class="crumb" href=folder_href(library_id, "/")>{library_name.to_owned()}</a> }
-            .into_any()
+        view! { <a class="crumb" href=href("/")>{root_name.to_owned()}</a> }.into_any()
     };
     items.push(root);
     let mut walked = String::new();
@@ -997,7 +1001,7 @@ pub(crate) fn breadcrumbs(library_id: &str, library_name: &str, path: &str) -> V
         let item = if index + 1 == names.len() {
             view! { <span class="crumb current">{(*name).to_owned()}</span> }.into_any()
         } else {
-            view! { <a class="crumb" href=folder_href(library_id, &walked)>{(*name).to_owned()}</a> }.into_any()
+            view! { <a class="crumb" href=href(&walked)>{(*name).to_owned()}</a> }.into_any()
         };
         items.push(item);
     }

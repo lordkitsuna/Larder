@@ -1,5 +1,5 @@
 //! The dialog where a user makes, sees or deletes their download link to a
-//! file (D-035).
+//! file or folder (D-035).
 
 use leptos::prelude::*;
 
@@ -46,7 +46,7 @@ pub fn LinkDialog(
                             <ActionForm action=create attr:class="link-form">
                                 <input type="hidden" name="library_id" value=library_id/>
                                 <input type="hidden" name="path" value=path/>
-                                <p class="muted">"Anyone with the link can view and download the file."</p>
+                                <p class="muted">"Anyone with the link can view and download it."</p>
                                 <label class="field">
                                     <span>"Password (optional, at least 8 characters)"</span>
                                     <input type="password" name="password" autocomplete="new-password" minlength="8"/>

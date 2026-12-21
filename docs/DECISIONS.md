@@ -932,3 +932,18 @@ Carries out D-022.
   dialog with optional password and expiry, then the full link with Copy,
   its expiry, password state and counts, and Delete.
 
+## D-036 Folder links (2026-12-20)
+- A download link to a folder opens at `/d/<token>`; `?p=` is a path
+  inside the folder. Every path a visitor gives is joined below the
+  link's folder (names can't be `..`, so nothing above can be named) and
+  then below the maker's scope, as for any request.
+- The page lists folders then files by name, each with Download (a zip for
+  folders); "Download all" zips the folder being shown. A file inside
+  opens with its preview and breadcrumbs back up the link.
+- Endpoints: `/api/v1/links/{token}/download` and `/view` take `?path=`
+  inside a folder link (a file link has nothing below it: 404);
+  `/api/v1/links/{token}/zip?path=&names=` zips, like the signed-in zip
+  (`send_zip` is shared). Each zip counts as a download; a view is
+  counted when the link's own folder is opened, not each subfolder.
+- "Share link" is in folders' menus too.
+

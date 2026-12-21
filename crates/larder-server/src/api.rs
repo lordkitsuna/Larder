@@ -63,6 +63,7 @@ pub fn routes() -> Router<AppState> {
         // Share links: no session, the link is the permission (D-035).
         .route("/links/{token}/download", get(link_download))
         .route("/links/{token}/view", get(link_view))
+        .route("/links/{token}/zip", get(link_zip))
         // Streamed without a size limit (quotas come in phase 11).
         .route(
             "/libraries/{library}/upload",
@@ -539,8 +540,28 @@ async fn download_zip(
     Path(library): Path<String>,
     Query(query): Query<ZipQuery>,
 ) -> Result<Response, ApiError> {
-    let names = query
-        .names
+    send_zip(
+        &state,
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        &query.names,
+        query.at,
+    )
+    .await
+}
+
+/// Answers a zip of `names` (`/`-separated; empty for all) in the folder
+/// `folder`.
+async fn send_zip(
+    state: &AppState,
+    user: &UserRecord,
+    library: LibraryId,
+    folder: &EntryPath,
+    names: &str,
+    at: Option<i64>,
+) -> Result<Response, ApiError> {
+    let names = names
         .split('/')
         .filter(|name| !name.is_empty())
         .map(|name| {
@@ -548,15 +569,9 @@ async fn download_zip(
                 .map_err(|error| ApiError::from(FilesError::InvalidName(error)))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let zip = larder_service::zip_download(
-        &state.services.database,
-        &user,
-        library_id(&library)?,
-        &entry_path(&query.path)?,
-        &names,
-        query.at,
-    )
-    .await?;
+    let zip =
+        larder_service::zip_download(&state.services.database, user, library, folder, &names, at)
+            .await?;
     let disposition = content_disposition(&zip.name);
     let body = Body::from_stream(zip.stream(
         state.services.database.clone(),
@@ -667,4 +682,31 @@ async fn link_view(
         at: None,
     };
     send_file(&state, &link.maker, &file, &headers, true).await
+}
+
+#[derive(Debug, Deserialize)]
+struct LinkZipQuery {
+    /// The folder inside the link's folder; its top when absent.
+    path: Option<String>,
+    /// Entries of that folder to include, `/`-separated; empty for all.
+    #[serde(default)]
+    names: String,
+}
+
+/// `GET /links/{token}/zip[?path=&names=]`: a zip from a folder link,
+/// counted as a download.
+async fn link_zip(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Query(query): Query<LinkZipQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let inner = LinkQuery { path: query.path };
+    let (link, folder) = open_link(&state, &token, &inner, &headers).await?;
+    if !link.is_folder {
+        return Err(FilesError::NotAFolder.into());
+    }
+    let response = send_zip(&state, &link.maker, link.scope, &folder, &query.names, None).await?;
+    larder_service::count_link_download(&state.services.database, &link).await?;
+    Ok(response)
 }

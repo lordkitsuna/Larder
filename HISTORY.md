@@ -521,3 +521,18 @@ Tests:
   password is refused, the right one shows the Markdown preview and the
   download works; an unknown link says so.
 
+## 9.2 Download links for folders (2026-12-20)
+`open_link` takes a path inside the link and answers a folder listing or
+a file; `link_page.rs` browses folders (`?p=`) with breadcrumbs, per-row
+downloads and "Download all"; `crumbs` (breadcrumbs with any href),
+`link_page_href`, `link_file_href`, `link_zip_href`; `send_zip` shared by
+the signed-in and link zips; "Share link" on folders.
+
+Tests:
+- server (DB): a file inside a folder link downloads; `..` in any spelling
+  is refused; paths start at the folder; the zip holds the folder and is
+  named after it; a zip of named entries of a subfolder;
+- e2e: Alice links a folder; signed out, the folder lists its contents,
+  "Download all" works, a subfolder and a Markdown file inside open, the
+  breadcrumbs lead back, and `..` lists nothing.
+

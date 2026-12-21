@@ -34,6 +34,8 @@ fn link_href(token: &str) -> String {
 pub enum LinkShown {
     /// The file, ready.
     File(LinkedFile),
+    /// A folder of a folder link.
+    Folder(LinkedFolder),
     /// The link has a password and this browser hasn't given it.
     Locked,
     Expired,
@@ -44,6 +46,9 @@ pub enum LinkShown {
 /// A linked file and its preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedFile {
+    /// Inside a folder link: the folder link's name and the file's path in
+    /// it.
+    pub folder: Option<(String, String)>,
     pub name: String,
     pub size: i64,
     /// Seconds since 1970.
@@ -54,6 +59,29 @@ pub struct LinkedFile {
     pub text: Option<String>,
     pub html: Option<String>,
     pub truncated: bool,
+}
+
+/// A folder of a folder link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedFolder {
+    pub now: i64,
+    /// The linked folder's name.
+    pub name: String,
+    /// Who shared it.
+    pub owner: String,
+    /// This folder's path inside the link.
+    pub path: String,
+    pub entries: Vec<LinkedEntry>,
+}
+
+/// An entry of a linked folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedEntry {
+    pub name: String,
+    pub is_folder: bool,
+    pub size: Option<i64>,
+    /// Seconds since 1970.
+    pub changed_at: i64,
 }
 
 #[cfg(feature = "ssr")]
@@ -153,9 +181,12 @@ pub async fn delete_link(token: String) -> Result<(), ServerFnError> {
         .map_err(server::link_error)
 }
 
-/// What the link `token` shows to whoever opens it; no account needed.
+/// What the link `token` shows to whoever opens it at `path` (inside a
+/// folder link; `/` for the link's own item); no account needed.
 #[server(endpoint = "open_link")]
-pub async fn open_link(token: String) -> Result<LinkShown, ServerFnError> {
+pub async fn open_link(token: String, path: String) -> Result<LinkShown, ServerFnError> {
+    use crate::files_api::server as files;
+    use larder_service::FilesError;
     use larder_service::LinkError;
     use larder_service::Services;
 
@@ -170,36 +201,61 @@ pub async fn open_link(token: String) -> Result<LinkShown, ServerFnError> {
     if !larder_service::is_unlocked(&link, &parts.headers) {
         return Ok(LinkShown::Locked);
     }
-    if link.is_folder {
-        // Folder links come with step 9.2.
+    let inner = files::entry_path(&path)?;
+    let target = if inner.is_root() {
+        link.path.clone()
+    } else if link.is_folder {
+        link.path.concat(&inner)
+    } else {
         return Ok(LinkShown::Gone);
+    };
+    let database = &services.database;
+    let owner = files::owner_name(link.maker.clone());
+    if inner.is_root() {
+        larder_service::count_link_view(database, &link)
+            .await
+            .map_err(server::link_error)?;
     }
-    let entry = larder_service::file_download(
-        &services.database,
-        &link.maker,
-        link.scope,
-        &link.path,
-        None,
-        None,
-    )
-    .await
-    .map_err(crate::files_api::server::files_error)?;
-    let (viewer, text, html, truncated) = crate::files_api::server::preview(
-        &services,
-        &link.maker,
-        link.scope,
-        &link.path,
-        &link.name,
-    )
-    .await?;
-    larder_service::count_link_view(&services.database, &link)
-        .await
-        .map_err(server::link_error)?;
+    match larder_service::list_folder(database, &link.maker, link.scope, &target).await {
+        Ok(entries) => {
+            return Ok(LinkShown::Folder(LinkedFolder {
+                now: files::now(),
+                name: link.name,
+                owner,
+                path: inner.to_string(),
+                entries: entries
+                    .into_iter()
+                    .map(|entry| LinkedEntry {
+                        name: entry.name,
+                        is_folder: entry.is_folder,
+                        size: entry.size,
+                        changed_at: entry.changed_at,
+                    })
+                    .collect(),
+            }));
+        }
+        Err(FilesError::NotAFolder) => {}
+        Err(FilesError::NotFound | FilesError::InvalidName(_)) => return Ok(LinkShown::Gone),
+        Err(error) => return Err(files::files_error(error)),
+    }
+    let name = target
+        .names()
+        .last()
+        .map_or_else(|| link.name.clone(), ToString::to_string);
+    let entry =
+        larder_service::file_download(database, &link.maker, link.scope, &target, None, None)
+            .await
+            .map_err(files::files_error)?;
+    let (viewer, text, html, truncated) =
+        files::preview(&services, &link.maker, link.scope, &target, &name).await?;
     Ok(LinkShown::File(LinkedFile {
-        name: link.name,
+        folder: link
+            .is_folder
+            .then(|| (link.name.clone(), inner.to_string())),
+        name,
         size: i64::try_from(entry.size).unwrap_or(i64::MAX),
         changed_at: entry.changed_at,
-        owner: crate::files_api::server::owner_name(link.maker),
+        owner,
         viewer,
         text,
         html,
