@@ -56,5 +56,4 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-055.
 
 ## Next
-Every phase of PLAN.md is done. Ask the owner what comes next (publishing
-a release, the open items in D-051/D-052/D-053, new features).
+Phase 13 (UX improvements), step 13.1 phone layout (PLAN.md "13.1").

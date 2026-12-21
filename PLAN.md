@@ -354,3 +354,43 @@ check that the binary alone serves the site.
 first admin, reverse proxy, a systemd unit in `dist/`; upgrades (migrations
 run at start); `docs/BACKUP.md`: Postgres dump plus chunk directory, in
 which order, and a restore tried end to end.
+
+## Phase 13: UX improvements
+From a headless-browser tour of every page and Seafile's most common
+forum and issue-tracker requests (owner's order, 2026-12-21).
+
+### 13.1 Phone layout
+Below tablet width: the side nav becomes a drawer behind a menu button,
+toolbars wrap or collapse into a menu, tables drop secondary columns, row
+actions reachable without hover (a menu button per row), titles don't wrap
+a word per line, dialogs fit the screen. e2e at phone size.
+
+### 13.2 Polish batch
+A Larder 404 page; the folder table's icon column at its intended width;
+file-type icons; delete says the trash keeps it 30 days (danger-styled
+button); one title on encrypted libraries; a drop hint in empty folders;
+folders first in snapshots and a plain breadcrumb; the library's name in
+the move/copy tree; on-palette links and icons; trash: empty trash,
+restore several, "library root" for `/`.
+
+### 13.3 Search
+A name filter in the current folder, then a search across every library
+the user can open (names only; sealed names in encrypted libraries are
+searched in the browser when unlocked, otherwise left out).
+
+### 13.4 Quota warnings and sizes
+A warning when a user's space is nearly or fully used (user menu and upload
+panel), clear errors when an upload fails for space; library sizes in the
+libraries list; folder sizes and item counts in the details panel.
+
+### 13.5 Links
+Links that allow both download and upload; editing a link's expiry and
+password after it is made; copy the link with its password.
+
+### 13.6 History, icons and the file page
+History grouped by day with real dates, a jump to a date, a filter by
+name, and the files of a batch change listed; the file page gets share,
+rename, delete and star; image zoom and full screen; CSV as a table.
+
+### 13.7 Two-factor sign-in
+TOTP with recovery codes; later security keys (WebAuthn).
