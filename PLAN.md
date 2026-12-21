@@ -195,7 +195,7 @@ folder is deleted or the maker loses access. Links name the node, so a
 moved or renamed item keeps its link. Tokens are 128 random bits in the
 URL; passwords are hashed like account passwords.
 
-### 9.1 Download links for files
+### 9.1 Download links for files (done, D-035)
 A `share_links` table (token, library, node, maker, kind, optional password
 hash and expiry, view and download counts). "Share link" in a file's menu
 makes or shows its link, with an optional password and expiry. A public

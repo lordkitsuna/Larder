@@ -28,6 +28,8 @@ use larder_service::ChunkId;
 use larder_service::CommittedFile;
 use larder_service::CurrentUser;
 use larder_service::FilesError;
+use larder_service::LinkError;
+use larder_service::OpenLink;
 use larder_service::UserRecord;
 use serde::Deserialize;
 use serde::Serialize;
@@ -58,6 +60,9 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/{library}/view", get(view))
         .route("/libraries/{library}/thumbnail", get(thumbnail))
         .route("/libraries/{library}/zip", get(download_zip))
+        // Share links: no session, the link is the permission (D-035).
+        .route("/links/{token}/download", get(link_download))
+        .route("/links/{token}/view", get(link_view))
         // Streamed without a size limit (quotas come in phase 11).
         .route(
             "/libraries/{library}/upload",
@@ -305,7 +310,8 @@ async fn download(
     Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    send_file(&state, &user, &library, &query, &headers, false).await
+    let file = FileQuery::from_query(&library, &query)?;
+    send_file(&state, &user, &file, &headers, false).await
 }
 
 /// `GET /libraries/{library}/view?path=/a/b.png`: like `download`, but inline
@@ -319,23 +325,42 @@ async fn view(
     Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    send_file(&state, &user, &library, &query, &headers, true).await
+    let file = FileQuery::from_query(&library, &query)?;
+    send_file(&state, &user, &file, &headers, true).await
+}
+
+/// Which file `send_file` sends.
+struct FileQuery {
+    library: LibraryId,
+    path: EntryPath,
+    version: Option<i64>,
+    at: Option<i64>,
+}
+
+impl FileQuery {
+    fn from_query(library: &str, query: &DownloadQuery) -> Result<Self, ApiError> {
+        Ok(Self {
+            library: library_id(library)?,
+            path: entry_path(&query.path)?,
+            version: query.version,
+            at: query.at,
+        })
+    }
 }
 
 /// Answers a download (`inline` false) or a view of one file.
 async fn send_file(
     state: &AppState,
     user: &larder_service::UserRecord,
-    library: &str,
-    query: &DownloadQuery,
+    query: &FileQuery,
     headers: &HeaderMap,
     inline: bool,
 ) -> Result<Response, ApiError> {
     let file = larder_service::file_download(
         &state.services.database,
         user,
-        library_id(library)?,
-        &entry_path(&query.path)?,
+        query.library,
+        &query.path,
         query.version,
         query.at,
     )
@@ -554,4 +579,92 @@ fn finish(builder: axum::http::response::Builder, body: Body) -> Response {
         tracing::error!("cannot build a download response: {error}");
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
     })
+}
+
+impl From<LinkError> for ApiError {
+    fn from(error: LinkError) -> Self {
+        let status = match &error {
+            LinkError::NotFound => StatusCode::NOT_FOUND,
+            LinkError::Expired => StatusCode::GONE,
+            LinkError::PasswordNeeded | LinkError::WrongPassword => StatusCode::FORBIDDEN,
+            LinkError::BadPassword | LinkError::BadExpiry => StatusCode::BAD_REQUEST,
+            LinkError::Exists => StatusCode::CONFLICT,
+            LinkError::Files(_) => {
+                let LinkError::Files(error) = error else {
+                    unreachable!("matched above")
+                };
+                return error.into();
+            }
+        };
+        Self(status, error.to_string())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LinkQuery {
+    /// Inside a folder link: the file's path from the folder.
+    path: Option<String>,
+}
+
+/// The working, unlocked link `token` and the path in its scope of what
+/// `query` asks for.
+async fn open_link(
+    state: &AppState,
+    token: &str,
+    query: &LinkQuery,
+    headers: &HeaderMap,
+) -> Result<(OpenLink, EntryPath), ApiError> {
+    let link = larder_service::open_link(&state.services.database, token).await?;
+    if !larder_service::is_unlocked(&link, headers) {
+        return Err(LinkError::PasswordNeeded.into());
+    }
+    let inner = entry_path(query.path.as_deref().unwrap_or("/"))?;
+    let path = if inner.is_root() {
+        link.path.clone()
+    } else if link.is_folder {
+        link.path.concat(&inner)
+    } else {
+        return Err(FilesError::NotFound.into());
+    };
+    Ok((link, path))
+}
+
+/// `GET /links/{token}/download[?path=]`: the link's file, or a file inside
+/// its folder, as a download; counted unless it continues one (`Range`).
+async fn link_download(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Query(query): Query<LinkQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (link, path) = open_link(&state, &token, &query, &headers).await?;
+    let file = FileQuery {
+        library: link.scope,
+        path,
+        version: None,
+        at: None,
+    };
+    let response = send_file(&state, &link.maker, &file, &headers, false).await?;
+    if response.status() == StatusCode::OK {
+        larder_service::count_link_download(&state.services.database, &link).await?;
+    }
+    Ok(response)
+}
+
+/// `GET /links/{token}/view[?path=]`: like `link_download`, inline for
+/// previews, with the same allowlist and sandbox as `view`.
+async fn link_view(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Query(query): Query<LinkQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (link, path) = open_link(&state, &token, &query, &headers).await?;
+    let file = FileQuery {
+        library: link.scope,
+        path,
+        version: None,
+        at: None,
+    };
+    send_file(&state, &link.maker, &file, &headers, true).await
 }

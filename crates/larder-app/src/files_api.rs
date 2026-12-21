@@ -71,6 +71,8 @@ pub(crate) mod server {
     use leptos::prelude::ServerFnError;
 
     use super::LibraryInfo;
+    use super::TEXT_PREVIEW_BYTES;
+    use super::Viewer;
 
     pub fn now() -> i64 {
         std::time::SystemTime::now()
@@ -138,6 +140,59 @@ pub(crate) mod server {
             .map(|first| first.to_uppercase().chain(chars).collect::<String>())
             .unwrap_or_default();
         ServerFnError::new(format!("{capitalised}."))
+    }
+
+    /// What a file's page shows: the viewer and, for text and Markdown, up
+    /// to [`TEXT_PREVIEW_BYTES`] of its content (`truncated` if there is
+    /// more). Read as `user`.
+    pub async fn preview(
+        services: &larder_service::Services,
+        user: &larder_service::UserRecord,
+        id: larder_core::LibraryId,
+        path: &larder_core::EntryPath,
+        name: &str,
+    ) -> Result<(Viewer, Option<String>, Option<String>, bool), ServerFnError> {
+        use futures::StreamExt;
+        use larder_core::PreviewKind;
+
+        let mut viewer = match larder_core::preview_kind(name) {
+            PreviewKind::Image => Viewer::Image,
+            PreviewKind::Text => Viewer::Text,
+            PreviewKind::Markdown => Viewer::Markdown,
+            PreviewKind::Audio => Viewer::Audio,
+            PreviewKind::Video => Viewer::Video,
+            PreviewKind::Pdf => Viewer::Pdf,
+            PreviewKind::None => Viewer::None,
+        };
+        let (mut text, mut html, mut truncated) = (None, None, false);
+        if matches!(viewer, Viewer::Text | Viewer::Markdown) {
+            let file =
+                larder_service::file_download(&services.database, user, id, path, None, None)
+                    .await
+                    .map_err(files_error)?;
+            let end = file.size.min(TEXT_PREVIEW_BYTES);
+            let mut stream =
+                std::pin::pin!(file.stream(std::sync::Arc::clone(services.chunks.store()), 0..end));
+            let mut bytes = Vec::with_capacity(usize::try_from(end).unwrap_or_default());
+            while let Some(piece) = stream.next().await {
+                bytes.extend(piece.map_err(|error| {
+                    files_error(larder_service::FilesError::Storage(error.to_string()))
+                })?);
+            }
+            truncated = file.size > end;
+            if bytes.contains(&0) {
+                // Not text after all.
+                viewer = Viewer::None;
+            } else {
+                let content = String::from_utf8_lossy(&bytes).into_owned();
+                if viewer == Viewer::Markdown {
+                    html = Some(crate::markdown::render(&content));
+                } else {
+                    text = Some(content);
+                }
+            }
+        }
+        Ok((viewer, text, html, truncated))
     }
 
     pub fn library_id(text: &str) -> Result<larder_core::LibraryId, ServerFnError> {
@@ -752,9 +807,6 @@ const TEXT_PREVIEW_BYTES: u64 = 1 << 20;
 /// The file at `path` and its preview.
 #[server(endpoint = "file_preview")]
 pub async fn file_preview(library_id: String, path: String) -> Result<FileShown, ServerFnError> {
-    use futures::StreamExt;
-    use larder_core::PreviewKind;
-
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
@@ -780,43 +832,9 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
             server::files_error(error)
         })?;
     let entry = files[position];
-    let mut viewer = match larder_core::preview_kind(name.as_str()) {
-        PreviewKind::Image => Viewer::Image,
-        PreviewKind::Text => Viewer::Text,
-        PreviewKind::Markdown => Viewer::Markdown,
-        PreviewKind::Audio => Viewer::Audio,
-        PreviewKind::Video => Viewer::Video,
-        PreviewKind::Pdf => Viewer::Pdf,
-        PreviewKind::None => Viewer::None,
-    };
     let size = entry.size.unwrap_or_default();
-    let (mut text, mut html, mut truncated) = (None, None, false);
-    if matches!(viewer, Viewer::Text | Viewer::Markdown) {
-        let file = larder_service::file_download(&services.database, &user, id, &path, None, None)
-            .await
-            .map_err(server::files_error)?;
-        let end = file.size.min(TEXT_PREVIEW_BYTES);
-        let mut stream =
-            std::pin::pin!(file.stream(std::sync::Arc::clone(services.chunks.store()), 0..end));
-        let mut bytes = Vec::with_capacity(usize::try_from(end).unwrap_or_default());
-        while let Some(piece) = stream.next().await {
-            bytes.extend(piece.map_err(|error| {
-                server::files_error(larder_service::FilesError::Storage(error.to_string()))
-            })?);
-        }
-        truncated = file.size > end;
-        if bytes.contains(&0) {
-            // Not text after all.
-            viewer = Viewer::None;
-        } else {
-            let content = String::from_utf8_lossy(&bytes).into_owned();
-            if viewer == Viewer::Markdown {
-                html = Some(crate::markdown::render(&content));
-            } else {
-                text = Some(content);
-            }
-        }
-    }
+    let (viewer, text, html, truncated) =
+        server::preview(&services, &user, id, &path, name.as_str()).await?;
     Ok(FileShown {
         now: server::now(),
         library: server::scope_info(id, &scope),

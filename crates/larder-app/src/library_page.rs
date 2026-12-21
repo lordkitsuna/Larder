@@ -32,6 +32,7 @@ use crate::icons::FileIcon;
 use crate::icons::FolderIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
+use crate::link_dialog::LinkDialog;
 use crate::modal::Modal;
 use crate::share_dialog::ShareDialog;
 use crate::uploads::Uploads;
@@ -60,6 +61,8 @@ enum Dialog {
     DeleteMany(Vec<String>),
     /// The path of a folder to share (D-033).
     Share(String),
+    /// The path and name of a file to make a link to (D-035).
+    Link(String, String),
 }
 
 /// The folder view.
@@ -278,6 +281,10 @@ pub fn LibraryPage() -> impl IntoView {
                         .map(|library| view! { <ShareDialog library path=folder on_close=close/> })
                         .into_any()
                 }
+                Dialog::Link(file, name) => view! {
+                    <LinkDialog library_id=id path=file name on_close=close/>
+                }
+                .into_any(),
                 Dialog::Delete(entry) => {
                     let what = if entry.is_folder { "the folder" } else { "the file" };
                     let extra = if entry.is_folder { " and everything in it" } else { "" };
@@ -638,6 +645,7 @@ fn ItemTable(
                                     <RowMenu entry=target
                                         history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path))
                                         share=(entry.is_folder && can_share).then(|| entry_path.clone())
+                                        link=(!entry.is_folder && can_write).then(|| entry_path.clone())
                                         can_write open/>
                                 </td>
                                 <td class="size-cell">{entry.size.map(format_size)}</td>
@@ -760,6 +768,8 @@ fn RowMenu(
     history: Option<String>,
     /// Folders the user may share: the folder's path (D-033).
     share: Option<String>,
+    /// Files the user may make a link to: the file's path (D-035).
+    link: Option<String>,
     /// Without it, only History is offered (D-031).
     can_write: bool,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
@@ -768,6 +778,7 @@ fn RowMenu(
     let items = share
         .map(|path| ("Share", Dialog::Share(path)))
         .into_iter()
+        .chain(link.map(|path| ("Share link", Dialog::Link(path, entry.name.clone()))))
         .chain(
             can_write
                 .then(|| {

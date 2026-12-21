@@ -1599,6 +1599,110 @@ async fn share_with_all_and_share_admin() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn share_a_file_by_link() {
+    let mut harness = Harness::start("file_link").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    let url = harness.url.clone();
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Notes").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Notes").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File(['# Plan\\n\\nShip it.'], 'plan.md')])",
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, "a.item-name", "plan.md").await;
+
+    // Alice makes a link with a password from the file's menu.
+    page.evaluate("document.querySelector('.item-table .row-menu').open = true")
+        .await
+        .expect("the menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "Share link").await;
+    wait_for_text(page, ".modal h2", "Share link for plan.md").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=password]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=password]", "link password").await;
+    type_into(page, ".modal input[name=expire_days]", "7").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-url-field')?.value.includes('/d/') === true",
+    )
+    .await;
+    let link: String = page
+        .evaluate("document.querySelector('.link-url-field').value")
+        .await
+        .expect("the link can be read")
+        .into_value()
+        .expect("a string");
+    let facts = texts(page, ".link-facts").await.join(" ");
+    assert!(
+        facts.contains("password protected") && facts.contains("Expires"),
+        "{facts}"
+    );
+    screenshot(page, "link-dialog").await;
+    click(page, ".modal .modal-close").await;
+    log_out(page).await;
+
+    // Signed out, the link asks for its password, then shows the file.
+    page.goto(link.as_str()).await.expect("the link opens");
+    wait_for_text(page, ".link-card h1", "This link needs a password").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    type_into(page, ".link-card input[name=password]", "wrong password").await;
+    click(page, ".link-card button[type=submit]").await;
+    wait_for_text(page, ".link-card .form-error", "Wrong password.").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let page = &harness.page;
+    page.evaluate("document.querySelector('.link-card input[name=password]').value = ''")
+        .await
+        .expect("the field can be cleared");
+    type_into(page, ".link-card input[name=password]", "link password").await;
+    click(page, ".link-card button[type=submit]").await;
+    wait_for_text(page, ".link-title h1", "plan.md").await;
+    wait_for_text(page, ".preview-markdown h1", "Plan").await;
+    let status: f64 = page
+        .evaluate(
+            "fetch(document.querySelector('.link-page a[download]').href).then(response => response.status)",
+        )
+        .await
+        .expect("the download can be fetched")
+        .into_value()
+        .expect("a number");
+    assert_eq!(status, 200.0);
+    screenshot(page, "link-page").await;
+
+    // An unknown link says so.
+    page.goto(format!("{url}d/0123456789abcdef0123456789abcdef").as_str())
+        .await
+        .expect("the page opens");
+    wait_for_text(
+        page,
+        ".empty-state p",
+        "This link doesn't exist or was removed.",
+    )
+    .await;
+    let unexpected: Vec<String> = drain(&mut harness.problems)
+        .into_iter()
+        .filter(|problem| !(problem.contains("500") && problem.contains("/api/unlock_link")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+    harness.finish().await;
+}
+
 /// JavaScript for the Download link in the row of the file named `name`.
 fn download_link(name: &str) -> String {
     format!(

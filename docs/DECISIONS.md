@@ -897,3 +897,38 @@ Carries out D-022.
 - Phase 8 is done: groups, library and folder shares to users, groups and
   everyone, all through one access check (`Scope`).
 
+## D-035 Share links (2026-12-20)
+- **What a link is**: a row in `share_links` (token, library, `scope_id`,
+  node, maker, kind, optional Argon2id password hash and expiry, view and
+  download counts). The token is 128 random bits as 32 hex digits, in the
+  URL (`/d/<token>`) and stored as is, so the maker can see the link again.
+- **Acting as the maker**: opening a link resolves it to the maker, the
+  scope they made it through (their library, or the folder share they
+  used) and the item's path inside that scope; the public pages and
+  endpoints then call the ordinary service functions as the maker. So a
+  link reaches exactly what its maker can still read: it stops when the
+  maker loses access, the item is deleted (it comes back with a restore),
+  or the item leaves the maker's scope. It follows moves and renames (it
+  names the node).
+- **Who makes links**: the owner or anyone with read-write access, within
+  their scope. One download link per maker and item; delete it to make
+  another. Only the maker deletes it (owners get the management page in
+  9.4).
+- **Passwords**: 8 to 1024 characters, hashed like account passwords. The
+  right password sets a cookie `larder_link_<token>` for a day whose value
+  is a keyed BLAKE3 hash of the token under a key derived from the
+  password hash: it can't be made without the database, it is per link,
+  and changing the password ends it. Comparison is constant-time.
+- **Expiry**: 1 to 3650 days, or never. An expired link answers 410 and
+  its page says it expired; unknown, deleted and unreachable links all say
+  "doesn't exist or was removed" (404), so visitors learn nothing more.
+- **Endpoints**: `/api/v1/links/{token}/download` and `/view` need no
+  session (the link is the permission), with the same range, ETag,
+  allowlist and sandbox handling as the signed-in ones (`send_file` is
+  shared). A download counts unless it continues one (`Range`); a page
+  load counts a view. `/d/` is a public path; the page asks for the
+  password, then shows the file with its preview and a Download button.
+- **Making one**: "Share link" in a file's menu (read-write users) opens a
+  dialog with optional password and expiry, then the full link with Copy,
+  its expiry, password state and counts, and Delete.
+

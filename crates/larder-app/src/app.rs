@@ -17,6 +17,7 @@ use crate::groups_page::GroupsPage;
 use crate::history_page::HistoryPage;
 use crate::libraries_page::LibrariesPage;
 use crate::library_page::LibraryPage;
+use crate::link_page::LinkPage;
 use crate::login_page::LoginPage;
 use crate::settings_page::SettingsPage;
 use crate::share_admin_page::ShareAdminPage;
@@ -38,6 +39,7 @@ pub fn App() -> impl IntoView {
         <Router>
             <Routes fallback=|| view! { <p class="empty">"Page not found."</p> }>
                 <Route path=path!("/login") view=LoginPage/>
+                <Route path=path!("/d/:token") view=LinkPage/>
                 <ParentRoute path=path!("") view=Frame>
                     <Route path=path!("") view=LibrariesPage/>
                     <Route path=path!("library/:id") view=LibraryPage/>

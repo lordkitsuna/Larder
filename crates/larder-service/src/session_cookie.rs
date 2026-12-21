@@ -19,7 +19,7 @@ pub enum CookieScheme {
 }
 
 impl CookieScheme {
-    fn attribute(self) -> &'static str {
+    pub(crate) fn attribute(self) -> &'static str {
         match self {
             Self::Http => "",
             Self::Https => "; Secure",

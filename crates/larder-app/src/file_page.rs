@@ -73,34 +73,14 @@ fn FileView(preview: FileShown) -> impl IntoView {
             None => view! { <span class="button subtle disabled" aria-disabled="true">{label}</span> }.into_any(),
         }
     };
-    let source = view_href(&library.id, &path);
-    let body = match viewer {
-        Viewer::Image => view! {
-            <div class="preview-media"><img class="preview-image" src=source alt=name.clone()/></div>
-        }
-        .into_any(),
-        Viewer::Audio => view! {
-            <div class="preview-media"><audio controls preload="metadata" src=source></audio></div>
-        }
-        .into_any(),
-        Viewer::Video => view! {
-            <div class="preview-media"><video class="preview-video" controls preload="metadata" src=source></video></div>
-        }
-        .into_any(),
-        Viewer::Pdf => view! { <iframe class="preview-pdf" src=source title=name.clone()></iframe> }.into_any(),
-        Viewer::Text => view! { <pre class="preview-text">{text.unwrap_or_default()}</pre> }.into_any(),
-        Viewer::Markdown => view! {
-            <article class="preview-markdown" inner_html=html.unwrap_or_default()></article>
-        }
-        .into_any(),
-        Viewer::None => view! {
-            <div class="empty-state">
-                <p>"There is no preview for this file."</p>
-                <a class="button" href=download_href(&library.id, &path) download rel="external">"Download"</a>
-            </div>
-        }
-        .into_any(),
-    };
+    let body = preview_body(
+        viewer,
+        &name,
+        view_href(&library.id, &path),
+        download_href(&library.id, &path),
+        text,
+        html,
+    );
     let more = truncated.then(|| {
         view! {
             <p class="muted preview-truncated">
@@ -125,5 +105,44 @@ fn FileView(preview: FileShown) -> impl IntoView {
         </p>
         {body}
         {more}
+    }
+}
+
+/// The viewer of a file: `source` serves it inline, `download` as a
+/// download; `text` and `html` are the content of text and Markdown files.
+pub(crate) fn preview_body(
+    viewer: Viewer,
+    name: &str,
+    source: String,
+    download: String,
+    text: Option<String>,
+    html: Option<String>,
+) -> AnyView {
+    match viewer {
+        Viewer::Image => view! {
+            <div class="preview-media"><img class="preview-image" src=source alt=name.to_owned()/></div>
+        }
+        .into_any(),
+        Viewer::Audio => view! {
+            <div class="preview-media"><audio controls preload="metadata" src=source></audio></div>
+        }
+        .into_any(),
+        Viewer::Video => view! {
+            <div class="preview-media"><video class="preview-video" controls preload="metadata" src=source></video></div>
+        }
+        .into_any(),
+        Viewer::Pdf => view! { <iframe class="preview-pdf" src=source title=name.to_owned()></iframe> }.into_any(),
+        Viewer::Text => view! { <pre class="preview-text">{text.unwrap_or_default()}</pre> }.into_any(),
+        Viewer::Markdown => view! {
+            <article class="preview-markdown" inner_html=html.unwrap_or_default()></article>
+        }
+        .into_any(),
+        Viewer::None => view! {
+            <div class="empty-state">
+                <p>"There is no preview for this file."</p>
+                <a class="button" href=download download rel="external">"Download"</a>
+            </div>
+        }
+        .into_any(),
     }
 }

@@ -1650,3 +1650,258 @@ async fn libraries_are_shared_with_all_and_listed_in_share_admin(pool: PgPool) {
     );
     assert_eq!(names(&database, &bob, id, "/").await, ["x"]);
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn download_links_open_as_their_maker(pool: PgPool) {
+    use larder_core::Permission;
+    use larder_service::FolderRecipient;
+    use larder_service::LinkError;
+    use larder_service::LinkOptions;
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("the folder can be made");
+    larder_service::create_file(&database, &alice, id, &path("/Docs/a.txt"))
+        .await
+        .expect("the file can be made");
+    fn link_error<T>(result: Result<T, LinkError>) -> String {
+        match result {
+            Err(error) => format!("{error:?}"),
+            Ok(_) => "Ok".to_owned(),
+        }
+    }
+
+    // Bob, with a read-only share of the folder, can't make links.
+    let docs = larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("shared");
+    assert_eq!(
+        link_error(
+            larder_service::create_download_link(
+                &database,
+                &bob,
+                docs,
+                &path("/a.txt"),
+                LinkOptions::default()
+            )
+            .await
+        ),
+        "Files(ReadOnly)"
+    );
+
+    // Options are checked.
+    let short = LinkOptions {
+        password: Some("short".to_owned()),
+        expire_days: None,
+    };
+    assert_eq!(
+        link_error(
+            larder_service::create_download_link(
+                &database,
+                &alice,
+                id,
+                &path("/Docs/a.txt"),
+                short
+            )
+            .await
+        ),
+        "BadPassword"
+    );
+    let forever = LinkOptions {
+        password: None,
+        expire_days: Some(0),
+    };
+    assert_eq!(
+        link_error(
+            larder_service::create_download_link(
+                &database,
+                &alice,
+                id,
+                &path("/Docs/a.txt"),
+                forever
+            )
+            .await
+        ),
+        "BadExpiry"
+    );
+
+    // Alice's link opens as her, at the file, and follows a move.
+    let link = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &path("/Docs/a.txt"),
+        LinkOptions {
+            password: Some("link password".to_owned()),
+            expire_days: Some(7),
+        },
+    )
+    .await
+    .expect("the link can be made");
+    assert_eq!(link.token.len(), 32);
+    assert_eq!(
+        link_error(
+            larder_service::create_download_link(
+                &database,
+                &alice,
+                id,
+                &path("/Docs/a.txt"),
+                LinkOptions::default()
+            )
+            .await
+        ),
+        "Exists"
+    );
+    let found = larder_service::download_link_of(&database, &alice, id, &path("/Docs/a.txt"))
+        .await
+        .expect("looked up");
+    assert_eq!(found.map(|found| found.token), Some(link.token.clone()));
+    let open = larder_service::open_link(&database, &link.token)
+        .await
+        .expect("the link opens");
+    assert_eq!(open.maker.id, alice.id);
+    assert_eq!(open.path.to_string(), "/Docs/a.txt");
+    assert_eq!(open.name, "a.txt");
+    assert!(!open.is_folder);
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/Docs/a.txt"),
+        &"b.txt".parse().expect("valid"),
+    )
+    .await
+    .expect("renamed");
+    let open = larder_service::open_link(&database, &link.token)
+        .await
+        .expect("the link still opens");
+    assert_eq!(open.path.to_string(), "/Docs/b.txt");
+
+    // The password: no cookie, a wrong one, then the cookie unlock sets.
+    let mut headers = http::HeaderMap::new();
+    assert!(!larder_service::is_unlocked(&open, &headers));
+    assert_eq!(
+        link_error(
+            larder_service::unlock(
+                &open,
+                "wrong password".to_owned(),
+                larder_service::CookieScheme::Http
+            )
+            .await
+        ),
+        "WrongPassword"
+    );
+    let cookie = larder_service::unlock(
+        &open,
+        "link password".to_owned(),
+        larder_service::CookieScheme::Http,
+    )
+    .await
+    .expect("the right password unlocks");
+    let pair = cookie
+        .to_str()
+        .expect("ASCII")
+        .split(';')
+        .next()
+        .expect("a name and value")
+        .to_owned();
+    headers.insert(http::header::COOKIE, pair.parse().expect("a header value"));
+    assert!(larder_service::is_unlocked(&open, &headers));
+    let other = pair.replacen(&link.token, &"0".repeat(32), 1);
+    headers.insert(http::header::COOKIE, other.parse().expect("a header value"));
+    assert!(!larder_service::is_unlocked(&open, &headers), "per link");
+
+    // Unknown, malformed and expired links.
+    for bad in ["nonsense", &"0".repeat(32)] {
+        assert_eq!(
+            link_error(larder_service::open_link(&database, bad).await),
+            "NotFound"
+        );
+    }
+    sqlx::query("UPDATE share_links SET expires_at = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .expect("the link can be aged");
+    assert_eq!(
+        link_error(larder_service::open_link(&database, &link.token).await),
+        "Expired"
+    );
+
+    // A link made through a folder share stops when the share ends.
+    larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::ReadWrite,
+    )
+    .await
+    .expect("bob can write now");
+    let bobs = larder_service::create_download_link(
+        &database,
+        &bob,
+        docs,
+        &path("/b.txt"),
+        LinkOptions::default(),
+    )
+    .await
+    .expect("bob makes a link");
+    let open = larder_service::open_link(&database, &bobs.token)
+        .await
+        .expect("it opens");
+    assert_eq!(open.path.to_string(), "/b.txt", "inside bob's share");
+    assert!(larder_service::is_unlocked(&open, &http::HeaderMap::new()));
+    larder_service::unshare_folder(&database, &alice, id, docs)
+        .await
+        .expect("unshared");
+    assert_eq!(
+        link_error(larder_service::open_link(&database, &bobs.token).await),
+        "NotFound"
+    );
+
+    // Deleted items and deleted links.
+    let again = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        LinkOptions::default(),
+    )
+    .await
+    .expect("a folder link");
+    assert!(
+        larder_service::open_link(&database, &again.token)
+            .await
+            .expect("opens")
+            .is_folder
+    );
+    assert_eq!(
+        link_error(larder_service::delete_link(&database, &bob, &again.token).await),
+        "NotFound",
+        "only the maker deletes"
+    );
+    larder_service::delete_path(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("deleted");
+    assert_eq!(
+        link_error(larder_service::open_link(&database, &again.token).await),
+        "NotFound"
+    );
+    larder_service::delete_link(&database, &alice, &again.token)
+        .await
+        .expect("the maker deletes it");
+}

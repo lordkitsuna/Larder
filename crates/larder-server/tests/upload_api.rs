@@ -861,3 +861,128 @@ async fn read_only_shares_refuse_writes_with_403(pool: PgPool) {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("you can only read this library"), "{body}");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn share_links_serve_files_without_a_session(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let (app, cookie, library, _store) = setup(pool.clone()).await;
+    for (path, content) in [("/a.txt", "link me"), ("/b.png", "not really")] {
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/libraries/{library}/upload?path={path}"),
+            &cookie,
+            "application/octet-stream",
+            content.as_bytes().to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
+        .await
+        .expect("alice can log in");
+    let id = library.parse().expect("a library id");
+    let open = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &"/a.txt".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    let locked = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &"/b.png".parse().expect("valid"),
+        larder_service::LinkOptions {
+            password: Some("link password".to_owned()),
+            expire_days: None,
+        },
+    )
+    .await
+    .expect("the link can be made");
+
+    // No session needed; downloads are counted, continued ranges aren't.
+    let url = format!("/api/v1/links/{}/download", open.token);
+    let (status, headers, body) = fetch(&app, Method::GET, &url, "", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"link me");
+    assert!(text(&headers, header::CONTENT_DISPOSITION).starts_with("attachment"));
+    let (status, _, body) =
+        fetch(&app, Method::GET, &url, "", &[(header::RANGE, "bytes=5-")]).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body, b"me");
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{url}?path=/other.txt"),
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a file link has nothing below it"
+    );
+    let downloads: i64 = sqlx::query_scalar("SELECT downloads FROM share_links WHERE token = $1")
+        .bind(&open.token)
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+    assert_eq!(downloads, 1);
+    let (status, headers, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/links/{}/view", open.token),
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&headers, header::CONTENT_SECURITY_POLICY).contains("sandbox"));
+
+    // A password: refused without the cookie its page sets.
+    let url = format!("/api/v1/links/{}/download", locked.token);
+    let (status, _, _) = fetch(&app, Method::GET, &url, "", &[]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let link = larder_service::open_link(&database, &locked.token)
+        .await
+        .expect("opens");
+    let unlocked = larder_service::unlock(
+        &link,
+        "link password".to_owned(),
+        larder_service::CookieScheme::Http,
+    )
+    .await
+    .expect("unlocks");
+    let pair = unlocked
+        .to_str()
+        .expect("ASCII")
+        .split(';')
+        .next()
+        .expect("a pair")
+        .to_owned();
+    let (status, _, body) = fetch(&app, Method::GET, &url, &pair, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"not really");
+
+    // Expired and unknown links.
+    sqlx::query("UPDATE share_links SET expires_at = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .expect("aged");
+    let (status, _, _) = fetch(&app, Method::GET, &url, &pair, &[]).await;
+    assert_eq!(status, StatusCode::GONE);
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        "/api/v1/links/0123456789abcdef0123456789abcdef/download",
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

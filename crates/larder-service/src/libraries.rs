@@ -142,6 +142,12 @@ impl Scope {
         self.root.concat(path)
     }
 
+    /// The path inside this scope of the library path `real`, if it is
+    /// inside.
+    pub(crate) fn inside(&self, real: &EntryPath) -> Option<EntryPath> {
+        real.strip_prefix(&self.root)
+    }
+
     /// Fails for a folder share: trash, history of the library and its
     /// snapshots belong to the whole library.
     pub(crate) fn whole(&self) -> Result<(), FilesError> {

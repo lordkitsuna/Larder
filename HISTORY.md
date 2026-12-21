@@ -494,3 +494,30 @@ Tests:
 
 Phase 8 is done.
 
+## 9.1 Download links for files (2026-12-20)
+Migration 0011 (`share_links`); `larder_db::links` (and `user_by_id`);
+`larder_service::links` (`create_download_link`, `download_link_of`,
+`delete_link`, `open_link`, `is_unlocked`, `unlock`, counters,
+`LinkError`); `Scope::inside`. The server: `send_file` takes a typed
+query and serves `/api/v1/links/{token}/download` and `/view` without a
+session; `/d/` is public. The app: `links_api.rs`, `link_page.rs` (the
+public page), `link_dialog.rs` ("Share link" in a file's menu, with Copy
+through the Clipboard API: web-sys features `Clipboard` and `Navigator`);
+`server::preview` and `preview_body` shared with the file page.
+
+Tests:
+- service: tokens are 32 hex digits and differ;
+- service (DB): read-only users can't make links; passwords and expiry are
+  checked; one link per item; the link opens as its maker and follows a
+  rename; no cookie, a wrong password, the right one, and a cookie for
+  another link; unknown and expired links; a link made through a folder
+  share opens inside it and stops with the share; a deleted item's link
+  stops; only the maker deletes;
+- server (DB): downloads without a session, counted except continued
+  ranges; nothing below a file link; views are sandboxed; a password
+  link refuses without its cookie and works with it; 410 when expired,
+  404 when unknown;
+- e2e: Alice makes a link with a password and expiry; signed out, a wrong
+  password is refused, the right one shows the Markdown preview and the
+  download works; an unknown link says so.
+

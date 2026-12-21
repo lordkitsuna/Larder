@@ -13,6 +13,9 @@ mod history_page;
 mod icons;
 mod libraries_page;
 mod library_page;
+mod link_dialog;
+mod link_page;
+mod links_api;
 mod login_page;
 #[cfg(feature = "ssr")]
 mod markdown;

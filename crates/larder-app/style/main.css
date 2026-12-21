@@ -1251,3 +1251,56 @@ tr.checked {
 .share-admin-table .row-action {
   visibility: visible;
 }
+
+/* Share links (D-035). */
+.link-page {
+  min-height: 100vh;
+}
+
+.link-header {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.link-main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px 24px;
+}
+
+.link-title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.link-title p {
+  margin: 4px 0 0;
+}
+
+.link-card {
+  margin: 48px auto;
+}
+
+.link-card h1 {
+  margin: 0 0 20px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.link-url {
+  display: flex;
+  gap: 8px;
+}
+
+.link-url input {
+  flex: 1;
+}
+
+.link-facts {
+  margin: 8px 0 16px;
+}

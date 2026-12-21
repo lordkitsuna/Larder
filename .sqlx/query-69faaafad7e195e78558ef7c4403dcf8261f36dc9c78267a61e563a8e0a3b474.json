@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM share_links WHERE token = $1 AND maker_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "69faaafad7e195e78558ef7c4403dcf8261f36dc9c78267a61e563a8e0a3b474"
+}

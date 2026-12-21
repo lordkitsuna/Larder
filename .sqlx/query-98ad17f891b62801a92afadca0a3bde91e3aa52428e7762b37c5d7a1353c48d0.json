@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE share_links SET downloads = downloads + 1 WHERE token = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "98ad17f891b62801a92afadca0a3bde91e3aa52428e7762b37c5d7a1353c48d0"
+}
