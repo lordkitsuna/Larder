@@ -843,3 +843,8 @@ name in the move tree, link colours, restore several and empty the trash
 A name filter in folders and a search across every library the user can
 open, from the top bar; a trigram index; 1-2 ms on 10,000 names (D-058).
 
+## 13.4 Quota warnings and sizes (2026-12-21)
+Warnings when space is nearly or fully used, in the user menu and the
+upload panel; 507 for out-of-space uploads with advice; library sizes in
+My Libraries and folder sizes and counts in the details panel (D-059).
+

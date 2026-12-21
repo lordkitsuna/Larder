@@ -181,7 +181,7 @@ async fn benchmark() {
         armed: true,
     };
     create_user(&work.0, &database.url, "alice", "Alice", "correct horse").await;
-    let (server, base) = start_server(&work.0, &database.url).await;
+    let (server, base) = start_server(&work.0, &database.url, 16).await;
     let session = Session::log_in(&base).await;
     let created = session.call("create_library", &[("name", "Bench")]).await;
     let library = created

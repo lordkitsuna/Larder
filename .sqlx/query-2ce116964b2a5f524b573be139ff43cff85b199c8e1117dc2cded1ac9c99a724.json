@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id,\n                      coalesce(sum(v.size - CASE WHEN l.encrypted\n                          THEN $2 * (SELECT count(*) FROM file_version_chunks c\n                                     WHERE c.file_version_id = v.id)\n                          ELSE 0 END), 0)::bigint AS \"bytes!\"\n               FROM libraries l\n               JOIN entries e ON e.library_id = l.id\n               JOIN file_versions v ON v.id = e.file_version_id\n               WHERE l.owner_id = $1 AND l.deleted_at IS NULL\n               GROUP BY l.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "2ce116964b2a5f524b573be139ff43cff85b199c8e1117dc2cded1ac9c99a724"
+}

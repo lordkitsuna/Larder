@@ -121,6 +121,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                             <th class="icon-cell"></th>
                                             <th>"Name"</th>
                                             <th class="actions-cell"></th>
+                                            <th class="size-cell">"Size"</th>
                                             <th class="time-cell">"Modified"</th>
                                         </tr>
                                     </thead>
@@ -216,6 +217,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                                                 </button>
                                                             })}
                                                         </td>
+                                                        <td class="size-cell">{library.size.map(format_size)}</td>
                                                         <td class="time-cell" title=utc_date_time(library.updated_at)>
                                                             {relative_time(now, library.updated_at)}
                                                         </td>

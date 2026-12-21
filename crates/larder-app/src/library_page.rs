@@ -519,6 +519,9 @@ fn FolderView(
                                         <dt>"Size"</dt>
                                         <dd title=format!("{size} bytes")>{format_size(size)}</dd>
                                     })}
+                                    {entry.is_folder.then(|| view! {
+                                        <FolderContentsRows library_id=panel_library.clone() path=join_path(&panel_path, &entry.name)/>
+                                    })}
                                     <dt>"Modified"</dt>
                                     <dd>{utc_date_time(entry.changed_at)}</dd>
                                 </dl>
@@ -1143,4 +1146,57 @@ pub(crate) fn crumbs_shown(
         items.push(item);
     }
     items
+}
+
+/// A folder's size and what it holds, in the details panel (D-059):
+/// counted when the folder is selected.
+#[component]
+fn FolderContentsRows(library_id: String, path: String) -> impl IntoView {
+    let contents = Resource::new(
+        move || (library_id.clone(), path.clone()),
+        |(library_id, path)| crate::files_api::folder_contents(library_id, path),
+    );
+    view! {
+        <Suspense fallback=|| view! { <dt>"Size"</dt><dd class="muted">"Counting…"</dd> }>
+            {move || contents.get().map(|result| match result {
+                Ok(contents) => view! {
+                    <dt>"Size"</dt>
+                    <dd class="folder-size" title=format!("{} bytes", contents.size)>{format_size(contents.size)}</dd>
+                    <dt>"Contents"</dt>
+                    <dd class="folder-contents">{contents_text(contents.files, contents.folders)}</dd>
+                }.into_any(),
+                Err(_) => ().into_any(),
+            })}
+        </Suspense>
+    }
+}
+
+/// "3 files, 1 folder", or "Empty".
+fn contents_text(files: i64, folders: i64) -> String {
+    let count = |number: i64, one: &str, many: &str| {
+        format!("{number} {}", if number == 1 { one } else { many })
+    };
+    match (files, folders) {
+        (0, 0) => "Empty".to_owned(),
+        (files, 0) => count(files, "file", "files"),
+        (0, folders) => count(folders, "folder", "folders"),
+        (files, folders) => format!(
+            "{}, {}",
+            count(files, "file", "files"),
+            count(folders, "folder", "folders")
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contents_text;
+
+    #[test]
+    fn contents_are_counted_in_words() {
+        assert_eq!(contents_text(0, 0), "Empty");
+        assert_eq!(contents_text(1, 0), "1 file");
+        assert_eq!(contents_text(0, 2), "2 folders");
+        assert_eq!(contents_text(3, 1), "3 files, 1 folder");
+    }
 }

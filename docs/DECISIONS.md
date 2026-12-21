@@ -1461,3 +1461,25 @@ From the headless tour (phase 13):
   browser. The empty result says so.
 - Benchmark: searching 10,000 names takes 1-2 ms (D-051's setup).
 
+## D-059 Space warnings and sizes (2026-12-21)
+- Levels: a user with a quota is "nearly full" from 90 % of it and "full"
+  at 100 %. The user menu then shows a badge on the name, a meter and the
+  warning; the upload panel says "Your storage is nearly full". The frame
+  fetches the user again as uploads land and on each page change, so the
+  numbers follow.
+- Out of space: `FilesError::QuotaExceeded` answers 507 Insufficient
+  Storage in the API (was 413, which chunks too large also answer), and the
+  upload worker doesn't retry it. A failed upload for space puts a note on
+  the upload panel: deleted files stop counting at once (usage counts
+  current files only, D-048), or ask an administrator. The message reads
+  "Not enough space: the library owner's quota is used up.", readable even
+  cut short in the panel's row.
+- Sizes: My Libraries has a Size column (current files at listed sizes,
+  one grouped query). A folder's details panel counts what it holds at any
+  depth, size and files and folders, fetched when the folder is selected
+  (`folder_contents`). Encrypted libraries' panels are drawn in the browser
+  and don't count yet.- The extra user fetches made the 26 browser tests, run side by side with
+  16-connection pools each, pass PostgreSQL's 100-connection limit at
+  times; test servers now keep pools of 3 (the benchmark keeps 16). The
+  usage query runs only for users with a quota.
+

@@ -1816,3 +1816,68 @@ tr.selected .star,
   }
 }
 
+/* Space warnings (D-059). */
+.space-alert {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #ef6c00;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.space-alert.full {
+  background: #c62828;
+}
+
+.space-meter {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: #eee;
+  overflow: hidden;
+}
+
+.space-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.space-meter.nearly > span {
+  background: #ef6c00;
+}
+
+.space-meter.full > span {
+  background: #c62828;
+}
+
+.space-warning {
+  margin-top: 4px;
+  color: #c62828;
+  font-size: 12px;
+}
+
+.upload-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid #eee;
+  font-size: 12px;
+}
+
+.upload-note.space-full {
+  background: #fdecea;
+  color: #8e1c1c;
+}
+
+.upload-note.space-nearly {
+  background: #fff4e5;
+  color: #7a4100;
+}
+

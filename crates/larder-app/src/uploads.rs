@@ -66,6 +66,8 @@ pub struct Uploads {
     /// Goes up as files arrive (at most once a second, and when the queue
     /// empties), so folder views can refresh.
     pub landed: RwSignal<u64>,
+    /// An upload failed for want of space (D-059).
+    pub out_of_space: RwSignal<bool>,
 }
 
 thread_local! {
@@ -106,6 +108,7 @@ impl Uploads {
         Self {
             jobs: RwSignal::new(Vec::new()),
             landed: RwSignal::new(0),
+            out_of_space: RwSignal::new(false),
         }
     }
 
@@ -287,6 +290,7 @@ impl Uploads {
     pub fn clear(&self) {
         if !self.is_busy() {
             self.jobs.set(Vec::new());
+            self.out_of_space.set(false);
             browser(|browser| browser.messages.clear());
         }
     }
@@ -370,6 +374,9 @@ impl Uploads {
                 let message = field("message")
                     .and_then(|message| message.as_string())
                     .unwrap_or_else(|| "The upload failed.".to_owned());
+                if field("space").and_then(|space| space.as_bool()) == Some(true) {
+                    self.out_of_space.set(true);
+                }
                 self.update(id, |job| job.state = JobState::Failed(message));
                 if !self.is_busy() {
                     self.landed.update(|count| *count += 1);
@@ -649,6 +656,7 @@ pub fn UploadPanel() -> impl IntoView {
                     }}
                 </header>
                 <progress class="upload-total" max="100" value=move || summary().1></progress>
+                <SpaceNote out_of_space=uploads.out_of_space/>
                 <Show when=move || !collapsed.get()>
                     <ul class="upload-list">
                         <For each=move || uploads.jobs.get() key=|job| (job.id, job.done, job.state.clone()) let:job>
@@ -717,5 +725,34 @@ mod tests {
         assert_eq!(parent_of("/a").as_deref(), Some("/"));
         assert_eq!(parent_of("/a/b/").as_deref(), Some("/a"));
         assert_eq!(parent_of("/"), None);
+    }
+}
+
+/// Above the uploads: why some failed for want of space, or that the
+/// user's own space is nearly used up (D-059).
+#[component]
+fn SpaceNote(out_of_space: RwSignal<bool>) -> impl IntoView {
+    let space = crate::user_info::space_level();
+    move || {
+        if out_of_space.get() {
+            Some(
+                view! {
+                    <p class="upload-note space-full" role="alert">
+                        "Out of storage space. Deleted files stop counting at once; \
+                         or ask an administrator for a bigger quota."
+                    </p>
+                }
+                .into_any(),
+            )
+        } else if space.get() == crate::user_info::SpaceLevel::Nearly {
+            Some(
+                view! {
+                    <p class="upload-note space-nearly">"Your storage is nearly full."</p>
+                }
+                .into_any(),
+            )
+        } else {
+            None
+        }
     }
 }

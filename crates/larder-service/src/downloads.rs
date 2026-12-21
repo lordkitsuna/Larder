@@ -505,3 +505,54 @@ mod tests {
         assert_eq!(zip_time(0), zip::DateTime::default(), "before 1980");
     }
 }
+
+/// What a folder holds, everything below it counted (D-059).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderStats {
+    pub files: i64,
+    pub folders: i64,
+    /// Listed bytes of the files.
+    pub size: i64,
+}
+
+/// Counts what the folder at `path` holds, at any depth.
+pub async fn folder_stats(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<FolderStats, FilesError> {
+    let scope = scope(database, user, id, Access::Read).await?;
+    let folder = resolve(database, &scope, None, path).await?;
+    if !folder.is_folder {
+        return Err(FilesError::NotAFolder);
+    }
+    let at_root = scope.real(path)?.is_root();
+    // The library's root has no entry of its own in a subtree: start at
+    // what it holds.
+    let roots: Vec<_> = if at_root {
+        database
+            .list_folder(scope.id(), folder.node_id)
+            .await?
+            .iter()
+            .map(|child| child.node_id)
+            .collect()
+    } else {
+        vec![folder.node_id]
+    };
+    let mut entries = if roots.is_empty() {
+        Vec::new()
+    } else {
+        database.subtree(scope.id(), &roots).await?
+    };
+    if !at_root {
+        entries.retain(|entry| entry.path.contains('/'));
+    }
+    let folders = entries.iter().filter(|entry| entry.is_folder).count();
+    let files = entries.len() - folders;
+    Ok(FolderStats {
+        files: i64::try_from(files).unwrap_or(i64::MAX),
+        folders: i64::try_from(folders).unwrap_or(i64::MAX),
+        size: crate::quota::listed_total(database, &scope.library, &entries).await?,
+    })
+}

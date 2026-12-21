@@ -378,7 +378,7 @@ A name filter in the current folder, then a search across every library
 the user can open (names only; sealed names in encrypted libraries are
 searched in the browser when unlocked, otherwise left out).
 
-### 13.4 Quota warnings and sizes
+### 13.4 Quota warnings and sizes (done, D-059)
 A warning when a user's space is nearly or fully used (user menu and upload
 panel), clear errors when an upload fails for space; library sizes in the
 libraries list; folder sizes and item counts in the details panel.

@@ -67,7 +67,7 @@ pub enum FilesError {
     ShareWithOwner,
     #[error("history must be kept for at least 30 days")]
     HistoryTooShort,
-    #[error("the library owner's storage quota is used up")]
+    #[error("not enough space: the library owner's quota is used up")]
     QuotaExceeded,
     #[error("reading the upload failed: {0}")]
     Body(String),

@@ -18,6 +18,14 @@ pub async fn my_space(
     Ok(Some((database.usage_of(user.id).await?, quota)))
 }
 
+/// The listed size of each library `user` owns, by id (D-059).
+pub async fn library_sizes(
+    database: &Database,
+    user: &larder_db::UserRecord,
+) -> Result<std::collections::HashMap<larder_core::LibraryId, i64>, FilesError> {
+    Ok(database.library_sizes(user.id).await?)
+}
+
 /// Bytes sealing adds to each chunk of an encrypted library (D-042).
 const SEALING_OVERHEAD: i64 = 40;
 
@@ -88,6 +96,15 @@ pub(crate) async fn subtree_size(
     roots: &[larder_core::NodeId],
 ) -> Result<i64, FilesError> {
     let entries = database.subtree(library.id, roots).await?;
+    listed_total(database, library, &entries).await
+}
+
+/// Listed bytes of the files among `entries`.
+pub(crate) async fn listed_total(
+    database: &Database,
+    library: &LibraryRecord,
+    entries: &[larder_db::SubtreeEntry],
+) -> Result<i64, FilesError> {
     let versions: Vec<i64> = entries
         .iter()
         .filter_map(|entry| entry.file_version_id)

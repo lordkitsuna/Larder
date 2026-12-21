@@ -133,6 +133,34 @@ impl Database {
         .await?)
     }
 
+    /// Listed bytes of the current files of each live library `owner`
+    /// owns; empty libraries are left out.
+    pub async fn library_sizes(
+        &self,
+        owner: UserId,
+    ) -> Result<HashMap<LibraryId, i64>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"SELECT l.id,
+                      coalesce(sum(v.size - CASE WHEN l.encrypted
+                          THEN $2 * (SELECT count(*) FROM file_version_chunks c
+                                     WHERE c.file_version_id = v.id)
+                          ELSE 0 END), 0)::bigint AS "bytes!"
+               FROM libraries l
+               JOIN entries e ON e.library_id = l.id
+               JOIN file_versions v ON v.id = e.file_version_id
+               WHERE l.owner_id = $1 AND l.deleted_at IS NULL
+               GROUP BY l.id"#,
+            owner.get(),
+            SEALING_OVERHEAD,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (LibraryId::new(row.id), row.bytes))
+            .collect())
+    }
+
     /// Stored bytes of the chunks `ids`, each counted as often as it is
     /// listed; unknown chunks count nothing.
     pub async fn chunks_size(&self, ids: &[[u8; 32]]) -> Result<i64, DatabaseError> {

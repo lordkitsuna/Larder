@@ -120,7 +120,9 @@ impl Harness {
         };
         std::fs::create_dir_all(&work_dir).expect("the work directory can be created");
         create_user(&work_dir, &database.url, "alice", "Alice", "correct horse").await;
-        let (server, url) = start_server(&work_dir, &database.url).await;
+        // Tests run side by side: each server keeps a small pool, so they
+        // all fit in the database's connection limit.
+        let (server, url) = start_server(&work_dir, &database.url, 3).await;
         let (browser, mut handler) = Browser::launch(
             BrowserConfig::builder()
                 .chrome_executable(chrome_executable())
@@ -2549,6 +2551,13 @@ async fn administer_users() {
     wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
     open_user_menu(page).await;
     wait_for_text(page, ".user-menu .space-used", "0 B of 1.0 KiB used").await;
+    assert!(
+        page.find_elements(".user-menu .space-alert")
+            .await
+            .expect("searched")
+            .is_empty(),
+        "no warning with space to spare"
+    );
     click(page, ".user-menu summary").await;
     wait_until(page, "!document.querySelector('.user-menu').open").await;
     click(page, ".pane-title .toolbar button").await;
@@ -2565,6 +2574,34 @@ async fn administer_users() {
     page.evaluate(UPLOAD_HELPERS)
         .await
         .expect("the helpers load");
+    // Nearly full: the menu and the upload panel warn (D-059).
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File([pattern(1, 950)], 'most.bin')])",
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, "a.item-name", "most.bin").await;
+    wait_until(
+        page,
+        "document.querySelector('.user-menu .space-alert') !== null",
+    )
+    .await;
+    wait_for_text(
+        page,
+        ".upload-note.space-nearly",
+        "Your storage is nearly full.",
+    )
+    .await;
+    open_user_menu(page).await;
+    wait_for_text(
+        page,
+        ".user-menu .space-warning",
+        "Your storage is nearly full.",
+    )
+    .await;
+    click(page, ".user-menu summary").await;
+    wait_until(page, "!document.querySelector('.user-menu').open").await;
+
     page.evaluate(
         "pick('.upload-menu input[multiple]', [new File([pattern(1, 2000)], 'big.bin')])",
     )
@@ -2573,15 +2610,27 @@ async fn administer_users() {
     wait_for_text(
         page,
         ".upload-list .form-error",
-        "The library owner's storage quota is used up.",
+        "Not enough space: the library owner's quota is used up.",
+    )
+    .await;
+    wait_until(
+        page,
+        "document.querySelector('.upload-note.space-full') !== null \
+           && document.querySelector('.upload-note.space-full').innerText.startsWith('Out of storage space.')",
     )
     .await;
     screenshot(page, "quota-exceeded").await;
-    // The refused commit answered 413, which the browser logs: expected.
+    // The library's size is in the list.
+    page.evaluate("document.querySelector('a.side-nav-item[href=\"/\"]').click()")
+        .await
+        .expect("My Libraries opens");
+    wait_until(page, "location.pathname === '/'").await;
+    wait_for_text(page, ".item-table td.size-cell", "950 B").await;
+    // The refused commit answered 507, which the browser logs: expected.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let unexpected: Vec<String> = drain(&mut harness.problems)
         .into_iter()
-        .filter(|problem| !(problem.contains("413") && problem.contains("/files")))
+        .filter(|problem| !(problem.contains("507") && problem.contains("/files")))
         .collect();
     assert!(
         unexpected.is_empty(),
@@ -3542,6 +3591,22 @@ async fn search_and_filter_names() {
         "No names in this folder contain “zzz”.",
     )
     .await;
+
+    // A folder's details count what it holds (D-059).
+    page.evaluate(
+        "{ const input = document.querySelector('.filter-input'); input.value = 'Reports'; \
+           input.dispatchEvent(new Event('input', { bubbles: true })) }",
+    )
+    .await
+    .expect("the filter changes");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click(page, ".item-table tbody tr .time-cell").await;
+    wait_for_text(page, ".details-panel .folder-contents", "1 file").await;
+    wait_for_text(page, ".details-panel .folder-size", "2 B").await;
 
     // The top bar finds names in every library, with where they are.
     type_into(page, ".top-search input", "report").await;

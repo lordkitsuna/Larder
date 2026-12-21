@@ -24,6 +24,9 @@ pub struct LibraryInfo {
     pub encrypted: bool,
     /// Starred by the user (D-050); set in library lists only.
     pub starred: bool,
+    /// Bytes of its current files; set in the user's own library list
+    /// only (D-059).
+    pub size: Option<i64>,
 }
 
 impl LibraryInfo {
@@ -99,6 +102,7 @@ pub(crate) mod server {
             folder: false,
             encrypted: library.encrypted,
             starred: false,
+            size: None,
         }
     }
 
@@ -250,11 +254,18 @@ pub async fn list_libraries() -> Result<LibraryList, ServerFnError> {
     let libraries = larder_service::list_libraries(&services.database, &user)
         .await
         .map_err(server::files_error)?;
+    let sizes = larder_service::library_sizes(&services.database, &user)
+        .await
+        .map_err(server::files_error)?;
     let mut list = LibraryList {
         now: server::now(),
         libraries: libraries
             .iter()
-            .map(|library| server::library_info(library, larder_core::Access::Owner))
+            .map(|library| {
+                let mut info = server::library_info(library, larder_core::Access::Owner);
+                info.size = Some(sizes.get(&library.id).copied().unwrap_or_default());
+                info
+            })
             .collect(),
     };
     server::mark_starred(&services, &user, &mut list.libraries).await?;
@@ -290,6 +301,33 @@ pub async fn delete_library(id: String) -> Result<(), ServerFnError> {
 }
 
 /// The contents of a folder.
+/// What a folder holds, at any depth (D-059).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderCounts {
+    pub files: i64,
+    pub folders: i64,
+    pub size: i64,
+}
+
+/// Counts what the folder at `path` holds.
+#[server(endpoint = "folder_contents")]
+pub async fn folder_contents(
+    library_id: String,
+    path: String,
+) -> Result<FolderCounts, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let path = server::entry_path(&path)?;
+    let stats = larder_service::folder_stats(&services.database, &user, id, &path)
+        .await
+        .map_err(server::files_error)?;
+    Ok(FolderCounts {
+        files: stats.files,
+        folders: stats.folders,
+        size: stats.size,
+    })
+}
+
 #[server(endpoint = "folder")]
 pub async fn list_folder(library_id: String, path: String) -> Result<FolderListing, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;

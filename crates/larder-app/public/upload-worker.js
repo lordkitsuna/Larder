@@ -11,7 +11,7 @@
 //           chunk is sealed here and the sealed bytes are sent (D-041)
 // Messages out: {id, kind: "progress", done, total}
 //               {id, kind: "done", size, sent}   (sent: bytes PUT)
-//               {id, kind: "error", message}
+//               {id, kind: "error", message, space}  (space: out of quota)
 
 import init, { SealingChunker, UploadChunker } from "/pkg/larder.js";
 
@@ -49,7 +49,12 @@ async function run() {
       const { size, sent } = await upload(job);
       self.postMessage({ id: job.id, kind: "done", size, sent });
     } catch (error) {
-      self.postMessage({ id: job.id, kind: "error", message: error.message || String(error) });
+      self.postMessage({
+        id: job.id,
+        kind: "error",
+        message: error.message || String(error),
+        space: error.space === true,
+      });
     }
   }
   running--;
@@ -188,7 +193,8 @@ async function request(method, url, options) {
     if (response.ok) {
       return response;
     }
-    if (response.status >= 500 && attempt < ATTEMPTS) {
+    // 507: the owner's quota is used up (D-059); trying again won't help.
+    if (response.status >= 500 && response.status !== 507 && attempt < ATTEMPTS) {
       await sleep(attempt);
       continue;
     }
@@ -202,7 +208,9 @@ async function request(method, url, options) {
     } catch {
       // Not our JSON error: keep the status.
     }
-    throw new Error(message);
+    const error = new Error(message);
+    error.space = response.status === 507;
+    throw error;
   }
 }
 

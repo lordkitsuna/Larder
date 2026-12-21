@@ -110,7 +110,9 @@ impl From<FilesError> for ApiError {
             FilesError::IntoItself | FilesError::HistoryTooShort | FilesError::BadLibraryKey => {
                 StatusCode::BAD_REQUEST
             }
-            FilesError::ChunkSize | FilesError::QuotaExceeded => StatusCode::PAYLOAD_TOO_LARGE,
+            FilesError::ChunkSize => StatusCode::PAYLOAD_TOO_LARGE,
+            // The browser's upload panel tells this one apart (D-059).
+            FilesError::QuotaExceeded => StatusCode::INSUFFICIENT_STORAGE,
             FilesError::ChunkMismatch => StatusCode::UNPROCESSABLE_ENTITY,
             FilesError::NotAFolder
             | FilesError::InvalidName(_)

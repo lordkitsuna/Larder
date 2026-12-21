@@ -445,3 +445,78 @@ async fn admins_manage_libraries(pool: PgPool) {
         1
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn folders_and_libraries_are_measured(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("measured");
+    let bob = user(&database, "bob", Role::Member).await;
+    let carol = user(&database, "carol", Role::Member).await;
+    let path = |text: &str| -> larder_core::EntryPath { text.parse().expect("valid") };
+    let id = larder_service::create_library(&database, &bob, "Files")
+        .await
+        .expect("made")
+        .id;
+    let empty = larder_service::create_library(&database, &bob, "Empty")
+        .await
+        .expect("made")
+        .id;
+    for folder in ["/docs", "/docs/old", "/docs/none"] {
+        larder_service::create_folder(&database, &bob, id, &path(folder))
+            .await
+            .expect("made");
+    }
+    upload(&database, &store, &bob, id, "/top.bin", &[1; 100]).await;
+    upload(&database, &store, &bob, id, "/docs/a.bin", &[2; 200]).await;
+    upload(&database, &store, &bob, id, "/docs/old/b.bin", &[3; 300]).await;
+    let stats = |at: &'static str| {
+        let database = database.clone();
+        let bob = bob.clone();
+        async move {
+            larder_service::folder_stats(&database, &bob, id, &path(at))
+                .await
+                .expect("counted")
+        }
+    };
+    let counted = |files, folders, size| larder_service::FolderStats {
+        files,
+        folders,
+        size,
+    };
+
+    // Everything below the folder, at any depth; the root counts it all.
+    assert_eq!(stats("/docs").await, counted(2, 2, 500));
+    assert_eq!(stats("/docs/none").await, counted(0, 0, 0));
+    assert_eq!(stats("/").await, counted(3, 3, 600));
+    assert_eq!(
+        larder_service::folder_stats(&database, &bob, empty, &path("/"))
+            .await
+            .expect("counted"),
+        counted(0, 0, 0)
+    );
+    assert!(matches!(
+        larder_service::folder_stats(&database, &bob, id, &path("/top.bin")).await,
+        Err(larder_service::FilesError::NotAFolder)
+    ));
+    // Others can't measure what they can't open.
+    assert!(matches!(
+        larder_service::folder_stats(&database, &carol, id, &path("/docs")).await,
+        Err(larder_service::FilesError::LibraryNotFound)
+    ));
+
+    // Libraries: current files only, deleted ones stop counting.
+    larder_service::delete_path(&database, &bob, id, &path("/top.bin"))
+        .await
+        .expect("deleted");
+    let sizes = larder_service::library_sizes(&database, &bob)
+        .await
+        .expect("measured");
+    assert_eq!(sizes.get(&id), Some(&500));
+    assert_eq!(sizes.get(&empty), None);
+    assert!(
+        larder_service::library_sizes(&database, &carol)
+            .await
+            .expect("measured")
+            .is_empty()
+    );
+}

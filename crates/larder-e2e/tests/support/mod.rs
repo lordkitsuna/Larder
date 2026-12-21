@@ -159,8 +159,13 @@ pub fn larder_binary() -> PathBuf {
 
 /// Starts the release binary against `database_url` on a free port with `work_dir` as its working
 /// directory, and waits until it accepts connections. The server is killed when
-/// the returned `Child` is dropped.
-pub async fn start_server(work_dir: &Path, database_url: &str) -> (Child, String) {
+/// the returned `Child` is dropped. Its database pool holds at most
+/// `max_connections`.
+pub async fn start_server(
+    work_dir: &Path,
+    database_url: &str,
+    max_connections: u32,
+) -> (Child, String) {
     let binary = larder_binary();
     let port = TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
@@ -171,6 +176,10 @@ pub async fn start_server(work_dir: &Path, database_url: &str) -> (Child, String
         .arg("serve")
         .env("LARDER_LISTEN", &address)
         .env("LARDER_DATABASE_URL", database_url)
+        .env(
+            "LARDER_DATABASE_MAX_CONNECTIONS",
+            max_connections.to_string(),
+        )
         .current_dir(work_dir)
         .stdout(Stdio::null())
         .kill_on_drop(true)
