@@ -48,5 +48,5 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-038.
 
 ## Next
-Phase 10, encrypted libraries (PLAN.md "Phase 10"): plan it in steps
-first, committed to `main`.
+Step 10.1, crypto core and locked libraries (PLAN.md "10.1"), committed to
+`main`.

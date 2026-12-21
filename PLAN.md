@@ -225,6 +225,50 @@ WASM crypto (Argon2id, XChaCha20-Poly1305, keyed BLAKE3); create/unlock/change
 password; encrypted upload and download in the browser; encrypted names with a
 keyed-hash lookup column (D-007).
 
+Decisions (the user, 2026-12-20): an unlocked library stays unlocked for
+the tab's session (`sessionStorage`); a "Remember this device" box keeps
+the key until logout (`localStorage`, cleared by logging out). Encrypted
+libraries have no share links; sharing with users and groups works, and
+recipients need the library password. Folder downloads are zipped in the
+browser and streamed to disk.
+
+Defaults: the server stores only the Argon2id salt and parameters, the
+wrapped library key and a key check; a forgotten password loses the
+library (said plainly when creating one). Nothing moves or copies between
+an encrypted library and another library. No previews made on the server,
+thumbnails or search; the browser previews what it can decrypt.
+
+### 10.1 Crypto core and locked libraries
+A `larder-crypto` crate (native and WASM) with the key derivation,
+wrapping, sealing and keyed hashes, and known-answer tests. Libraries gain
+encryption fields; "New Library" can make an encrypted one; the library
+opens behind an unlock dialog (with "Remember this device"); the owner can
+change the password (the library key is re-wrapped, nothing re-encrypted).
+The server refuses its plaintext operations for encrypted libraries.
+
+### 10.2 Encrypted names and the tree
+Entries of encrypted libraries store the sealed name and its keyed hash;
+uniqueness and lookups use the hash. The browser decrypts and sorts
+listings, and addresses entries by name hashes, so plaintext names never
+reach the server (nor its logs through URLs). Create, rename, move, delete,
+trash and history work on hashes.
+
+### 10.3 Encrypted upload
+The upload worker seals chunks in WASM with keyed-BLAKE3 ids (dedup only
+inside the library), sends them through the chunk API as opaque blobs and
+commits with the sealed name.
+
+### 10.4 Encrypted download and preview
+Files are fetched and decrypted in the browser, streamed to disk (File
+System Access API, else an in-memory `Blob` up to a size limit); images,
+text, Markdown, audio, video and PDF preview from decrypted data. Folder
+downloads are zipped in WASM and streamed the same way.
+
+### 10.5 Sharing and the rest
+Shares of encrypted libraries (recipients unlock with the password),
+"Share link" hidden, folder shares inside encrypted libraries, history and
+snapshots, and end-to-end tests across it all.
+
 ## Phase 11: Admin and quotas
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;
 favorites.
