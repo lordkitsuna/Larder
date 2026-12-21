@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, owner_id, name, head_seq, root_node_id, history_days,\n                      extract(epoch FROM updated_at)::bigint AS \"updated_at!\"\n               FROM libraries WHERE owner_id = $1 AND deleted_at IS NULL\n               ORDER BY name",
+  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      -- The best of the user's own share, their groups' and\n                      -- the one with everyone ('rw' sorts after 'r').\n                      (SELECT max(p.permission) FROM (\n                           SELECT s.permission FROM library_shares s\n                           WHERE s.library_id = l.id AND s.user_id = $2\n                           UNION ALL\n                           SELECT g.permission FROM group_library_shares g\n                           JOIN group_members m ON m.group_id = g.group_id AND m.user_id = $2\n                           WHERE g.library_id = l.id\n                           UNION ALL\n                           SELECT a.permission FROM library_public_shares a\n                           WHERE a.library_id = l.id\n                       ) p) AS \"permission?\"\n               FROM libraries l\n               WHERE l.id = $1 AND l.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -71,13 +71,31 @@
       },
       {
         "ordinal": 6,
+        "name": "encrypted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "updated_at!",
         "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "permission?",
+        "type_info": "Text",
         "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
         "Int8"
       ]
     },
@@ -88,8 +106,10 @@
       false,
       false,
       true,
+      false,
+      null,
       null
     ]
   },
-  "hash": "154d6dce01803013047850d55130c408d6120044f86811bcad94bea04cd16390"
+  "hash": "9ca3fb0f44f71f13963ff1b4072aa8f1b5171ad6e1b1cc3356142de884914042"
 }

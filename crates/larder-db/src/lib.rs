@@ -39,6 +39,7 @@ pub use groups::GroupSummary;
 pub use groups::MemberRecord;
 pub use history::VersionRecord;
 pub use libraries::LibraryError;
+pub use libraries::LibraryKeyRecord;
 pub use libraries::LibraryRecord;
 pub use links::LinkKind;
 pub use links::LinkRecord;

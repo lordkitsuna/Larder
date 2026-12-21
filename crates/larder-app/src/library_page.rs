@@ -191,6 +191,10 @@ pub fn LibraryPage() -> impl IntoView {
                         <p class="form-error">{error_message(&error)}</p>
                     }
                     .into_any(),
+                    Ok(folder) if folder.library.encrypted => view! {
+                        <crate::encrypted_library::EncryptedLibrary library=folder.library/>
+                    }
+                    .into_any(),
                     Ok(folder) => view! {
                         <FolderView folder selected checked sort grid open/>
                     }

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO library_keys (library_id, salt, kdf_memory_kib, kdf_iterations,\n                                           kdf_parallelism, wrapped_key, key_check)\n                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "38a5afb11619e265f3daf333338726a56c0f84d91f0b501adb7c7fb154ccc3e1"
+}

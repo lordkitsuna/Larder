@@ -160,7 +160,7 @@ async fn resolve(
     if at.is_some() {
         scope.whole()?;
     }
-    let path = &scope.real(path);
+    let path = &scope.real(path)?;
     match at {
         None => database.resolve_path(id, path.names()).await?,
         Some(seq) => {

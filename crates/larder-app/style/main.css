@@ -1390,3 +1390,26 @@ tr.checked {
 .links-table .row-action {
   visibility: visible;
 }
+
+/* Encrypted libraries (D-039). */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+
+.encrypt-note {
+  margin: 0 0 12px;
+}
+
+.encrypted-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.unlock-form {
+  max-width: 360px;
+  margin: 24px 0;
+}

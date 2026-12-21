@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT salt, kdf_memory_kib, kdf_iterations, kdf_parallelism, wrapped_key,\n                    key_check\n             FROM library_keys WHERE library_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "salt",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "library_keys",
+            "name": "salt"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kdf_memory_kib",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "library_keys",
+            "name": "kdf_memory_kib"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kdf_iterations",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "library_keys",
+            "name": "kdf_iterations"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kdf_parallelism",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "library_keys",
+            "name": "kdf_parallelism"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "wrapped_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "library_keys",
+            "name": "wrapped_key"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "key_check",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "library_keys",
+            "name": "key_check"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e8c89763b1f737e0fa8db1b720ea7cab566ae8e65a9cded88f73ee5a6952eb89"
+}

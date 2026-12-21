@@ -97,14 +97,16 @@ impl From<FilesError> for ApiError {
             FilesError::LibraryNameTaken | FilesError::NameTaken | FilesError::IsAFolder => {
                 StatusCode::CONFLICT
             }
-            FilesError::ChunksMissing => StatusCode::CONFLICT,
+            FilesError::ChunksMissing | FilesError::Encrypted => StatusCode::CONFLICT,
             FilesError::ReadOnly | FilesError::OwnerOnly | FilesError::WholeLibraryOnly => {
                 StatusCode::FORBIDDEN
             }
             FilesError::NoSuchUser | FilesError::NoSuchGroup | FilesError::ShareWithOwner => {
                 StatusCode::BAD_REQUEST
             }
-            FilesError::IntoItself | FilesError::HistoryTooShort => StatusCode::BAD_REQUEST,
+            FilesError::IntoItself | FilesError::HistoryTooShort | FilesError::BadLibraryKey => {
+                StatusCode::BAD_REQUEST
+            }
             FilesError::ChunkSize => StatusCode::PAYLOAD_TOO_LARGE,
             FilesError::ChunkMismatch => StatusCode::UNPROCESSABLE_ENTITY,
             FilesError::NotAFolder

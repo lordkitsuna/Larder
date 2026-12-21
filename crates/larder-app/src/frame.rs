@@ -76,7 +76,8 @@ fn UserMenu(user: UserInfo) -> impl IntoView {
                 </div>
                 <a class="menu-item" role="menuitem" href="/settings" on:click=close>"Settings"</a>
                 <ActionForm action=log_out>
-                    <button type="submit" class="menu-item" role="menuitem">"Log out"</button>
+                    <button type="submit" class="menu-item" role="menuitem"
+                        on:click=|_| crate::encryption::forget_all_keys()>"Log out"</button>
                 </ActionForm>
             </div>
         </details>

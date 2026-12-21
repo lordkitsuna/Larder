@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      -- The best of the user's own share, their groups' and\n                      -- the one with everyone ('rw' sorts after 'r').\n                      (SELECT max(p.permission) FROM (\n                           SELECT s.permission FROM library_shares s\n                           WHERE s.library_id = l.id AND s.user_id = $2\n                           UNION ALL\n                           SELECT g.permission FROM group_library_shares g\n                           JOIN group_members m ON m.group_id = g.group_id AND m.user_id = $2\n                           WHERE g.library_id = l.id\n                           UNION ALL\n                           SELECT a.permission FROM library_public_shares a\n                           WHERE a.library_id = l.id\n                       ) p) AS \"permission?\"\n               FROM libraries l\n               WHERE l.id = $1 AND l.deleted_at IS NULL",
+  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      a.permission, u.username, u.display_name, u.is_admin\n               FROM library_public_shares a\n               JOIN libraries l ON l.id = a.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE l.deleted_at IS NULL AND l.owner_id <> $1\n               ORDER BY l.name, u.username",
   "describe": {
     "columns": [
       {
@@ -71,20 +71,68 @@
       },
       {
         "ordinal": 6,
+        "name": "encrypted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
-        "name": "permission?",
+        "ordinal": 8,
+        "name": "permission",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "library_public_shares",
+            "name": "permission"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "is_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Int8"
       ]
     },
@@ -95,9 +143,13 @@
       false,
       false,
       true,
+      false,
       null,
-      null
+      false,
+      false,
+      false,
+      false
     ]
   },
-  "hash": "74133a8ea70491118e2868cc4dc6e3ce06df641f89764e416fb10ddd485185af"
+  "hash": "7cb67344599155435979605f5d679f3d38dda67d610009a503eaeec63f2ff7d3"
 }

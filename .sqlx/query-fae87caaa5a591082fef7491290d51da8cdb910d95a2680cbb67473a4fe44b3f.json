@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      s.permission, u.username, u.display_name, u.is_admin\n               FROM group_library_shares s\n               JOIN libraries l ON l.id = s.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE s.group_id = $1 AND l.deleted_at IS NULL\n               ORDER BY l.name, u.username",
+  "query": "SELECT id, owner_id, name, head_seq, root_node_id, history_days, encrypted,\n                      extract(epoch FROM updated_at)::bigint AS \"updated_at!\"\n               FROM libraries WHERE owner_id = $1 AND deleted_at IS NULL\n               ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -71,53 +71,20 @@
       },
       {
         "ordinal": 6,
-        "name": "updated_at!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 7,
-        "name": "permission",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "group_library_shares",
-            "name": "permission"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "username",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "users",
-            "name": "username"
-          }
-        }
-      },
-      {
-        "ordinal": 9,
-        "name": "display_name",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "users",
-            "name": "display_name"
-          }
-        }
-      },
-      {
-        "ordinal": 10,
-        "name": "is_admin",
+        "name": "encrypted",
         "type_info": "Bool",
         "origin": {
           "Table": {
-            "table": "users",
-            "name": "is_admin"
+            "table": "libraries",
+            "name": "encrypted"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "updated_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -132,12 +99,9 @@
       false,
       false,
       true,
-      null,
       false,
-      false,
-      false,
-      false
+      null
     ]
   },
-  "hash": "4850e3b8dd6fb8b5c52d1d8e178848db1b389d97babf3fd2bd98a375f85406c9"
+  "hash": "fae87caaa5a591082fef7491290d51da8cdb910d95a2680cbb67473a4fe44b3f"
 }

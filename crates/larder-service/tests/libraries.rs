@@ -2020,3 +2020,97 @@ async fn links_are_listed_for_their_maker(pool: PgPool) {
         assert_eq!(places(links), [(token.clone(), None)]);
     }
 }
+
+/// Key data for an encrypted library with the library key `key`, as a
+/// browser would send it; the password's key is fixed, not derived.
+fn key_record(key: &larder_crypto::Key, wrap_with: u8) -> larder_service::LibraryKeyRecord {
+    let kek = larder_crypto::Key::from_bytes([wrap_with; 32]);
+    larder_service::LibraryKeyRecord {
+        salt: vec![wrap_with; 16],
+        kdf_memory_kib: 64 * 1024,
+        kdf_iterations: 3,
+        kdf_parallelism: 1,
+        wrapped_key: larder_crypto::wrap_key(&kek, key, &[wrap_with; 24]),
+        key_check: larder_crypto::key_check(key).to_vec(),
+    }
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn encrypted_libraries_keep_only_wrapped_keys(pool: PgPool) {
+    use larder_service::FilesError;
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let key = larder_crypto::Key::from_bytes([9; 32]);
+    let record = key_record(&key, 1);
+    let library =
+        larder_service::create_encrypted_library(&database, &alice, "Secrets", record.clone())
+            .await
+            .expect("created");
+    assert!(library.encrypted, "marked encrypted");
+    assert_eq!(
+        larder_service::library_key(&database, &alice, library.id)
+            .await
+            .expect("alice reads the key data"),
+        record
+    );
+    let listed = larder_service::list_libraries(&database, &alice)
+        .await
+        .expect("listed");
+    assert!(listed.iter().any(|library| library.encrypted), "{listed:?}");
+
+    // Bad key data, plaintext operations and strangers are refused.
+    let mut weak = record.clone();
+    weak.kdf_memory_kib = 1024;
+    let mut short = record.clone();
+    short.wrapped_key.pop();
+    for bad in [weak, short] {
+        assert!(matches!(
+            larder_service::create_encrypted_library(&database, &alice, "Other", bad).await,
+            Err(FilesError::BadLibraryKey)
+        ));
+    }
+    assert!(matches!(
+        larder_service::create_folder(&database, &alice, library.id, &path("/Docs")).await,
+        Err(FilesError::Encrypted)
+    ));
+    assert!(matches!(
+        larder_service::list_folder(&database, &alice, library.id, &path("/")).await,
+        Err(FilesError::Encrypted)
+    ));
+    assert!(matches!(
+        larder_service::library_key(&database, &bob, library.id).await,
+        Err(FilesError::LibraryNotFound)
+    ));
+    let plain = larder_service::create_library(&database, &alice, "Plain")
+        .await
+        .expect("created");
+    assert!(matches!(
+        larder_service::library_key(&database, &alice, plain.id).await,
+        Err(FilesError::NotFound)
+    ));
+
+    // A new password must wrap the same key.
+    let stranger = key_record(&larder_crypto::Key::from_bytes([8; 32]), 2);
+    assert!(matches!(
+        larder_service::change_library_password(&database, &alice, library.id, stranger).await,
+        Err(FilesError::BadLibraryKey)
+    ));
+    let renewed = key_record(&key, 3);
+    assert!(matches!(
+        larder_service::change_library_password(&database, &bob, library.id, renewed.clone()).await,
+        Err(FilesError::LibraryNotFound)
+    ));
+    larder_service::change_library_password(&database, &alice, library.id, renewed.clone())
+        .await
+        .expect("the same key, wrapped anew");
+    let stored = larder_service::library_key(&database, &alice, library.id)
+        .await
+        .expect("read");
+    assert_eq!(stored, renewed);
+    let kek = larder_crypto::Key::from_bytes([3; 32]);
+    assert_eq!(
+        larder_crypto::unwrap_key(&kek, &stored.wrapped_key).expect("the new password opens it"),
+        key
+    );
+}

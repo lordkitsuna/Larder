@@ -577,3 +577,31 @@ Tests:
 - e2e: the upload-link test goes on to Share Admin, finds the link,
   deletes it, and the link then shows as removed.
 
+## 10.1 Crypto core and locked libraries (2026-12-20)
+New crate `larder-crypto` (argon2, blake3, chacha20poly1305 0.11, all
+without default features): `password_key`, `wrap_key`/`unwrap_key`,
+`key_check`, `LibraryKeys` (deterministic `seal_chunk`/`open_chunk`,
+padded `seal_name`/`open_name`, `name_hash`). Migration 0012
+(`libraries.encrypted`, `library_keys`); `LibraryKeyRecord`,
+`create_library_with`, `library_key`, `set_library_key` (checks the
+fingerprint); `library_record!` replaces the eight-argument function. The
+service's `create_encrypted_library`, `library_key`,
+`change_library_password`, `FilesError::{Encrypted, BadLibraryKey}`, and
+`Scope::real` refusing encrypted libraries. The app: `encryption.rs`
+(server fns, key making and storage), `encrypted_library.rs` (unlock form,
+New Library with "Encrypt", Change password), `LockIcon`, logout forgets
+keys; web-sys `Crypto` and `Storage`.
+
+Tests:
+- crypto: password unwraps, wrong or damaged fails, bad costs refused;
+  known answers; deterministic chunks per library; padded names and
+  keyed hashes;
+- app: hex round trips;
+- service (DB): only wrapped keys kept; bad key data, plaintext
+  operations and strangers refused; a password change must keep the key;
+- e2e: make an encrypted library (short password refused), lock, wrong
+  then right password with "Remember this device", change the password
+  (wrong current refused), logging out forgets the key, the new password
+  opens it. The thumbnail test's waits now return `false` rather than
+  `null` before the image exists (they failed once under load).
+

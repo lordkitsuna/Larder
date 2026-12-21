@@ -3,6 +3,8 @@
 
 mod app;
 mod auth;
+mod encrypted_library;
+mod encryption;
 mod file_page;
 mod files_api;
 mod format;

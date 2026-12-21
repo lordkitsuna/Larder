@@ -312,7 +312,7 @@ impl Database {
     /// The live libraries shared with the group, by name.
     pub async fn group_libraries(&self, group: i64) -> Result<Vec<SharedLibrary>, DatabaseError> {
         let rows = sqlx::query!(
-            r#"SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,
+            r#"SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,
                       extract(epoch FROM l.updated_at)::bigint AS "updated_at!",
                       s.permission, u.username, u.display_name, u.is_admin
                FROM group_library_shares s
@@ -327,15 +327,7 @@ impl Database {
         Ok(rows
             .into_iter()
             .map(|row| SharedLibrary {
-                library: library_record(
-                    row.id,
-                    row.owner_id,
-                    &row.name,
-                    row.head_seq,
-                    row.root_node_id,
-                    row.updated_at,
-                    row.history_days,
-                ),
+                library: library_record!(row),
                 owner: user_record(row.owner_id, &row.username, row.display_name, row.is_admin),
                 permission: permission(&row.permission),
             })

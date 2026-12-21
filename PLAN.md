@@ -238,7 +238,7 @@ library (said plainly when creating one). Nothing moves or copies between
 an encrypted library and another library. No previews made on the server,
 thumbnails or search; the browser previews what it can decrypt.
 
-### 10.1 Crypto core and locked libraries
+### 10.1 Crypto core and locked libraries (done, D-039)
 A `larder-crypto` crate (native and WASM) with the key derivation,
 wrapping, sealing and keyed hashes, and known-answer tests. Libraries gain
 encryption fields; "New Library" can make an encrypted one; the library

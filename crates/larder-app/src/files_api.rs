@@ -20,6 +20,8 @@ pub struct LibraryInfo {
     /// A folder shared with the user rather than a whole library (D-033):
     /// trash and history are the library's, so they aren't offered.
     pub folder: bool,
+    /// Encrypted in the browser (D-039).
+    pub encrypted: bool,
 }
 
 impl LibraryInfo {
@@ -91,6 +93,7 @@ pub(crate) mod server {
             access: access.as_str().to_owned(),
             owner: None,
             folder: false,
+            encrypted: library.encrypted,
         }
     }
 
@@ -270,6 +273,15 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
     let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
+    if scope.library.encrypted {
+        // Its names are sealed; the browser lists it (D-039).
+        return Ok(FolderListing {
+            now: server::now(),
+            library: server::scope_info(id, &scope),
+            path: "/".to_owned(),
+            entries: Vec::new(),
+        });
+    }
     let entries = larder_service::list_folder(&services.database, &user, id, &path)
         .await
         .map_err(server::files_error)?;

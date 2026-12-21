@@ -13,6 +13,18 @@ pub fn LibraryIcon() -> impl IntoView {
     }
 }
 
+/// A padlock: encrypted libraries (D-039).
+#[component]
+pub fn LockIcon() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="#8a8a8a" stroke-width="2"/>
+            <rect x="5" y="10" width="14" height="10" rx="2" fill="#ed7109"/>
+            <circle cx="12" cy="15" r="1.6" fill="#fff"/>
+        </svg>
+    }
+}
+
 /// A folder.
 #[component]
 pub fn FolderIcon() -> impl IntoView {

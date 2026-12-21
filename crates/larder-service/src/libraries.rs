@@ -57,6 +57,10 @@ pub enum FilesError {
     NoSuchUser,
     #[error("only people with the whole library can do this")]
     WholeLibraryOnly,
+    #[error("this library is encrypted, so this can only be done in the browser")]
+    Encrypted,
+    #[error("the library's key data is not valid")]
+    BadLibraryKey,
     #[error("you are not in a group of this name")]
     NoSuchGroup,
     #[error("a library is not shared with its owner")]
@@ -137,9 +141,13 @@ impl Scope {
         self.root.names().last()
     }
 
-    /// The path in the library of `path` as the user gave it.
-    pub(crate) fn real(&self, path: &EntryPath) -> EntryPath {
-        self.root.concat(path)
+    /// The path in the library of `path` as the user gave it. Refused in
+    /// encrypted libraries, whose names the server can't read (D-039).
+    pub(crate) fn real(&self, path: &EntryPath) -> Result<EntryPath, FilesError> {
+        if self.library.encrypted {
+            return Err(FilesError::Encrypted);
+        }
+        Ok(self.root.concat(path))
     }
 
     /// The path inside this scope of the library path `real`, if it is
@@ -261,7 +269,7 @@ pub async fn list_folder(
     path: &EntryPath,
 ) -> Result<Vec<EntryRecord>, FilesError> {
     let scope = scope(database, user, id, Access::Read).await?;
-    let (id, path) = (scope.id(), scope.real(path));
+    let (id, path) = (scope.id(), scope.real(path)?);
     let folder = database
         .resolve_path(id, path.names())
         .await?
@@ -281,7 +289,7 @@ pub async fn create_folder(
 ) -> Result<(), FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::NameTaken)?;
     let scope = writable(database, user, id).await?;
-    let (id, parent_path) = (scope.id(), scope.real(&parent_path));
+    let (id, parent_path) = (scope.id(), scope.real(&parent_path)?);
     let parent = database
         .resolve_path(id, parent_path.names())
         .await?
@@ -403,7 +411,7 @@ pub async fn create_file(
     path: &EntryPath,
 ) -> Result<(), FilesError> {
     let scope = writable(database, user, id).await?;
-    let real = scope.real(path);
+    let real = scope.real(path)?;
     if database
         .resolve_path(scope.id(), real.names())
         .await?
@@ -451,7 +459,7 @@ async fn entry_and_parent(
     let (parent_path, _) = path.split_last().ok_or(FilesError::IsRoot)?;
     let scope = writable(database, user, id).await?;
     let entry = database
-        .resolve_path(scope.id(), scope.real(path).names())
+        .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
     let parent = folder_node(database, &scope, &parent_path).await?;
@@ -465,7 +473,7 @@ async fn folder_node(
     path: &EntryPath,
 ) -> Result<NodeId, FilesError> {
     let folder = database
-        .resolve_path(scope.id(), scope.real(path).names())
+        .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
     if !folder.is_folder {
@@ -485,9 +493,9 @@ pub async fn ensure_folder(
     let scope = writable(database, user, id).await?;
     let id = scope.id();
     // Below the scope's root, which exists.
-    let base = scope.real(&EntryPath::root());
+    let base = scope.real(&EntryPath::root())?;
     let base_depth = base.names().len();
-    let real = scope.real(path);
+    let real = scope.real(path)?;
     let names = real.names();
     let mut parent = database
         .resolve_path(id, base.names())
@@ -532,7 +540,7 @@ pub async fn delete_path(
     }
     let scope = writable(database, user, id).await?;
     let entry = database
-        .resolve_path(scope.id(), scope.real(path).names())
+        .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
     Ok(database
@@ -757,7 +765,7 @@ async fn live_file(
 ) -> Result<(Scope, NodeId), FilesError> {
     let scope = scope(database, user, id, needed).await?;
     let entry = database
-        .resolve_path(scope.id(), scope.real(path).names())
+        .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
     if entry.is_folder {

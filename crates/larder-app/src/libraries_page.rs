@@ -5,6 +5,10 @@ use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::auth::error_message;
+use crate::encrypted_library::ChangePasswordDialog;
+use crate::encrypted_library::CreateLibraryDialog;
+use crate::encryption::ChangeLibraryPassword;
+use crate::encryption::CreateEncryptedLibrary;
 use crate::files_api::CreateLibrary;
 use crate::files_api::DeleteLibrary;
 use crate::files_api::LibraryInfo;
@@ -17,6 +21,7 @@ use crate::format::format_size;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
 use crate::icons::LibraryIcon;
+use crate::icons::LockIcon;
 use crate::modal::Modal;
 use crate::share_dialog::ShareDialog;
 
@@ -28,12 +33,15 @@ enum Dialog {
     Delete(LibraryInfo),
     History(LibraryInfo),
     Share(LibraryInfo),
+    Password(LibraryInfo),
 }
 
 /// The start page.
 #[component]
 pub fn LibrariesPage() -> impl IntoView {
     let create = ServerAction::<CreateLibrary>::new();
+    let create_encrypted = ServerAction::<CreateEncryptedLibrary>::new();
+    let change_password = ServerAction::<ChangeLibraryPassword>::new();
     let rename = ServerAction::<RenameLibrary>::new();
     let delete = ServerAction::<DeleteLibrary>::new();
     let set_history = ServerAction::<SetLibraryHistory>::new();
@@ -41,6 +49,7 @@ pub fn LibrariesPage() -> impl IntoView {
         move || {
             (
                 create.version().get(),
+                create_encrypted.version().get(),
                 rename.version().get(),
                 delete.version().get(),
                 set_history.version().get(),
@@ -54,6 +63,12 @@ pub fn LibrariesPage() -> impl IntoView {
     // Close the dialog when its action succeeds.
     Effect::new(move |_| {
         let succeeded = create.value().with(|value| matches!(value, Some(Ok(_))))
+            || create_encrypted
+                .value()
+                .with(|value| matches!(value, Some(Ok(_))))
+            || change_password
+                .value()
+                .with(|value| matches!(value, Some(Ok(()))))
             || rename.value().with(|value| matches!(value, Some(Ok(()))))
             || delete.value().with(|value| matches!(value, Some(Ok(()))))
             || set_history
@@ -65,6 +80,8 @@ pub fn LibrariesPage() -> impl IntoView {
     });
     let open = move |next: Dialog| {
         create.value().set(None);
+        create_encrypted.value().set(None);
+        change_password.value().set(None);
         rename.value().set(None);
         delete.value().set(None);
         set_history.value().set(None);
@@ -121,12 +138,19 @@ pub fn LibrariesPage() -> impl IntoView {
                                                 let delete_target = library.clone();
                                                 let history_target = library.clone();
                                                 let share_target = library.clone();
+                                                let password_target = library.encrypted.then(|| library.clone());
                                                 view! {
                                                     <tr
                                                         class:selected=is_selected
                                                         on:click=move |_| selected.set(Some(id.clone()))
                                                     >
-                                                        <td class="icon-cell"><LibraryIcon/></td>
+                                                        <td class="icon-cell">
+                                                            {if library.encrypted {
+                                                                view! { <span title="Encrypted"><LockIcon/></span> }.into_any()
+                                                            } else {
+                                                                view! { <LibraryIcon/> }.into_any()
+                                                            }}
+                                                        </td>
                                                         <td>
                                                             <a class="item-name" href=folder_href(&library.id, "/")>
                                                                 {library.name.clone()}
@@ -177,6 +201,19 @@ pub fn LibrariesPage() -> impl IntoView {
                                                             >
                                                                 "Settings"
                                                             </button>
+                                                            {password_target.map(|target| view! {
+                                                                <button
+                                                                    type="button"
+                                                                    class="row-action"
+                                                                    title="Change password"
+                                                                    on:click=move |event| {
+                                                                        event.stop_propagation();
+                                                                        open(Dialog::Password(target.clone()));
+                                                                    }
+                                                                >
+                                                                    "Password"
+                                                                </button>
+                                                            })}
                                                         </td>
                                                         <td class="time-cell" title=utc_date_time(library.updated_at)>
                                                             {relative_time(now, library.updated_at)}
@@ -194,10 +231,15 @@ pub fn LibrariesPage() -> impl IntoView {
                                     let delete_target = library.clone();
                                     let history_target = library.clone();
                                     let share_target = library.clone();
+                                    let password_target = library.encrypted.then(|| library.clone());
                                     Some(view! {
                                         <aside class="details-panel" aria-label="Details">
                                             <div class="details-header">
-                                                <LibraryIcon/>
+                                                {if library.encrypted {
+                                                    view! { <LockIcon/> }.into_any()
+                                                } else {
+                                                    view! { <LibraryIcon/> }.into_any()
+                                                }}
                                                 <h2>{library.name}</h2>
                                                 <button type="button" class="modal-close" aria-label="Close details"
                                                     on:click=move |_| selected.set(None)>"×"</button>
@@ -223,6 +265,12 @@ pub fn LibrariesPage() -> impl IntoView {
                                                     on:click=move |_| open(Dialog::History(history_target.clone()))>
                                                     "History settings"
                                                 </button>
+                                                {password_target.map(|target| view! {
+                                                    <button type="button" class="button subtle"
+                                                        on:click=move |_| open(Dialog::Password(target.clone()))>
+                                                        "Change password"
+                                                    </button>
+                                                })}
                                             </div>
                                         </aside>
                                     })
@@ -238,16 +286,11 @@ pub fn LibrariesPage() -> impl IntoView {
             let close = Callback::new(move |()| dialog.set(None));
             match current {
                 Dialog::Create => view! {
-                    <Modal title="New Library".to_owned() on_close=close>
-                        <ActionForm action=create>
-                            <label class="field">
-                                <span>"Name"</span>
-                                <input type="text" name="name" required autofocus/>
-                            </label>
-                            <ActionError value=Signal::derive(move || create.value().get().map(|result| result.map(|_| ())))/>
-                            <DialogButtons submit="Create" on_cancel=close pending=create.pending()/>
-                        </ActionForm>
-                    </Modal>
+                    <CreateLibraryDialog create create_encrypted on_close=close/>
+                }
+                .into_any(),
+                Dialog::Password(library) => view! {
+                    <ChangePasswordDialog library action=change_password on_close=close/>
                 }
                 .into_any(),
                 Dialog::Rename(library) => view! {

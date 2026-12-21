@@ -13,12 +13,14 @@ browser ──HTTP──▶ larder (one binary)
   │                ├─ larder-db ──▶ PostgreSQL 19 (metadata, users, shares, sessions)
   │                └─ larder-store ──▶ <data>/chunks (file contents)
   └─ WASM: hydration (larder-app, hydrate) + upload worker (larder-wasm, larder-chunk)
+     + encrypted libraries' keys and sealing (larder-crypto, D-039)
 ```
 
 ## Data model (Postgres; see D-003 to D-007)
 - `users`, `sessions`, `groups`, `group_members`.
-- `libraries` (owner, name, head_seq, root_node_id, deleted_at; encryption fields
-  in phase 10, quota bookkeeping in phase 11). Deleting sets `deleted_at`; a purge
+- `libraries` (owner, name, head_seq, root_node_id, deleted_at, `encrypted`;
+  quota bookkeeping in phase 11); `library_keys` holds an encrypted library's
+  salt, Argon2id costs, wrapped key and key fingerprint (D-039). Deleting sets `deleted_at`; a purge
   removes the rows later.
 - `library_changes` (library_id, seq, author, time, description): the history list.
 - `node_ids`: a sequence giving each file or folder a stable id (no table, D-015).

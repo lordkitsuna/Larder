@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-9 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-9 and step 10.1 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -44,9 +44,12 @@ startup, and opens the chunk store in `data_dir`. What works:
   Admin lists, copies and deletes them (D-038).
 - Wrong passwords for logins and links are limited per account or link
   and per address (D-038).
+- Encrypted libraries can be made, locked and unlocked in the browser
+  (for the tab, or remembered until logout), and their password changed;
+  their contents come in steps 10.2-10.4 (D-039).
 
-Decisions: docs/DECISIONS.md D-001 to D-038.
+Decisions: docs/DECISIONS.md D-001 to D-039.
 
 ## Next
-Step 10.1, crypto core and locked libraries (PLAN.md "10.1"), committed to
+Step 10.2, encrypted names and the tree (PLAN.md "10.2"), committed to
 `main`.

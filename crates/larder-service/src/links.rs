@@ -132,7 +132,7 @@ async fn create_link(
 ) -> Result<LinkRecord, LinkError> {
     let scope = scope(database, user, id, Access::ReadWrite).await?;
     let entry = database
-        .resolve_path(scope.id(), scope.real(path).names())
+        .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
     if kind == LinkKind::Upload && !entry.is_folder {
@@ -208,7 +208,7 @@ async fn link_of(
 ) -> Result<Option<LinkRecord>, LinkError> {
     let scope = scope(database, user, id, Access::Read).await?;
     let entry = database
-        .resolve_path(scope.id(), scope.real(path).names())
+        .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
     Ok(database

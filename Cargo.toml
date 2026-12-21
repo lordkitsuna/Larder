@@ -13,6 +13,7 @@ publish = false
 larder-app = { path = "crates/larder-app" }
 larder-chunk = { path = "crates/larder-chunk" }
 larder-core = { path = "crates/larder-core" }
+larder-crypto = { path = "crates/larder-crypto" }
 larder-db = { path = "crates/larder-db" }
 larder-service = { path = "crates/larder-service" }
 larder-store = { path = "crates/larder-store" }
@@ -20,6 +21,7 @@ larder-store = { path = "crates/larder-store" }
 argon2 = "0.6.0"
 axum = "0.8.9"
 blake3 = "1.8.9"
+chacha20poly1305 = { version = "0.11.0", default-features = false }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 console_error_panic_hook = "0.1.7"
 futures = "0.3.34"

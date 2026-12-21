@@ -988,3 +988,36 @@ Carries out D-022.
   maker reaches it, or "a deleted or unreachable item"), kind, expiry and
   counts; Copy and Delete stay visible (a short list, unlike file rows).
 
+## D-039 Encrypted libraries: keys, sealing and unlocking (2026-12-20)
+Refines D-007 for phase 10.
+- `larder-crypto` holds all of it, pure (callers pass salts, nonces and
+  new keys from `crypto.getRandomValues`), built natively and for WASM,
+  with known-answer tests so stored data stays readable.
+- Password → Argon2id (64 MiB, 3 passes, 1 lane by default; the costs are
+  stored per library, accepted 19 MiB to 1 GiB, 2 to 16 passes) → a key
+  that wraps the random 32-byte library key with XChaCha20-Poly1305
+  (`library_keys.wrapped_key`, 72 bytes). Wrong passwords fail the tag;
+  there is no separate check value to guess against offline.
+- `key_check` = a BLAKE3-derived fingerprint of the library key: a new
+  password must present the same one, so a faulty browser can't wrap a
+  different key and lose the library. It reveals nothing about the key.
+- Subkeys come from the library key by BLAKE3 `derive_key`, one per use
+  (chunk nonce, chunk seal, name seal, name hash).
+- **Chunks are sealed deterministically** (SIV-style): the nonce is the
+  keyed BLAKE3 of the plaintext. Equal chunks in a library seal to equal
+  bytes, so the store keeps addressing chunks by the plain BLAKE3 of what
+  it holds (and can still check uploads) while dedup works inside the
+  library only and plaintext hashes never leave the browser. This replaces
+  D-007's "chunk ids are keyed BLAKE3" with the same guarantees.
+- Names: random nonce, ISO/IEC 7816-4 padding to 16-byte blocks, keyed
+  BLAKE3 hash of the exact name for lookups (names aren't normalised, as
+  in plaintext libraries).
+- Library names stay plaintext (lists, shares and Share Admin show them).
+- Unlocked keys live in `sessionStorage` (the tab), or with "Remember this
+  device" in `localStorage`; logging out removes every stored key. The
+  "Lock" button forgets one.
+- The server refuses every path operation on an encrypted library
+  (`Scope::real` fails with `FilesError::Encrypted`, 409) until the
+  encrypted routes of steps 10.2 to 10.4 replace them; the listing is empty
+  and the page shows the lock or unlocked state.
+

@@ -55,7 +55,7 @@ impl Database {
         user: UserId,
     ) -> Result<Option<(LibraryRecord, Permission, NodeId)>, DatabaseError> {
         let row = sqlx::query!(
-            r#"SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,
+            r#"SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,
                       extract(epoch FROM l.updated_at)::bigint AS "updated_at!",
                       s.permission, s.node_id
                FROM folder_shares s JOIN libraries l ON l.id = s.library_id
@@ -69,15 +69,7 @@ impl Database {
         .await?;
         Ok(row.map(|row| {
             (
-                library_record(
-                    row.id,
-                    row.owner_id,
-                    &row.name,
-                    row.head_seq,
-                    row.root_node_id,
-                    row.updated_at,
-                    row.history_days,
-                ),
+                library_record!(row),
                 permission(&row.permission),
                 NodeId::new(row.node_id),
             )
@@ -210,7 +202,7 @@ impl Database {
         };
         let rows = sqlx::query!(
             r#"SELECT s.id AS share_id, s.node_id, s.permission,
-                      l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,
+                      l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,
                       extract(epoch FROM l.updated_at)::bigint AS "updated_at!",
                       u.username, u.display_name, u.is_admin
                FROM folder_shares s
@@ -229,15 +221,7 @@ impl Database {
             .into_iter()
             .map(|row| SharedFolder {
                 share_id: LibraryId::new(row.share_id),
-                library: library_record(
-                    row.id,
-                    row.owner_id,
-                    &row.name,
-                    row.head_seq,
-                    row.root_node_id,
-                    row.updated_at,
-                    row.history_days,
-                ),
+                library: library_record!(row),
                 node: NodeId::new(row.node_id),
                 owner: user_record(row.owner_id, &row.username, row.display_name, row.is_admin),
                 permission: permission(&row.permission),

@@ -1133,7 +1133,7 @@ async fn image_thumbnails() {
         page,
         &format!(
             "(() => {{ const img = {}.querySelector('img.thumb');
-                return img && img.complete && img.naturalWidth === 64 && img.naturalHeight === 43; }})()",
+                return img !== null && img.complete && img.naturalWidth === 64 && img.naturalHeight === 43; }})()",
             row("sunset.jpg")
         ),
     )
@@ -1142,7 +1142,7 @@ async fn image_thumbnails() {
         page,
         &format!(
             "(() => {{ const img = {}.querySelector('img.thumb');
-                return img && img.complete && img.naturalWidth === 64; }})()",
+                return img !== null && img.complete && img.naturalWidth === 64; }})()",
             row("broken.png")
         ),
     )
@@ -1167,7 +1167,7 @@ async fn image_thumbnails() {
     wait_until(
         page,
         "(() => { const img = document.querySelector('.details-panel img.details-thumb');
-            return img && img.complete && img.naturalWidth === 256; })()",
+            return img !== null && img.complete && img.naturalWidth === 256; })()",
     )
     .await;
     screenshot(page, "thumbnails").await;
@@ -1186,7 +1186,7 @@ async fn image_thumbnails() {
     wait_until(
         page,
         "(() => { const img = document.querySelector('.tile img.tile-thumb');
-            return img && img.complete && img.naturalWidth === 256; })()",
+            return img !== null && img.complete && img.naturalWidth === 256; })()",
     )
     .await;
     // The mark goes with the old document, so the wait below can't pass on
@@ -1225,7 +1225,7 @@ async fn image_thumbnails() {
     wait_until(
         page,
         "(() => { const img = document.querySelector('img.preview-image');
-            return img && img.complete && img.naturalWidth === 480; })()",
+            return img !== null && img.complete && img.naturalWidth === 480; })()",
     )
     .await;
     // Back to the table.
@@ -1927,6 +1927,157 @@ async fn upload_through_a_link() {
     )
     .await;
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn encrypted_libraries_unlock_in_the_browser() {
+    let harness = Harness::start("encrypted").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // Alice makes an encrypted library; it opens unlocked in this tab.
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Vault").await;
+    click(page, ".modal .check input").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.modal input[type=password]').length === 2",
+    )
+    .await;
+    set_passwords(page, &["short", "short"]).await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(
+        page,
+        ".modal .form-error",
+        "The password needs at least 8 characters.",
+    )
+    .await;
+    set_passwords(page, &["vault password", "vault password"]).await;
+    screenshot(page, "new-encrypted-library").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Vault").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    assert!(
+        page.evaluate(
+            "document.querySelector('.item-table td.icon-cell span[title=Encrypted]') !== null"
+        )
+        .await
+        .expect("checked")
+        .into_value::<bool>()
+        .expect("a boolean"),
+        "a lock marks it"
+    );
+    click_text(page, "a.item-name", "Vault").await;
+    wait_for_text(
+        page,
+        ".empty-state p",
+        "This library is unlocked in this browser.",
+    )
+    .await;
+
+    // Locked again: a wrong password, then the right one, remembered.
+    click_text(page, ".pane-title .toolbar button", "Lock").await;
+    wait_until(
+        page,
+        "document.querySelector('.unlock-form input[type=password]') !== null",
+    )
+    .await;
+    screenshot(page, "unlock-library").await;
+    type_into(page, ".unlock-form input[type=password]", "wrong password").await;
+    click(page, ".unlock-form button[type=submit]").await;
+    wait_for_text(page, ".unlock-form .form-error", "Wrong password.").await;
+    page.evaluate("document.querySelector('.unlock-form input[type=password]').value = ''")
+        .await
+        .expect("cleared");
+    type_into(page, ".unlock-form input[type=password]", "vault password").await;
+    click(page, ".unlock-form .check input").await;
+    click(page, ".unlock-form button[type=submit]").await;
+    wait_for_text(
+        page,
+        ".empty-state p",
+        "This library is unlocked in this browser.",
+    )
+    .await;
+    let remembered: bool = page
+        .evaluate("Object.keys(localStorage).some(name => name.startsWith('larder-library-key-'))")
+        .await
+        .expect("checked")
+        .into_value()
+        .expect("a boolean");
+    assert!(remembered, "kept until logout");
+
+    // A new password: the current one must be right.
+    click(page, ".side-nav a[href='/']").await;
+    wait_for_text(page, "a.item-name", "Vault").await;
+    click(page, ".item-table tbody td.time-cell").await;
+    click_text(page, ".details-actions button", "Change password").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.modal input[type=password]').length === 3",
+    )
+    .await;
+    set_passwords(
+        page,
+        &["wrong password", "new vault password", "new vault password"],
+    )
+    .await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".modal .form-error", "The current password is wrong.").await;
+    set_passwords(
+        page,
+        &["vault password", "new vault password", "new vault password"],
+    )
+    .await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+
+    // Logging out forgets the key; the new password opens the library.
+    click(page, ".details-header .modal-close").await;
+    log_out(page).await;
+    let left: bool = page
+        .evaluate("Object.keys(localStorage).some(name => name.startsWith('larder-library-key-'))")
+        .await
+        .expect("checked")
+        .into_value()
+        .expect("a boolean");
+    assert!(!left, "logging out forgets remembered keys");
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click_text(page, "a.item-name", "Vault").await;
+    wait_until(
+        page,
+        "document.querySelector('.unlock-form input[type=password]') !== null",
+    )
+    .await;
+    type_into(
+        page,
+        ".unlock-form input[type=password]",
+        "new vault password",
+    )
+    .await;
+    click(page, ".unlock-form button[type=submit]").await;
+    wait_for_text(
+        page,
+        ".empty-state p",
+        "This library is unlocked in this browser.",
+    )
+    .await;
+    harness.finish().await;
+}
+
+/// Sets the dialog's password fields in order (the dialogs read them on
+/// submit).
+async fn set_passwords(page: &Page, values: &[&str]) {
+    for (index, value) in values.iter().enumerate() {
+        page.evaluate(format!(
+            "document.querySelectorAll('.modal input[type=password]')[{index}].value = {}",
+            js_string(value)
+        ))
+        .await
+        .expect("the field is set");
+    }
 }
 
 /// Signs Alice in again from wherever the page is.

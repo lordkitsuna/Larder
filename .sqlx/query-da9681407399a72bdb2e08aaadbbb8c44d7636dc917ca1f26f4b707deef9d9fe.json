@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id AS share_id, s.node_id, s.permission,\n                      l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      u.username, u.display_name, u.is_admin\n               FROM folder_shares s\n               JOIN libraries l ON l.id = s.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE l.deleted_at IS NULL\n                 AND (($1::bigint IS NOT NULL AND s.user_id = $1)\n                      OR ($2::bigint IS NOT NULL AND s.group_id = $2))\n               ORDER BY s.created_at",
+  "query": "SELECT s.id AS share_id, s.node_id, s.permission,\n                      l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      u.username, u.display_name, u.is_admin\n               FROM folder_shares s\n               JOIN libraries l ON l.id = s.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE l.deleted_at IS NULL\n                 AND (($1::bigint IS NOT NULL AND s.user_id = $1)\n                      OR ($2::bigint IS NOT NULL AND s.group_id = $2))\n               ORDER BY s.created_at",
   "describe": {
     "columns": [
       {
@@ -104,12 +104,23 @@
       },
       {
         "ordinal": 9,
+        "name": "encrypted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "username",
         "type_info": "Text",
         "origin": {
@@ -120,7 +131,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "display_name",
         "type_info": "Text",
         "origin": {
@@ -131,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "is_admin",
         "type_info": "Bool",
         "origin": {
@@ -158,11 +169,12 @@
       false,
       false,
       true,
+      false,
       null,
       false,
       false,
       false
     ]
   },
-  "hash": "0fbb316f86876a60a3e7d231c575b804d35648a1f4d706abbcde04f8da1fa5a9"
+  "hash": "da9681407399a72bdb2e08aaadbbb8c44d7636dc917ca1f26f4b707deef9d9fe"
 }

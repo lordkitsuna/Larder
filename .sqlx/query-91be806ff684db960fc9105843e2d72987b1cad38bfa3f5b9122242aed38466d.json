@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      s.permission, s.node_id\n               FROM folder_shares s JOIN libraries l ON l.id = s.library_id\n               WHERE s.id = $1 AND l.deleted_at IS NULL\n                 AND (s.user_id = $2 OR s.group_id IN\n                      (SELECT m.group_id FROM group_members m WHERE m.user_id = $2))",
+  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days, l.encrypted,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      s.permission, u.username, u.display_name, u.is_admin\n               FROM library_shares s\n               JOIN libraries l ON l.id = s.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE s.user_id = $1 AND l.deleted_at IS NULL\n               ORDER BY l.name, u.username",
   "describe": {
     "columns": [
       {
@@ -71,36 +71,68 @@
       },
       {
         "ordinal": 6,
+        "name": "encrypted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "permission",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "folder_shares",
+            "table": "library_shares",
             "name": "permission"
           }
         }
       },
       {
-        "ordinal": 8,
-        "name": "node_id",
-        "type_info": "Int8",
+        "ordinal": 9,
+        "name": "username",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "folder_shares",
-            "name": "node_id"
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "is_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
           }
         }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Int8"
       ]
     },
@@ -111,10 +143,13 @@
       false,
       false,
       true,
+      false,
       null,
+      false,
+      false,
       false,
       false
     ]
   },
-  "hash": "93ef1a5e0842a5c79f162e69302dbb07480973f488486371f9d8087e05902022"
+  "hash": "91be806ff684db960fc9105843e2d72987b1cad38bfa3f5b9122242aed38466d"
 }
