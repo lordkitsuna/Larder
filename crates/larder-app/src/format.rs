@@ -36,6 +36,65 @@ pub fn utc_date_time(time: i64) -> String {
     )
 }
 
+/// `Monday, 21 December 2026` (UTC) for seconds since 1970 (D-061).
+pub fn utc_day(time: i64) -> String {
+    const WEEKDAYS: [&str; 7] = [
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let days = time.div_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let weekday = WEEKDAYS[usize::try_from(days.rem_euclid(7)).unwrap_or_default()];
+    let month = MONTHS[usize::try_from(month - 1).unwrap_or_default()];
+    format!("{weekday}, {day} {month} {year}")
+}
+
+/// `14:05` (UTC) for seconds since 1970.
+pub fn utc_clock(time: i64) -> String {
+    let seconds = time.rem_euclid(86_400);
+    format!("{:02}:{:02}", seconds / 3_600, seconds % 3_600 / 60)
+}
+
+/// The start of the UTC day `YYYY-MM-DD`, in seconds since 1970.
+#[cfg(any(feature = "ssr", test))]
+pub fn day_start(date: &str) -> Option<i64> {
+    let mut parts = date.trim().splitn(3, '-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1..=9999).contains(&year) {
+        return None;
+    }
+    // Howard Hinnant's `days_from_civil`.
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    // Days past the month's end (31 February) are refused.
+    (civil_from_days(days).2 == day).then_some(days * 86_400)
+}
+
 /// Gregorian date of a day count since 1970-01-01 (Howard Hinnant's
 /// `civil_from_days`).
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
@@ -204,6 +263,28 @@ pub fn changes_href(library_id: &str, before: Option<i64>) -> String {
     }
 }
 
+/// The library's changes up to the day `date` and with entries named like
+/// `name` (empty for any), before change `before` (D-061).
+pub fn filtered_changes_href(
+    library_id: &str,
+    before: Option<i64>,
+    date: &str,
+    name: &str,
+) -> String {
+    let mut href = changes_href(library_id, before);
+    let mut separator = if before.is_some() { '&' } else { '?' };
+    for (key, value) in [("date", date), ("q", name)] {
+        if !value.is_empty() {
+            href.push(separator);
+            href.push_str(key);
+            href.push('=');
+            push_query_value(&mut href, value);
+            separator = '&';
+        }
+    }
+    href
+}
+
 /// The folder at `path` as it was after change `at`.
 pub fn snapshot_href(library_id: &str, at: i64, path: &str) -> String {
     let mut href = format!("/library/{library_id}/snapshot?at={at}&p=");
@@ -243,6 +324,28 @@ pub fn join_path(parent: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn days_are_named_and_parsed() {
+        assert_eq!(utc_day(0), "Thursday, 1 January 1970");
+        assert_eq!(utc_day(1_797_860_612), "Monday, 21 December 2026");
+        assert_eq!(utc_clock(1_797_860_612), "13:43");
+        assert_eq!(day_start("1970-01-01"), Some(0));
+        assert_eq!(day_start("2026-12-21"), Some(1_797_811_200));
+        assert_eq!(day_start("2024-02-29"), Some(1_709_164_800));
+        assert_eq!(day_start("2023-02-29"), None);
+        assert_eq!(day_start("2026-13-01"), None);
+        assert_eq!(day_start("yesterday"), None);
+        assert_eq!(
+            filtered_changes_href("L", Some(7), "2026-12-21", "a b"),
+            "/library/L/changes?before=7&date=2026-12-21&q=a%20b"
+        );
+        assert_eq!(
+            filtered_changes_href("L", None, "", ""),
+            "/library/L/changes"
+        );
+    }
+
     #[test]
     fn sizes_parse_in_binary_units() {
         use super::parse_size;

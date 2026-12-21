@@ -1504,3 +1504,20 @@ From the headless tour (phase 13):
   can't be shown later.
 - Share Admin lists such links as "Download and upload".
 
+## D-061 History by day, filtered, with each change's files (2026-12-21)
+- The library history groups changes under their day ("Monday, 21
+  December 2026") with the time of each; like the rest of the interface,
+  in UTC, so the server and the browser draw the same page.
+- "Up to" a date and a file name narrow the list (`date` and `q` in the
+  query; "Older changes" keeps them). The name matches any name an entry
+  had in the change, before or after it: rows starting at the change in
+  `entries` or `entry_history`, or ending at it. Migration 0018 indexes
+  `valid_from` and adds a trigram index on history names. Encrypted
+  libraries' names are sealed, so they get the date only.
+- "Files" on a change lists what it did, entry by entry: added, deleted,
+  renamed (old → new), moved or changed, at most 200, folders first. What
+  is inside an added or deleted folder came or went with it and isn't
+  listed. Entries whose history retention removed are missing.
+- On phones the day headings stay; the e2e harness waits for a save's
+  request to answer before reloading (a reload could cancel it).
+

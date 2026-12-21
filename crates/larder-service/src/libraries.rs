@@ -623,7 +623,70 @@ pub async fn list_changes(
     scope.whole()?;
     let id = scope.id();
     let since = database.oldest_snapshot(id).await?;
-    Ok(database.list_changes(id, since, before, limit).await?)
+    Ok(database
+        .list_changes(id, since, before, None, None, limit)
+        .await?)
+}
+
+/// What [`filtered_changes`] picks (D-061).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangeFilter {
+    /// Changes before this one.
+    pub before: Option<i64>,
+    /// Changes made before this time, in seconds since 1970.
+    pub until: Option<i64>,
+    /// Changes to entries whose names contain this (ignoring case).
+    pub name: Option<String>,
+}
+
+/// The library's changes that `filter` picks, newest first, at most
+/// `limit`. Encrypted libraries' names are sealed: a name filter finds
+/// nothing there.
+pub async fn filtered_changes(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    filter: &ChangeFilter,
+    limit: i64,
+) -> Result<Vec<ChangeRecord>, FilesError> {
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    let id = scope.id();
+    let since = database.oldest_snapshot(id).await?;
+    let pattern = filter
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| format!("%{}%", crate::search::escape_like(name)));
+    Ok(database
+        .list_changes(
+            id,
+            since,
+            filter.before,
+            filter.until,
+            pattern.as_deref(),
+            limit,
+        )
+        .await?)
+}
+
+/// The most entries [`change_items`] lists.
+pub const CHANGE_ITEMS_LIMIT: usize = 200;
+
+/// What change `seq` did, entry by entry (D-061): at most
+/// [`CHANGE_ITEMS_LIMIT`], top-level entries of added or deleted folders
+/// only. Entries whose history the library no longer keeps are missing.
+pub async fn change_items(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    seq: i64,
+) -> Result<Vec<larder_db::ChangedItem>, FilesError> {
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    let limit = i64::try_from(CHANGE_ITEMS_LIMIT).unwrap_or(i64::MAX);
+    Ok(database.change_items(scope.id(), seq, limit).await?)
 }
 
 /// Fails with `NotFound` unless the snapshot after change `seq` is still

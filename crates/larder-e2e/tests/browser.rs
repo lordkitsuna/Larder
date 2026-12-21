@@ -908,12 +908,68 @@ async fn library_snapshots() {
     wait_for_text(page, ".crumb.current", "History").await;
     wait_until(
         page,
-        "document.querySelectorAll('.changes-table tbody tr').length >= 3",
+        "document.querySelectorAll('.changes-table tbody tr:not(.day-row)').length >= 3",
     )
     .await;
-    screenshot(page, "changes").await;
+    // Under the day's heading; each change lists its files (D-061).
+    wait_until(
+        page,
+        "/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December) \\d{4}$/ \
+           .test(document.querySelector('.changes-table .day-row th').innerText)",
+    )
+    .await;
     page.evaluate(
-        "document.querySelectorAll('.changes-table tbody tr')[2].querySelector('a').click()",
+        "document.querySelectorAll('.changes-table tbody tr:not(.day-row)')[0] \
+           .querySelector('.change-files-toggle').click()",
+    )
+    .await
+    .expect("the files open");
+    wait_for_text(page, ".change-files .change-name", "b.txt").await;
+    wait_for_text(page, ".change-files .change-kind", "Added").await;
+    screenshot(page, "changes").await;
+    set_viewport(page, 390, 844, true).await;
+    wait_until(
+        page,
+        "getComputedStyle(document.querySelector('.changes-table .day-row th')).display !== 'none'",
+    )
+    .await;
+    assert!(!overflows(page).await, "the history fits a phone");
+    wait_until(
+        page,
+        "document.querySelector('.side-nav').getBoundingClientRect().right <= 0",
+    )
+    .await;
+    screenshot(page, "phone-changes").await;
+    set_viewport(page, 1280, 800, false).await;
+
+    // A name keeps the changes that touched it; a day before any, none.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    type_into(page, ".changes-filter input[name=q]", "b.txt").await;
+    page.evaluate("document.querySelector('.changes-filter').requestSubmit()")
+        .await
+        .expect("the filter is submitted");
+    wait_until(page, "location.search === '?date=&q=b.txt'").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.changes-table tbody tr:not(.day-row)').length === 1",
+    )
+    .await;
+    page.evaluate(
+        "document.querySelector('.changes-filter input[name=date]').value = '2000-01-01'; \
+         document.querySelector('.changes-filter').requestSubmit()",
+    )
+    .await
+    .expect("the filter is submitted");
+    wait_for_text(page, ".empty-state p", "No changes match.").await;
+    click_text(page, ".changes-filter a", "All changes").await;
+    wait_until(
+        page,
+        "location.search === '' \
+           && document.querySelectorAll('.changes-table tbody tr:not(.day-row)').length >= 3",
+    )
+    .await;
+    page.evaluate(
+        "document.querySelectorAll('.changes-table tbody tr:not(.day-row)')[2].querySelector('a').click()",
     )
     .await
     .expect("the snapshot link can be clicked");
@@ -1574,12 +1630,20 @@ async fn share_with_all_and_share_admin() {
     click(page, ".side-nav a[href='/share-admin']").await;
     wait_for_text(page, ".share-admin-table td:nth-child(3)", "Everyone").await;
     page.evaluate(
-        "{ const select = document.querySelector('.share-admin-table select');
+        "{ window.requestsBefore = performance.getEntriesByType('resource').length;
+         const select = document.querySelector('.share-admin-table select');
          select.value = 'rw';
          select.dispatchEvent(new Event('change', { bubbles: true })) }",
     )
     .await
     .expect("the permission can be changed");
+    // The save has answered (a reload could cancel it otherwise).
+    wait_until(
+        page,
+        "performance.getEntriesByType('resource').slice(window.requestsBefore)
+            .some(entry => entry.name.includes('/api/share_with_all'))",
+    )
+    .await;
     // Saved: the page shows it after a reload. (Waiting here also lets the
     // list's refetch finish before logging out, which would fail it.)
     let saved = "document.querySelector('.share-admin-table select')?.value === 'rw'";

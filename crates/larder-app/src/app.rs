@@ -10,6 +10,7 @@ use leptos_router::components::Router;
 use leptos_router::components::Routes;
 use leptos_router::path;
 
+use crate::changes_page::ChangesPage;
 use crate::file_page::FilePage;
 use crate::frame::Frame;
 use crate::groups_page::GroupPage;
@@ -23,7 +24,6 @@ use crate::settings_page::SettingsPage;
 use crate::share_admin_page::ShareAdminPage;
 use crate::shared_page::SharedPage;
 use crate::shared_page::SharedWithAllPage;
-use crate::snapshots_page::ChangesPage;
 use crate::snapshots_page::SnapshotPage;
 use crate::trash_page::TrashPage;
 

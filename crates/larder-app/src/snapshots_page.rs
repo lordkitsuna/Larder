@@ -9,11 +9,9 @@ use leptos_router::hooks::use_query_map;
 use crate::auth::error_message;
 use crate::files_api::ChangeInfo;
 use crate::files_api::EntryInfo;
-use crate::files_api::LibraryChanges;
 use crate::files_api::RestoreLibrary;
 use crate::files_api::RestoreSnapshotEntry;
 use crate::files_api::SnapshotListing;
-use crate::files_api::list_changes;
 use crate::files_api::list_snapshot;
 use crate::format::changes_href;
 use crate::format::folder_href;
@@ -29,92 +27,6 @@ use crate::icons::FolderIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
 use crate::modal::Modal;
-
-/// The library's list of changes, a page at a time (`before` in the query).
-#[component]
-pub fn ChangesPage() -> impl IntoView {
-    let params = use_params_map();
-    let query = use_query_map();
-    let library_id = move || params.read().get("id").unwrap_or_default();
-    let before = move || query.read().get("before").and_then(|seq| seq.parse().ok());
-    let listing = Resource::new(
-        move || (library_id(), before()),
-        |(id, before)| list_changes(id, before),
-    );
-    view! {
-        <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
-            {move || listing.get().map(|result| match result {
-                Ok(changes) => view! { <ChangesView changes/> }.into_any(),
-                Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
-            })}
-        </Transition>
-    }
-}
-
-#[component]
-fn ChangesView(changes: LibraryChanges) -> impl IntoView {
-    let LibraryChanges {
-        now,
-        library,
-        changes,
-        more,
-    } = changes;
-    let older = more
-        .then(|| changes.last().map(|change| changes_href(&library.id, Some(change.seq))))
-        .flatten()
-        .map(|href| view! { <p class="more-changes"><a class="button subtle" href=href>"Older changes"</a></p> });
-    let rows = changes
-        .into_iter()
-        .map(|change| {
-            let href = snapshot_href(&library.id, change.seq, "/");
-            view! {
-                <tr>
-                    <td class="time-cell" title=utc_date_time(change.created_at)>
-                        {relative_time(now, change.created_at)}
-                    </td>
-                    <td>{change.author.unwrap_or_default()}</td>
-                    <td class="change-description">
-                        {crate::encrypted_library::shown_text(&library.id, library.encrypted, change.description)}
-                    </td>
-                    <td class="actions-cell">
-                        <a class="button subtle" href=href>"View snapshot"</a>
-                    </td>
-                </tr>
-            }
-        })
-        .collect_view();
-    view! {
-        <Title text=format!("History · {} · Larder", library.name)/>
-        <div class="pane-title">
-            <nav class="breadcrumbs" aria-label="Path">
-                <a class="crumb" href=folder_href(&library.id, "/")>{library.name.clone()}</a>
-                <span class="crumb-separator">"/"</span>
-                <span class="crumb current">"History"</span>
-            </nav>
-        </div>
-        <p class="muted trash-note">
-            "Every change to the library. View a snapshot to see the library as it was after it, "
-            "and to restore files, folders or the whole library from it. "
-            {if library.history_days.is_none() {
-                "This library keeps all of its history."
-            } else {
-                "Snapshots go back a year; files deleted more than 30 days ago are not in them."
-            }}
-        </p>
-        <table class="item-table changes-table">
-            <thead>
-                <tr>
-                    <th class="time-cell">"Time"</th>
-                    <th>"Modifier"</th>
-                    <th>"Change"</th>
-                    <th class="actions-cell"></th>
-                </tr>
-            </thead>
-            <tbody>{rows}</tbody>
-        </table>
-        {older}
-    }
-}
 
 /// One folder of a snapshot: `at` (the change) and `p` (the folder) in the
 /// query.

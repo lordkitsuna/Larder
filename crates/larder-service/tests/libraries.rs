@@ -2551,3 +2551,155 @@ async fn links_are_changed_by_their_maker(pool: PgPool) {
         Err(LinkError::Files(FilesError::NotAFolder))
     ));
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn changes_list_their_entries_and_are_filtered(pool: PgPool) {
+    use larder_service::ChangeFilter;
+    use larder_service::ItemChange;
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    let name = |text: &str| -> larder_core::EntryName { text.parse().expect("valid") };
+    larder_service::create_folder(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("made");
+    for file in ["/Docs/a.txt", "/b.txt", "/x.txt", "/y.txt"] {
+        larder_service::create_file(&database, &alice, id, &path(file))
+            .await
+            .expect("made");
+    }
+    larder_service::rename_path(&database, &alice, id, &path("/b.txt"), &name("c.txt"))
+        .await
+        .expect("renamed");
+    larder_service::move_path(&database, &alice, id, &path("/c.txt"), &path("/Docs"))
+        .await
+        .expect("moved");
+    larder_service::delete_paths(
+        &database,
+        &alice,
+        id,
+        &path("/"),
+        &[name("x.txt"), name("y.txt")],
+    )
+    .await
+    .expect("deleted");
+    larder_service::delete_path(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("deleted");
+    let changes = larder_service::list_changes(&database, &alice, id, None, 100)
+        .await
+        .expect("listed");
+    let seq_of = |description: &str| {
+        changes
+            .iter()
+            .find(|change| change.description == description)
+            .unwrap_or_else(|| panic!("no change {description:?} in {changes:#?}"))
+            .seq
+    };
+    let items = |seq: i64| {
+        let database = database.clone();
+        let alice = alice.clone();
+        async move {
+            larder_service::change_items(&database, &alice, id, seq)
+                .await
+                .expect("listed")
+                .into_iter()
+                .map(|item| (item.change, item.name, item.old_name, item.is_folder))
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // Each change says what it did to which entry; a deleted folder's
+    // contents went with it, unlisted.
+    assert_eq!(
+        items(seq_of("Renamed \"b.txt\" to \"c.txt\"")).await,
+        [(
+            ItemChange::Renamed,
+            "c.txt".to_owned(),
+            Some("b.txt".to_owned()),
+            false
+        )]
+    );
+    assert_eq!(
+        items(seq_of("Moved \"c.txt\"")).await,
+        [(ItemChange::Moved, "c.txt".to_owned(), None, false)]
+    );
+    assert_eq!(
+        items(seq_of("Deleted 2 items")).await,
+        [
+            (ItemChange::Deleted, "x.txt".to_owned(), None, false),
+            (ItemChange::Deleted, "y.txt".to_owned(), None, false),
+        ]
+    );
+    assert_eq!(
+        items(seq_of("Deleted \"Docs\"")).await,
+        [(ItemChange::Deleted, "Docs".to_owned(), None, true)]
+    );
+    assert_eq!(
+        items(seq_of("Created folder \"Docs\"")).await,
+        [(ItemChange::Added, "Docs".to_owned(), None, true)]
+    );
+
+    // A name finds the changes that touched it, under any of its names.
+    let filtered = |filter: ChangeFilter| {
+        let database = database.clone();
+        let alice = alice.clone();
+        async move {
+            larder_service::filtered_changes(&database, &alice, id, &filter, 100)
+                .await
+                .expect("listed")
+                .into_iter()
+                .map(|change| change.description)
+                .collect::<Vec<_>>()
+        }
+    };
+    let touched = filtered(ChangeFilter {
+        name: Some("C.TXT".to_owned()),
+        ..ChangeFilter::default()
+    })
+    .await;
+    assert_eq!(
+        touched,
+        [
+            "Deleted \"Docs\"",
+            "Moved \"c.txt\"",
+            "Renamed \"b.txt\" to \"c.txt\""
+        ]
+    );
+    assert!(
+        filtered(ChangeFilter {
+            name: Some("%".to_owned()),
+            ..ChangeFilter::default()
+        })
+        .await
+        .is_empty(),
+        "wildcards are plain characters"
+    );
+    // A time bound leaves out what came later; `before` pages.
+    assert!(
+        filtered(ChangeFilter {
+            until: Some(1),
+            ..ChangeFilter::default()
+        })
+        .await
+        .is_empty()
+    );
+    assert_eq!(
+        filtered(ChangeFilter {
+            until: Some(i64::from(i32::MAX)),
+            ..ChangeFilter::default()
+        })
+        .await
+        .len(),
+        changes.len()
+    );
+    let paged = filtered(ChangeFilter {
+        before: Some(changes[1].seq),
+        ..ChangeFilter::default()
+    })
+    .await;
+    assert_eq!(paged.len(), changes.len() - 2);
+}

@@ -1742,6 +1742,18 @@ tr.selected .star,
     display: none;
   }
 
+  /* The history's day headings stay (D-061); above the rule that hides
+     header cells. */
+  .item-table.changes-table tr.day-row th {
+    display: block;
+    flex: 1 1 100%;
+  }
+
+  .change-files-row td {
+    flex: 1 1 100%;
+    padding-left: 8px;
+  }
+
   .item-table .icon-cell {
     flex: 0 0 40px;
   }
@@ -1910,4 +1922,69 @@ tr.selected .star,
 .link-upload-button {
   position: relative;
   cursor: pointer;
+}
+
+/* The history page (D-061). */
+.changes-filter {
+  flex-wrap: wrap;
+}
+
+.changes-filter-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.changes-filter input[type="date"] {
+  padding: 4px 6px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.changes-table .day-row th {
+  padding: 16px 8px 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.changes-table .actions-cell {
+  white-space: nowrap;
+}
+
+.change-files-row td {
+  padding: 0 8px 12px 24px;
+  background: var(--side-bg);
+}
+
+.change-files {
+  margin: 0;
+  padding: 8px 0 0;
+  list-style: none;
+}
+
+.change-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.change-file .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.change-kind {
+  min-width: 64px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.change-deleted .change-name {
+  text-decoration: line-through;
+  color: var(--text-muted);
 }

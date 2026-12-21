@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH new AS (\n                   SELECT node_id, parent_node_id, name, is_folder, file_version_id\n                   FROM entries WHERE library_id = $1 AND valid_from = $2\n                   UNION ALL\n                   SELECT node_id, parent_node_id, name, is_folder, file_version_id\n                   FROM entry_history WHERE library_id = $1 AND valid_from = $2\n               ), old AS (\n                   SELECT node_id, parent_node_id, name, is_folder, file_version_id\n                   FROM entry_history WHERE library_id = $1 AND valid_to = $2\n               ), items AS (\n                   SELECT coalesce(n.node_id, o.node_id) AS node,\n                          coalesce(n.parent_node_id, o.parent_node_id) AS parent,\n                          n.node_id IS NOT NULL AS is_new, o.node_id IS NOT NULL AS was,\n                          coalesce(n.name, o.name) AS name, o.name AS old_name,\n                          coalesce(n.is_folder, o.is_folder) AS is_folder,\n                          n.parent_node_id IS DISTINCT FROM o.parent_node_id AS moved,\n                          n.file_version_id IS DISTINCT FROM o.file_version_id AS rewritten\n                   FROM new n FULL JOIN old o ON o.node_id = n.node_id\n               )\n               SELECT i.is_new AS \"is_new!\", i.was AS \"was!\", i.name AS \"name!\",\n                      i.old_name AS \"old_name?\", i.is_folder AS \"is_folder!\", i.moved AS \"moved!\",\n                      i.rewritten AS \"rewritten!\"\n               FROM items i\n               WHERE i.parent IS NOT NULL\n                 AND NOT EXISTS (SELECT 1 FROM items p\n                                 WHERE p.node = i.parent AND p.is_new <> p.was)\n                 AND (i.is_new <> i.was OR i.moved OR i.rewritten OR i.name <> i.old_name)\n               ORDER BY i.is_folder DESC, lower(i.name), i.name\n               LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_new!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "was!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "old_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "entry_history",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "is_folder!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "moved!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "rewritten!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "38b3e309162655d1f89ed9017ba3530af861f215a3384ef90c405bfc237cd19f"
+}

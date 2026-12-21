@@ -61,6 +61,8 @@ pub use search::SearchHit;
 pub use shares::ShareRecord;
 pub use shares::SharedLibrary;
 pub use snapshots::ChangeRecord;
+pub use snapshots::ChangedItem;
+pub use snapshots::ItemChange;
 pub use trash::TrashRecord;
 pub use tree::EntryRecord;
 pub use tree::OnConflict;

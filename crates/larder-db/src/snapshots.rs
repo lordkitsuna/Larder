@@ -32,12 +32,16 @@ pub struct ChangeRecord {
 
 impl Database {
     /// The library's changes from `since` on, newest first: at most `limit`,
-    /// all before `before` if given.
+    /// all before change `before` and made before `until` (seconds since
+    /// 1970) if given, and with `name` (an `ILIKE` pattern, `\` escaping)
+    /// only those that made, changed or removed an entry so named (D-061).
     pub async fn list_changes(
         &self,
         library_id: LibraryId,
         since: i64,
         before: Option<i64>,
+        until: Option<i64>,
+        name: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ChangeRecord>, DatabaseError> {
         let rows = sqlx::query!(
@@ -47,12 +51,24 @@ impl Database {
                FROM library_changes c
                LEFT JOIN users u ON u.id = c.author_id
                WHERE c.library_id = $1 AND ($2::bigint IS NULL OR c.seq < $2) AND c.seq >= $4
+                 AND ($5::bigint IS NULL OR c.created_at < to_timestamp($5))
+                 AND ($6::text IS NULL OR c.seq IN (
+                     SELECT e.valid_from FROM entries e
+                     WHERE e.library_id = $1 AND e.name ILIKE $6 ESCAPE '\'
+                     UNION
+                     SELECT h.valid_from FROM entry_history h
+                     WHERE h.library_id = $1 AND h.name ILIKE $6 ESCAPE '\'
+                     UNION
+                     SELECT h.valid_to FROM entry_history h
+                     WHERE h.library_id = $1 AND h.name ILIKE $6 ESCAPE '\'))
                ORDER BY c.seq DESC
                LIMIT $3"#,
             library_id.get(),
             before,
             limit,
             since,
+            until,
+            name,
         )
         .fetch_all(self.pool())
         .await?;
@@ -520,4 +536,97 @@ async fn describe(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+/// What a change did to one entry (D-061).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemChange {
+    Added,
+    Deleted,
+    /// Same place, new name.
+    Renamed,
+    /// Another folder (maybe a new name too).
+    Moved,
+    /// New content.
+    Changed,
+}
+
+/// An entry a change made, changed or removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedItem {
+    pub change: ItemChange,
+    /// Its name after the change; before it for deletions.
+    pub name: String,
+    /// Its name before, when renamed or moved.
+    pub old_name: Option<String>,
+    pub is_folder: bool,
+}
+
+impl Database {
+    /// The entries change `seq` added, deleted, renamed, moved or changed,
+    /// folders first then by name, at most `limit`: what is inside an
+    /// added or deleted folder is left out (it came or went with it).
+    pub async fn change_items(
+        &self,
+        library_id: LibraryId,
+        seq: i64,
+        limit: i64,
+    ) -> Result<Vec<ChangedItem>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"WITH new AS (
+                   SELECT node_id, parent_node_id, name, is_folder, file_version_id
+                   FROM entries WHERE library_id = $1 AND valid_from = $2
+                   UNION ALL
+                   SELECT node_id, parent_node_id, name, is_folder, file_version_id
+                   FROM entry_history WHERE library_id = $1 AND valid_from = $2
+               ), old AS (
+                   SELECT node_id, parent_node_id, name, is_folder, file_version_id
+                   FROM entry_history WHERE library_id = $1 AND valid_to = $2
+               ), items AS (
+                   SELECT coalesce(n.node_id, o.node_id) AS node,
+                          coalesce(n.parent_node_id, o.parent_node_id) AS parent,
+                          n.node_id IS NOT NULL AS is_new, o.node_id IS NOT NULL AS was,
+                          coalesce(n.name, o.name) AS name, o.name AS old_name,
+                          coalesce(n.is_folder, o.is_folder) AS is_folder,
+                          n.parent_node_id IS DISTINCT FROM o.parent_node_id AS moved,
+                          n.file_version_id IS DISTINCT FROM o.file_version_id AS rewritten
+                   FROM new n FULL JOIN old o ON o.node_id = n.node_id
+               )
+               SELECT i.is_new AS "is_new!", i.was AS "was!", i.name AS "name!",
+                      i.old_name AS "old_name?", i.is_folder AS "is_folder!", i.moved AS "moved!",
+                      i.rewritten AS "rewritten!"
+               FROM items i
+               WHERE i.parent IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM items p
+                                 WHERE p.node = i.parent AND p.is_new <> p.was)
+                 AND (i.is_new <> i.was OR i.moved OR i.rewritten OR i.name <> i.old_name)
+               ORDER BY i.is_folder DESC, lower(i.name), i.name
+               LIMIT $3"#,
+            library_id.get(),
+            seq,
+            limit,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let change = match (row.was, row.is_new) {
+                    (false, _) => ItemChange::Added,
+                    (_, false) => ItemChange::Deleted,
+                    _ if row.moved => ItemChange::Moved,
+                    _ if row.old_name.as_deref() != Some(row.name.as_str()) => ItemChange::Renamed,
+                    _ => ItemChange::Changed,
+                };
+                let renamed = matches!(change, ItemChange::Moved | ItemChange::Renamed)
+                    && row.old_name.as_deref() != Some(row.name.as_str());
+                ChangedItem {
+                    change,
+                    old_name: row.old_name.filter(|_| renamed),
+                    name: row.name,
+                    is_folder: row.is_folder,
+                }
+            })
+            .collect())
+    }
 }

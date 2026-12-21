@@ -32,7 +32,7 @@ pub async fn search(
 }
 
 /// `text` with the `LIKE` wildcards and the escape character escaped.
-fn escape_like(text: &str) -> String {
+pub(crate) fn escape_like(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if matches!(character, '\\' | '%' | '_') {

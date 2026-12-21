@@ -853,3 +853,7 @@ Folder download links that take uploads into any of their folders;
 changing a link's password, expiry and uploads after it is made; copying
 a new link together with its password (D-060).
 
+## 13.6 History by day (2026-12-21)
+The library history grouped by day with times, narrowed by date and file
+name, and each change's files listed (D-061). The file page follows.
+

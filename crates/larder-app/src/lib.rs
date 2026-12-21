@@ -5,6 +5,7 @@ mod admin_api;
 mod admin_page;
 mod app;
 mod auth;
+mod changes_page;
 mod encrypted_library;
 mod encryption;
 mod favorites;

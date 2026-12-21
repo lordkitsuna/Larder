@@ -761,21 +761,43 @@ fn change_info(change: larder_service::ChangeRecord) -> ChangeInfo {
     }
 }
 
-/// The library's changes, newest first, all before `before` if given.
+/// The library's changes, newest first: all before change `before`, made
+/// on or before the UTC day `date` (`YYYY-MM-DD`) and, with `name`, those
+/// that touched an entry whose name contains it (D-061).
 #[server(endpoint = "library_changes")]
 pub async fn list_changes(
     library_id: String,
     before: Option<i64>,
+    date: Option<String>,
+    name: Option<String>,
 ) -> Result<LibraryChanges, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
+    let until = match date
+        .as_deref()
+        .map(str::trim)
+        .filter(|date| !date.is_empty())
+    {
+        None => None,
+        Some(date) => Some(
+            crate::format::day_start(date)
+                .ok_or_else(|| ServerFnError::new("Pick a date such as 2026-12-21."))?
+                + 86_400,
+        ),
+    };
+    let filter = larder_service::ChangeFilter {
+        before,
+        until,
+        name: name.filter(|name| !name.trim().is_empty()),
+    };
     let limit = i64::try_from(CHANGES_PER_PAGE + 1).unwrap_or(i64::MAX);
-    let mut changes = larder_service::list_changes(&services.database, &user, id, before, limit)
-        .await
-        .map_err(server::files_error)?;
+    let mut changes =
+        larder_service::filtered_changes(&services.database, &user, id, &filter, limit)
+            .await
+            .map_err(server::files_error)?;
     let more = changes.len() > CHANGES_PER_PAGE;
     changes.truncate(CHANGES_PER_PAGE);
     Ok(LibraryChanges {
@@ -783,6 +805,55 @@ pub async fn list_changes(
         library: server::scope_info(id, &scope),
         changes: changes.into_iter().map(change_info).collect(),
         more,
+    })
+}
+
+/// What a change did to one entry (D-061).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedEntry {
+    /// `added`, `deleted`, `renamed`, `moved` or `changed`.
+    pub change: String,
+    pub name: String,
+    /// The name before, when renamed or moved under a new name.
+    pub old_name: Option<String>,
+    pub is_folder: bool,
+}
+
+/// The entries of a change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedEntries {
+    pub entries: Vec<ChangedEntry>,
+    /// There are more than these.
+    pub limited: bool,
+}
+
+/// What change `seq` of the library did, entry by entry.
+#[server(endpoint = "change_items")]
+pub async fn change_items(library_id: String, seq: i64) -> Result<ChangedEntries, ServerFnError> {
+    use larder_service::ItemChange;
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let items = larder_service::change_items(&services.database, &user, id, seq)
+        .await
+        .map_err(server::files_error)?;
+    Ok(ChangedEntries {
+        limited: items.len() >= larder_service::CHANGE_ITEMS_LIMIT,
+        entries: items
+            .into_iter()
+            .map(|item| ChangedEntry {
+                change: match item.change {
+                    ItemChange::Added => "added",
+                    ItemChange::Deleted => "deleted",
+                    ItemChange::Renamed => "renamed",
+                    ItemChange::Moved => "moved",
+                    ItemChange::Changed => "changed",
+                }
+                .to_owned(),
+                name: item.name,
+                old_name: item.old_name,
+                is_folder: item.is_folder,
+            })
+            .collect(),
     })
 }
 
