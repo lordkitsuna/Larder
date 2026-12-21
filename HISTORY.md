@@ -760,3 +760,16 @@ upload counting against the owner, restores refused when full and
 allowed below); e2e `administer_users` extended (quota in the menu, a
 refused upload).
 
+## 11.3 Admin: libraries and storage (2026-12-20)
+larder-db `all_libraries` (`AdminLibraryRecord`), `transfer_library`,
+`storage_stats` (`StorageStats`); service `admin_libraries`,
+`admin_transfer_library`, `admin_delete_library`, `admin_storage`
+(`AdminError::NoLibrary`); app server fns of the same names, pages
+`AdminLibrariesPage` (Transfer and Delete dialogs) and `AdminStoragePage`,
+the side nav's Admin section, CSS for tags and storage figures.
+
+Tests: service (DB) `admins_manage_libraries` (members refused, listing,
+storage counts with a shared chunk, transfer with rename, share and link
+removal, delete); e2e `administer_libraries_and_storage` (no admin nav for
+members, storage figures, libraries table, transfer, delete).
+

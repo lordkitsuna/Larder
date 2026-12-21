@@ -1208,3 +1208,25 @@ Refines D-007's two columns per entry.
 - Users with a quota see "X of Y used" in the user menu; usage is
   computed only for them.
 
+## D-049 Administering libraries and storage (2026-12-20)
+- An "Admin" section in the side nav for administrators: Users, Libraries,
+  Storage (`/admin/users`, `/admin/libraries`, `/admin/storage`).
+- Libraries: every live library with owner, encrypted or not, current
+  file count and size (listed sizes) and last change; metadata only, no
+  way into the files (D-047).
+- Transfer gives a library to another user in one transaction. A name the
+  new owner already uses becomes "Name (from <former owner>)", as when a
+  deleted user's libraries go to an heir; the new owner's own shares of it
+  go; the former owner's links to it go too, since links act as their
+  maker (D-035), who has lost the library. Encrypted libraries keep their
+  password: the new owner needs it from someone.
+- Delete marks the library deleted as its owner would; maintenance purges
+  it after the 30-day trash period.
+- Storage: chunk files on disk (stored bytes and count); current files of
+  live libraries (copies counted each); all versions kept, history and
+  trash included, each once (what the store would hold without
+  deduplication); saved by deduplication = versions' bytes - chunks'
+  bytes; saved by compression = chunks' bytes - stored bytes; both shown
+  as at least 0 (unused chunks wait for maintenance). Computed on demand
+  with one query.
+

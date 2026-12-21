@@ -2561,6 +2561,116 @@ async fn administer_users() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn administer_libraries_and_storage() {
+    let harness = Harness::start("admin_libraries").await;
+    create_user_with(
+        &harness.work_dir,
+        &harness.database.url,
+        "root",
+        "Root",
+        "root password",
+        true,
+    )
+    .await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+
+    // Alice has a library with two equal files; members see no admin nav.
+    assert!(
+        !texts(page, ".side-nav-heading")
+            .await
+            .iter()
+            .any(|heading| heading == "Admin"),
+        "members have no admin area"
+    );
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Photos").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Photos").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', \
+           [new File([pattern(7, 3000)], 'one.bin'), new File([pattern(7, 3000)], 'two.bin')])",
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.upload-list .upload-done').length === 2",
+    )
+    .await;
+    log_out(page).await;
+
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "root", "root password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".side-nav-item", "Storage").await;
+    wait_until(page, "location.pathname === '/admin/storage'").await;
+    wait_for_text(page, ".storage-figure dt", "Saved by deduplication").await;
+    let figures = page
+        .evaluate(
+            "[...document.querySelectorAll('.storage-figure')] \
+               .map(figure => figure.innerText.replace(/\\s+/g, ' ').trim())",
+        )
+        .await
+        .expect("the figures are read")
+        .into_value::<Vec<String>>()
+        .expect("texts");
+    assert!(
+        figures.contains(&"Current files 5.9 KiB 2 files in 1 library of 3 users".to_owned()),
+        "{figures:?}"
+    );
+    assert!(
+        figures.contains(
+            &"Saved by deduplication 2.9 KiB Equal pieces of files stored once".to_owned()
+        ),
+        "{figures:?}"
+    );
+    screenshot(page, "admin-storage").await;
+
+    click_text(page, ".side-nav-item", "Libraries").await;
+    wait_until(page, "location.pathname === '/admin/libraries'").await;
+    wait_for_text(page, ".admin-libraries .item-name", "Photos").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let row = texts(page, ".admin-libraries tbody td").await;
+    assert_eq!(row[..4], ["Photos", "Alice (alice)", "2", "5.9 KiB"]);
+    screenshot(page, "admin-libraries").await;
+
+    row_menu(page, "Photos", "Transfer").await;
+    page.evaluate(
+        "{ const select = document.querySelector('.modal select[name=to]'); \
+           select.value = [...select.options].find(option => option.text === 'Bob (bob)').value; }",
+    )
+    .await
+    .expect("Bob is chosen");
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".admin-libraries td", "Bob (bob)").await;
+
+    row_menu(page, "Photos", "Delete").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".empty", "There are no libraries yet.").await;
+    harness.finish().await;
+}
+
 /// Sets the dialog's password fields in order (the dialogs read them on
 /// submit).
 async fn set_passwords(page: &Page, values: &[&str]) {

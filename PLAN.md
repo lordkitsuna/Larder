@@ -310,7 +310,7 @@ new and copied files, restores, uploads through links: the library
 owner's quota); a clear "quota exceeded" error (413 in the API); usage
 shown to the user ("X of Y used") in the user menu and settings.
 
-### 11.3 Admin: libraries and storage
+### 11.3 Admin: libraries and storage (done, D-049)
 All libraries with owner, size, encrypted and files count; transfer and
 delete; storage stats (stored bytes, logical bytes, dedup and compression
 savings, counts).

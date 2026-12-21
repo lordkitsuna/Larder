@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.name, l.encrypted,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      u.id AS owner_id, u.username, u.display_name, u.is_admin,\n                      f.files AS \"files!\", f.bytes AS \"bytes!\"\n               FROM libraries l\n               JOIN users u ON u.id = l.owner_id\n               CROSS JOIN LATERAL (\n                   SELECT count(*)::bigint AS files,\n                          coalesce(sum(v.size - CASE WHEN l.encrypted\n                              THEN $1 * (SELECT count(*) FROM file_version_chunks c\n                                         WHERE c.file_version_id = v.id)\n                              ELSE 0 END), 0)::bigint AS bytes\n                   FROM entries e JOIN file_versions v ON v.id = e.file_version_id\n                   WHERE e.library_id = l.id) f\n               WHERE l.deleted_at IS NULL\n               ORDER BY lower(l.name), l.name, u.username",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "encrypted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "updated_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "owner_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "is_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "8451bf63cba10ff8b192d7339f4010d46c87f995d1fc0744eab90dd48e845387"
+}

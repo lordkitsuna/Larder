@@ -1,14 +1,22 @@
-//! The admin area's users page (D-047): accounts, roles, quotas.
+//! The admin area (D-047, D-049): users (accounts, roles, quotas),
+//! libraries (transfer, delete) and storage.
 
 use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::admin_api::AdminCreateUser;
+use crate::admin_api::AdminDeleteLibrary;
 use crate::admin_api::AdminDeleteUser;
+use crate::admin_api::AdminLibraryInfo;
 use crate::admin_api::AdminResetPassword;
 use crate::admin_api::AdminSetQuota;
 use crate::admin_api::AdminSetRole;
+use crate::admin_api::AdminTransferLibrary;
 use crate::admin_api::AdminUserInfo;
+use crate::admin_api::StorageInfo;
+use crate::admin_api::UserChoice;
+use crate::admin_api::admin_libraries;
+use crate::admin_api::admin_storage;
 use crate::admin_api::admin_users;
 use crate::auth::error_message;
 use crate::format::format_size;
@@ -305,5 +313,263 @@ fn DeleteUserDialog(
                 <DialogButtons submit="Delete" on_cancel=on_close pending=action.pending()/>
             </ActionForm>
         </Modal>
+    }
+}
+
+/// An open dialog of the libraries page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LibraryDialog {
+    Transfer(AdminLibraryInfo),
+    Delete(AdminLibraryInfo),
+}
+
+/// Every library, with Transfer and Delete.
+#[component]
+pub fn AdminLibrariesPage() -> impl IntoView {
+    let transfer = ServerAction::<AdminTransferLibrary>::new();
+    let delete = ServerAction::<AdminDeleteLibrary>::new();
+    let libraries = Resource::new(
+        move || (transfer.version().get(), delete.version().get()),
+        |_| admin_libraries(),
+    );
+    let dialog = RwSignal::new(None::<LibraryDialog>);
+    Effect::new(move |_| {
+        if transfer.value().with(|value| matches!(value, Some(Ok(()))))
+            || delete.value().with(|value| matches!(value, Some(Ok(()))))
+        {
+            dialog.set(None);
+        }
+    });
+    let open = move |next: LibraryDialog| {
+        transfer.value().set(None);
+        delete.value().set(None);
+        dialog.set(Some(next));
+    };
+    view! {
+        <Title text="Libraries · Admin · Larder"/>
+        <div class="pane-title">
+            <h1>"All Libraries"</h1>
+        </div>
+        <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
+            {move || libraries.get().map(|result| match result {
+                Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                Ok(list) if list.libraries.is_empty() => {
+                    view! { <p class="empty">"There are no libraries yet."</p> }.into_any()
+                }
+                Ok(list) => {
+                    let now = list.now;
+                    let rows = list
+                        .libraries
+                        .into_iter()
+                        .map(|library| view! { <LibraryRow library now open/> })
+                        .collect_view();
+                    view! {
+                        <table class="item-table admin-libraries">
+                            <thead>
+                                <tr>
+                                    <th>"Name"</th>
+                                    <th>"Owner"</th>
+                                    <th>"Files"</th>
+                                    <th>"Size"</th>
+                                    <th class="time-cell">"Updated"</th>
+                                    <th class="actions-cell"></th>
+                                </tr>
+                            </thead>
+                            <tbody>{rows}</tbody>
+                        </table>
+                    }
+                    .into_any()
+                }
+            })}
+        </Transition>
+        {move || dialog.get().map(|current| {
+            let close = Callback::new(move |()| dialog.set(None));
+            match current {
+                LibraryDialog::Transfer(library) => {
+                    let users: Vec<UserChoice> = libraries
+                        .get_untracked()
+                        .and_then(Result::ok)
+                        .map(|list| list.users.into_iter().filter(|user| user.id != library.owner_id).collect())
+                        .unwrap_or_default();
+                    view! { <TransferLibraryDialog library users action=transfer on_close=close/> }.into_any()
+                }
+                LibraryDialog::Delete(library) => {
+                    view! { <DeleteLibraryDialog library action=delete on_close=close/> }.into_any()
+                }
+            }
+        })}
+    }
+}
+
+#[component]
+fn LibraryRow(
+    library: AdminLibraryInfo,
+    now: i64,
+    open: impl Fn(LibraryDialog) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let target = StoredValue::new(library.clone());
+    let menu = NodeRef::<leptos::html::Details>::new();
+    let close_menu = move || {
+        if let Some(menu) = menu.get() {
+            menu.set_open(false);
+        }
+    };
+    view! {
+        <tr>
+            <td>
+                <span class="item-name">{library.name.clone()}</span>
+                {library.encrypted.then(|| view! { <span class="tag">"Encrypted"</span> })}
+            </td>
+            <td>{library.owner.clone()}</td>
+            <td class="muted">{library.files}</td>
+            <td class="muted">{format_size(library.size)}</td>
+            <td class="time-cell" title=utc_date_time(library.updated_at)>{relative_time(now, library.updated_at)}</td>
+            <td class="actions-cell">
+                <details class="row-menu" node_ref=menu>
+                    <summary class="row-action" title="More">"More"</summary>
+                    <div class="menu" role="menu">
+                        <button type="button" class="menu-item" role="menuitem" on:click=move |_| {
+                            close_menu();
+                            open(LibraryDialog::Transfer(target.get_value()));
+                        }>"Transfer"</button>
+                        <button type="button" class="menu-item" role="menuitem" on:click=move |_| {
+                            close_menu();
+                            open(LibraryDialog::Delete(target.get_value()));
+                        }>"Delete"</button>
+                    </div>
+                </details>
+            </td>
+        </tr>
+    }
+}
+
+#[component]
+fn TransferLibraryDialog(
+    library: AdminLibraryInfo,
+    users: Vec<UserChoice>,
+    action: ServerAction<AdminTransferLibrary>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <Modal title=format!("Transfer {}", library.name) on_close>
+            <ActionForm action>
+                <input type="hidden" name="library_id" value=library.id.clone()/>
+                <label class="field">
+                    <span>"New owner"</span>
+                    <select name="to">
+                        {users
+                            .into_iter()
+                            .map(|user| view! { <option value=user.id.to_string()>{user.name}</option> })
+                            .collect_view()}
+                    </select>
+                </label>
+                <p class="muted">
+                    "Now owned by " {library.owner.clone()} ". They lose the library and the links they made to it; "
+                    "if the new owner has a library of this name, it gets \"(from …)\" added."
+                </p>
+                <ActionError value=action.value()/>
+                <DialogButtons submit="Transfer" on_cancel=on_close pending=action.pending()/>
+            </ActionForm>
+        </Modal>
+    }
+}
+
+#[component]
+fn DeleteLibraryDialog(
+    library: AdminLibraryInfo,
+    action: ServerAction<AdminDeleteLibrary>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <Modal title=format!("Delete {}", library.name) on_close>
+            <ActionForm action>
+                <input type="hidden" name="library_id" value=library.id.clone()/>
+                <p>
+                    "The library of " {library.owner.clone()} " goes, with "
+                    {format!("{} files ({})", library.files, format_size(library.size))}
+                    ", its history, shares and links. It is removed for good after 30 days."
+                </p>
+                <ActionError value=action.value()/>
+                <DialogButtons submit="Delete" on_cancel=on_close pending=action.pending()/>
+            </ActionForm>
+        </Modal>
+    }
+}
+
+/// Counts and bytes of what the store holds.
+#[component]
+pub fn AdminStoragePage() -> impl IntoView {
+    let stats = Resource::new(|| (), |()| admin_storage());
+    view! {
+        <Title text="Storage · Admin · Larder"/>
+        <div class="pane-title">
+            <h1>"Storage"</h1>
+        </div>
+        <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
+            {move || stats.get().map(|result| match result {
+                Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                Ok(stats) => view! { <StorageFigures stats/> }.into_any(),
+            })}
+        </Transition>
+    }
+}
+
+#[component]
+fn StorageFigures(stats: StorageInfo) -> impl IntoView {
+    let count = |number: i64, one: &str, many: &str| {
+        format!("{number} {}", if number == 1 { one } else { many })
+    };
+    // Unused chunks wait for maintenance, so the chunks can briefly hold
+    // more than the versions use.
+    let deduplicated = (stats.version_bytes - stats.chunk_bytes).max(0);
+    let compressed = (stats.chunk_bytes - stats.stored_bytes).max(0);
+    let figures = [
+        (
+            "On disk",
+            format_size(stats.stored_bytes),
+            count(stats.chunks, "chunk file", "chunk files"),
+        ),
+        (
+            "Current files",
+            format_size(stats.file_bytes),
+            format!(
+                "{} in {} of {}",
+                count(stats.files, "file", "files"),
+                count(stats.libraries, "library", "libraries"),
+                count(stats.users, "user", "users"),
+            ),
+        ),
+        (
+            "All versions kept",
+            format_size(stats.version_bytes),
+            format!(
+                "{}, history and trash included",
+                count(stats.versions, "version", "versions")
+            ),
+        ),
+        (
+            "Saved by deduplication",
+            format_size(deduplicated),
+            "Equal pieces of files stored once".to_owned(),
+        ),
+        (
+            "Saved by compression",
+            format_size(compressed),
+            "Chunks compressed on disk".to_owned(),
+        ),
+    ];
+    view! {
+        <dl class="storage-figures">
+            {figures
+                .into_iter()
+                .map(|(label, value, detail)| view! {
+                    <div class="storage-figure">
+                        <dt>{label}</dt>
+                        <dd class="storage-value">{value}</dd>
+                        <dd class="muted">{detail}</dd>
+                    </div>
+                })
+                .collect_view()}
+        </dl>
     }
 }

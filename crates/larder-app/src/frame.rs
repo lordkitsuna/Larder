@@ -45,6 +45,20 @@ pub fn Frame() -> impl IntoView {
                 <A href="/shared-with-all" attr:class="side-nav-item">"Shared with all"</A>
                 <A href="/groups" attr:class="side-nav-item">"Groups"</A>
                 <A href="/share-admin" attr:class="side-nav-item">"Share Admin"</A>
+                <Transition fallback=|| ()>
+                    {move || {
+                        user.get()
+                            .and_then(Result::ok)
+                            .flatten()
+                            .filter(|user| user.is_admin)
+                            .map(|_| view! {
+                                <h2 class="side-nav-heading">"Admin"</h2>
+                                <A href="/admin/users" attr:class="side-nav-item">"Users"</A>
+                                <A href="/admin/libraries" attr:class="side-nav-item">"Libraries"</A>
+                                <A href="/admin/storage" attr:class="side-nav-item">"Storage"</A>
+                            })
+                    }}
+                </Transition>
             </nav>
             <main class="main-pane">
                 <Outlet/>

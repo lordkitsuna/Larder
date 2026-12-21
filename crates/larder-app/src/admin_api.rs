@@ -178,3 +178,138 @@ pub async fn admin_delete_user(user_id: i64, heir: String) -> Result<(), ServerF
     .await
     .map_err(server::admin_error)
 }
+
+/// A live library as the admin pages show it (D-049).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminLibraryInfo {
+    pub id: String,
+    pub name: String,
+    pub owner_id: i64,
+    /// The owner as the page names them.
+    pub owner: String,
+    pub encrypted: bool,
+    pub files: i64,
+    pub size: i64,
+    /// Seconds since 1970.
+    pub updated_at: i64,
+}
+
+/// A user to give a library to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserChoice {
+    pub id: i64,
+    pub name: String,
+}
+
+/// Every live library, and the users that could own them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminLibraryList {
+    pub now: i64,
+    pub libraries: Vec<AdminLibraryInfo>,
+    pub users: Vec<UserChoice>,
+}
+
+/// What the store holds (D-049); see `larder_db::StorageStats`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageInfo {
+    pub users: i64,
+    pub libraries: i64,
+    pub files: i64,
+    pub file_bytes: i64,
+    pub versions: i64,
+    pub version_bytes: i64,
+    pub chunks: i64,
+    pub chunk_bytes: i64,
+    pub stored_bytes: i64,
+}
+
+/// How the admin pages name a user.
+#[cfg(feature = "ssr")]
+fn named(user: &larder_service::UserRecord) -> String {
+    if user.display_name.is_empty() {
+        user.username.to_string()
+    } else {
+        format!("{} ({})", user.display_name, user.username)
+    }
+}
+
+/// Every live library with owner, files and size.
+#[server(endpoint = "admin_libraries")]
+pub async fn admin_libraries() -> Result<AdminLibraryList, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let libraries = larder_service::admin_libraries(&services.database, &user)
+        .await
+        .map_err(server::admin_error)?;
+    let users = larder_service::admin_users(&services.database, &user)
+        .await
+        .map_err(server::admin_error)?;
+    Ok(AdminLibraryList {
+        now: crate::files_api::server::now(),
+        libraries: libraries
+            .into_iter()
+            .map(|library| AdminLibraryInfo {
+                id: library.id.to_string(),
+                name: library.name,
+                owner_id: library.owner.id.get(),
+                owner: named(&library.owner),
+                encrypted: library.encrypted,
+                files: library.files,
+                size: library.size,
+                updated_at: library.updated_at,
+            })
+            .collect(),
+        users: users
+            .iter()
+            .map(|user| UserChoice {
+                id: user.user.id.get(),
+                name: named(&user.user),
+            })
+            .collect(),
+    })
+}
+
+/// Gives a library to another user.
+#[server(endpoint = "admin_transfer_library")]
+pub async fn admin_transfer_library(library_id: String, to: i64) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = crate::files_api::server::library_id(&library_id)?;
+    larder_service::admin_transfer_library(
+        &services.database,
+        &user,
+        id,
+        larder_core::UserId::new(to),
+    )
+    .await
+    .map_err(server::admin_error)?;
+    Ok(())
+}
+
+/// Deletes a library as its owner would.
+#[server(endpoint = "admin_delete_library")]
+pub async fn admin_delete_library(library_id: String) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = crate::files_api::server::library_id(&library_id)?;
+    larder_service::admin_delete_library(&services.database, &user, id)
+        .await
+        .map_err(server::admin_error)
+}
+
+/// Counts and bytes of what the store holds.
+#[server(endpoint = "admin_storage")]
+pub async fn admin_storage() -> Result<StorageInfo, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let stats = larder_service::admin_storage(&services.database, &user)
+        .await
+        .map_err(server::admin_error)?;
+    Ok(StorageInfo {
+        users: stats.users,
+        libraries: stats.libraries,
+        files: stats.files,
+        file_bytes: stats.file_bytes,
+        versions: stats.versions,
+        version_bytes: stats.version_bytes,
+        chunks: stats.chunks,
+        chunk_bytes: stats.chunk_bytes,
+        stored_bytes: stats.stored_bytes,
+    })
+}

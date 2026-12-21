@@ -20,6 +20,43 @@ pub struct AdminUserRecord {
     pub quota: Option<i64>,
 }
 
+/// A live library as the admin pages list it (D-049).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminLibraryRecord {
+    pub id: LibraryId,
+    pub name: String,
+    pub owner: UserRecord,
+    pub encrypted: bool,
+    /// Current files.
+    pub files: i64,
+    /// Bytes of current files, at listed sizes.
+    pub size: i64,
+    /// Seconds since 1970.
+    pub updated_at: i64,
+}
+
+/// What the store holds, for the admin pages (D-049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StorageStats {
+    pub users: i64,
+    /// Live libraries.
+    pub libraries: i64,
+    /// Current files in live libraries; copies count each.
+    pub files: i64,
+    /// Bytes of those files.
+    pub file_bytes: i64,
+    /// File versions kept, history and trash included; each once.
+    pub versions: i64,
+    /// Bytes of those versions: what the store would hold without
+    /// deduplication.
+    pub version_bytes: i64,
+    pub chunks: i64,
+    /// Bytes of the chunks, each once, before compression.
+    pub chunk_bytes: i64,
+    /// Bytes of the chunk files.
+    pub stored_bytes: i64,
+}
+
 /// Bytes sealing adds to each chunk of an encrypted library: listings show
 /// sizes without it (D-042), and so does usage.
 const SEALING_OVERHEAD: i64 = 40;
@@ -107,6 +144,144 @@ impl Database {
         )
         .fetch_one(self.pool())
         .await?)
+    }
+
+    /// Every live library with owner, file count and size, by name.
+    pub async fn all_libraries(&self) -> Result<Vec<AdminLibraryRecord>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"SELECT l.id, l.name, l.encrypted,
+                      extract(epoch FROM l.updated_at)::bigint AS "updated_at!",
+                      u.id AS owner_id, u.username, u.display_name, u.is_admin,
+                      f.files AS "files!", f.bytes AS "bytes!"
+               FROM libraries l
+               JOIN users u ON u.id = l.owner_id
+               CROSS JOIN LATERAL (
+                   SELECT count(*)::bigint AS files,
+                          coalesce(sum(v.size - CASE WHEN l.encrypted
+                              THEN $1 * (SELECT count(*) FROM file_version_chunks c
+                                         WHERE c.file_version_id = v.id)
+                              ELSE 0 END), 0)::bigint AS bytes
+                   FROM entries e JOIN file_versions v ON v.id = e.file_version_id
+                   WHERE e.library_id = l.id) f
+               WHERE l.deleted_at IS NULL
+               ORDER BY lower(l.name), l.name, u.username"#,
+            SEALING_OVERHEAD,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| AdminLibraryRecord {
+                id: LibraryId::new(row.id),
+                name: row.name,
+                owner: user_record(row.owner_id, &row.username, row.display_name, row.is_admin),
+                encrypted: row.encrypted,
+                files: row.files,
+                size: row.bytes,
+                updated_at: row.updated_at,
+            })
+            .collect())
+    }
+
+    /// Gives the live library `id` to user `to`: its name if `to` already
+    /// has a library of that name becomes "Name (from <former owner>)";
+    /// `to`'s shares of it and the former owner's links to it go (links act
+    /// as their maker, who no longer has the library). Returns the name it
+    /// has now, or `None` if there is no such live library.
+    pub async fn transfer_library(
+        &self,
+        id: LibraryId,
+        to: UserId,
+    ) -> Result<Option<String>, DatabaseError> {
+        let mut transaction = self.pool().begin().await?;
+        let Some(library) = sqlx::query!(
+            "SELECT l.name, l.owner_id, u.username FROM libraries l
+             JOIN users u ON u.id = l.owner_id
+             WHERE l.id = $1 AND l.deleted_at IS NULL FOR UPDATE OF l",
+            id.get(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await?
+        else {
+            return Ok(None);
+        };
+        if library.owner_id == to.get() {
+            return Ok(Some(library.name));
+        }
+        let taken: std::collections::HashSet<String> = sqlx::query_scalar!(
+            "SELECT name FROM libraries WHERE owner_id = $1 AND deleted_at IS NULL",
+            to.get(),
+        )
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+        let name = free_library_name(&library.name, &library.username, &taken);
+        sqlx::query!(
+            "UPDATE libraries SET owner_id = $2, name = $3 WHERE id = $1",
+            id.get(),
+            to.get(),
+            name,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM library_shares WHERE library_id = $1 AND user_id = $2",
+            id.get(),
+            to.get(),
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM folder_shares WHERE library_id = $1 AND user_id = $2",
+            id.get(),
+            to.get(),
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM share_links WHERE library_id = $1 AND maker_id = $2",
+            id.get(),
+            library.owner_id,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(Some(name))
+    }
+
+    /// Counts and bytes of what the store holds.
+    pub async fn storage_stats(&self) -> Result<StorageStats, DatabaseError> {
+        let row = sqlx::query!(
+            r#"SELECT
+                 (SELECT count(*) FROM users) AS "users!",
+                 (SELECT count(*) FROM libraries WHERE deleted_at IS NULL) AS "libraries!",
+                 f.files AS "files!", f.bytes AS "file_bytes!",
+                 v.versions AS "versions!", v.bytes AS "version_bytes!",
+                 c.chunks AS "chunks!", c.bytes AS "chunk_bytes!", c.stored AS "stored_bytes!"
+               FROM (SELECT count(*) AS files, coalesce(sum(fv.size), 0)::bigint AS bytes
+                     FROM entries e
+                     JOIN libraries l ON l.id = e.library_id AND l.deleted_at IS NULL
+                     JOIN file_versions fv ON fv.id = e.file_version_id) f,
+                    (SELECT count(*) AS versions, coalesce(sum(size), 0)::bigint AS bytes
+                     FROM file_versions) v,
+                    (SELECT count(*) AS chunks, coalesce(sum(size), 0)::bigint AS bytes,
+                            coalesce(sum(coalesce(stored_size, size)), 0)::bigint AS stored
+                     FROM chunks) c"#
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(StorageStats {
+            users: row.users,
+            libraries: row.libraries,
+            files: row.files,
+            file_bytes: row.file_bytes,
+            versions: row.versions,
+            version_bytes: row.version_bytes,
+            chunks: row.chunks,
+            chunk_bytes: row.chunk_bytes,
+            stored_bytes: row.stored_bytes,
+        })
     }
 
     /// Sets a user's quota; whether the user exists.

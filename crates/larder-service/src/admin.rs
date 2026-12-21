@@ -25,6 +25,8 @@ pub enum AdminError {
     SameHeir,
     #[error("a quota can't be negative")]
     BadQuota,
+    #[error("there is no such library")]
+    NoLibrary,
     #[error(transparent)]
     Auth(#[from] AuthError),
     #[error(transparent)]
@@ -184,4 +186,57 @@ pub async fn admin_delete_user(
     } else {
         Err(AdminError::LastAdmin)
     }
+}
+
+/// Every live library with owner, file count and size (D-049).
+pub async fn admin_libraries(
+    database: &Database,
+    admin: &UserRecord,
+) -> Result<Vec<larder_db::AdminLibraryRecord>, AdminError> {
+    require_admin(admin)?;
+    Ok(database.all_libraries().await?)
+}
+
+/// Gives library `id` to user `to`. Returns the name it has now (renamed
+/// if `to` has one of that name).
+pub async fn admin_transfer_library(
+    database: &Database,
+    admin: &UserRecord,
+    id: larder_core::LibraryId,
+    to: UserId,
+) -> Result<String, AdminError> {
+    require_admin(admin)?;
+    if database.user_by_id(to).await?.is_none() {
+        return Err(AdminError::NotFound);
+    }
+    database
+        .transfer_library(id, to)
+        .await?
+        .ok_or(AdminError::NoLibrary)
+}
+
+/// Deletes library `id` as its owner would: it disappears at once and is
+/// purged after the trash period.
+pub async fn admin_delete_library(
+    database: &Database,
+    admin: &UserRecord,
+    id: larder_core::LibraryId,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    database
+        .delete_library(id)
+        .await
+        .map_err(|error| match error {
+            larder_db::LibraryError::Database(error) => AdminError::Database(error),
+            _ => AdminError::NoLibrary,
+        })
+}
+
+/// Counts and bytes of what the store holds (D-049).
+pub async fn admin_storage(
+    database: &Database,
+    admin: &UserRecord,
+) -> Result<larder_db::StorageStats, AdminError> {
+    require_admin(admin)?;
+    Ok(database.storage_stats().await?)
 }

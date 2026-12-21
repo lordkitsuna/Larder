@@ -1466,3 +1466,44 @@ tr.checked {
     display: none;
   }
 }
+
+/* Admin area (D-047, D-049). */
+.side-nav-heading ~ .side-nav-heading {
+  margin-top: 24px;
+}
+
+.tag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.storage-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.storage-figure {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.storage-figure dt {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.storage-figure dd {
+  margin: 4px 0 0;
+}
+
+.storage-value {
+  font-size: 22px;
+  font-weight: 500;
+}

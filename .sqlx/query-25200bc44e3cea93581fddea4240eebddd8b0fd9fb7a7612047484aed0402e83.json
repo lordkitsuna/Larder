@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                 (SELECT count(*) FROM users) AS \"users!\",\n                 (SELECT count(*) FROM libraries WHERE deleted_at IS NULL) AS \"libraries!\",\n                 f.files AS \"files!\", f.bytes AS \"file_bytes!\",\n                 v.versions AS \"versions!\", v.bytes AS \"version_bytes!\",\n                 c.chunks AS \"chunks!\", c.bytes AS \"chunk_bytes!\", c.stored AS \"stored_bytes!\"\n               FROM (SELECT count(*) AS files, coalesce(sum(fv.size), 0)::bigint AS bytes\n                     FROM entries e\n                     JOIN libraries l ON l.id = e.library_id AND l.deleted_at IS NULL\n                     JOIN file_versions fv ON fv.id = e.file_version_id) f,\n                    (SELECT count(*) AS versions, coalesce(sum(size), 0)::bigint AS bytes\n                     FROM file_versions) v,\n                    (SELECT count(*) AS chunks, coalesce(sum(size), 0)::bigint AS bytes,\n                            coalesce(sum(coalesce(stored_size, size)), 0)::bigint AS stored\n                     FROM chunks) c",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "users!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "libraries!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "file_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "versions!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "version_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "chunks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "chunk_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "stored_bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "25200bc44e3cea93581fddea4240eebddd8b0fd9fb7a7612047484aed0402e83"
+}

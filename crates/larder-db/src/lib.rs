@@ -20,7 +20,9 @@ mod trash;
 mod tree;
 mod users;
 
+pub use admin::AdminLibraryRecord;
 pub use admin::AdminUserRecord;
+pub use admin::StorageStats;
 pub use database::Database;
 pub use database::DatabaseError;
 pub use database::MIGRATOR;

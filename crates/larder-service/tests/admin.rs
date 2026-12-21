@@ -303,3 +303,121 @@ async fn quotas_limit_what_owners_store(pool: PgPool) {
         .await
         .expect("restored below the quota");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn admins_manage_libraries(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("libraries");
+    let alice = user(&database, "alice", Role::Admin).await;
+    let bob = user(&database, "bob", Role::Member).await;
+    let carol = user(&database, "carol", Role::Member).await;
+    let path = |text: &str| -> larder_core::EntryPath { text.parse().expect("valid") };
+    let id = larder_service::create_library(&database, &bob, "Files")
+        .await
+        .expect("made")
+        .id;
+    larder_service::create_library(&database, &carol, "Files")
+        .await
+        .expect("made");
+    upload(&database, &store, &bob, id, "/a.bin", &[1; 600]).await;
+    upload(&database, &store, &bob, id, "/b.bin", &[1; 600]).await;
+    upload(&database, &store, &bob, id, "/a.bin", &[2; 100]).await;
+    larder_service::share_library(&database, &bob, id, "carol", Permission::ReadWrite)
+        .await
+        .expect("shared");
+    let link = larder_service::create_download_link(
+        &database,
+        &bob,
+        id,
+        &path("/b.bin"),
+        larder_service::LinkOptions {
+            password: None,
+            expire_days: None,
+        },
+    )
+    .await
+    .expect("made");
+
+    // Members see nothing of it.
+    assert!(matches!(
+        larder_service::admin_libraries(&database, &bob).await,
+        Err(AdminError::NotAdmin)
+    ));
+    assert!(matches!(
+        larder_service::admin_storage(&database, &carol).await,
+        Err(AdminError::NotAdmin)
+    ));
+
+    let libraries = larder_service::admin_libraries(&database, &alice)
+        .await
+        .expect("listed");
+    let listed: Vec<(&str, &str, i64, i64)> = libraries
+        .iter()
+        .map(|library| {
+            (
+                library.name.as_str(),
+                library.owner.username.as_str(),
+                library.files,
+                library.size,
+            )
+        })
+        .collect();
+    assert_eq!(listed, [("Files", "bob", 2, 700), ("Files", "carol", 0, 0)]);
+
+    // Three versions (b.bin, and a.bin's two) of 1300 bytes in all; the two
+    // equal ones share a chunk, so the chunks hold 700.
+    let stats = larder_service::admin_storage(&database, &alice)
+        .await
+        .expect("read");
+    assert_eq!(
+        (stats.users, stats.libraries, stats.files, stats.file_bytes),
+        (3, 2, 2, 700)
+    );
+    assert_eq!((stats.versions, stats.version_bytes), (3, 1300));
+    assert_eq!((stats.chunks, stats.chunk_bytes), (2, 700));
+    assert!(stats.stored_bytes > 0);
+
+    // Carol gets Bob's library: renamed beside hers, her share and Bob's link gone.
+    assert!(matches!(
+        larder_service::admin_transfer_library(&database, &alice, id, larder_core::UserId::new(-1))
+            .await,
+        Err(AdminError::NotFound)
+    ));
+    let name = larder_service::admin_transfer_library(&database, &alice, id, carol.id)
+        .await
+        .expect("transferred");
+    assert_eq!(name, "Files (from bob)");
+    let carols: Vec<String> = larder_service::list_libraries(&database, &carol)
+        .await
+        .expect("listed")
+        .into_iter()
+        .map(|library| library.name.to_string())
+        .collect();
+    assert_eq!(carols, ["Files", "Files (from bob)"]);
+    assert!(
+        larder_service::list_libraries(&database, &bob)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+    assert!(
+        larder_service::open_link(&database, &link.token)
+            .await
+            .is_err()
+    );
+
+    larder_service::admin_delete_library(&database, &alice, id)
+        .await
+        .expect("deleted");
+    assert!(matches!(
+        larder_service::admin_delete_library(&database, &alice, id).await,
+        Err(AdminError::NoLibrary)
+    ));
+    assert_eq!(
+        larder_service::admin_libraries(&database, &alice)
+            .await
+            .expect("listed")
+            .len(),
+        1
+    );
+}
