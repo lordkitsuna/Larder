@@ -207,3 +207,99 @@ async fn admins_manage_users(pool: PgPool) {
         Err(AdminError::Yourself)
     ));
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn quotas_limit_what_owners_store(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("quotas");
+    let alice = user(&database, "alice", Role::Admin).await;
+    let bob = user(&database, "bob", Role::Member).await;
+    let carol = user(&database, "carol", Role::Member).await;
+    let id = larder_service::create_library(&database, &bob, "Files")
+        .await
+        .expect("made")
+        .id;
+    larder_service::share_library(&database, &bob, id, "carol", Permission::ReadWrite)
+        .await
+        .expect("shared");
+    let path = |text: &str| -> larder_core::EntryPath { text.parse().expect("valid") };
+    let quota_full = |result: Result<_, larder_service::FilesError>| {
+        matches!(result, Err(larder_service::FilesError::QuotaExceeded))
+    };
+
+    // Without a quota nothing is refused, and nothing is shown.
+    upload(&database, &store, &bob, id, "/a.bin", &[1; 600]).await;
+    assert_eq!(
+        larder_service::my_space(&database, &bob)
+            .await
+            .expect("read"),
+        None
+    );
+
+    larder_service::admin_set_quota(&database, &alice, bob.id, Some(1000))
+        .await
+        .expect("set");
+    assert_eq!(
+        larder_service::my_space(&database, &bob)
+            .await
+            .expect("read"),
+        Some((600, 1000))
+    );
+    let over = larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &bob,
+        id,
+        &path("/b.bin"),
+        futures::stream::iter(vec![Ok::<_, String>(vec![2; 600])]),
+    )
+    .await;
+    assert!(quota_full(over.map(|_| ())), "600 + 600 is past 1000");
+    // A new version counts what it adds: 900 replaces 600.
+    upload(&database, &store, &bob, id, "/a.bin", &[3; 900]).await;
+    assert!(quota_full(
+        larder_service::copy_path(&database, &bob, id, &path("/a.bin"), &path("/"))
+            .await
+            .map(|_| ())
+    ));
+    // Carol's uploads to Bob's library count against Bob's quota.
+    let carols = larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &carol,
+        id,
+        &path("/c.bin"),
+        futures::stream::iter(vec![Ok::<_, String>(vec![4; 200])]),
+    )
+    .await;
+    assert!(quota_full(carols.map(|_| ())));
+
+    // Restores are refused while the quota is used up, allowed below it.
+    larder_service::admin_set_quota(&database, &alice, bob.id, Some(900))
+        .await
+        .expect("set");
+    larder_service::create_folder(&database, &bob, id, &path("/Old"))
+        .await
+        .expect("made");
+    larder_service::delete_path(&database, &bob, id, &path("/Old"))
+        .await
+        .expect("deleted");
+    let trashed = larder_service::list_trash(&database, &bob, id)
+        .await
+        .expect("listed");
+    let old = trashed
+        .iter()
+        .find(|item| item.name == "Old")
+        .expect("in the trash");
+    assert!(quota_full(
+        larder_service::restore_from_trash(&database, &bob, id, old.node_id, old.deleted_seq)
+            .await
+            .map(|_| ())
+    ));
+    larder_service::admin_set_quota(&database, &alice, bob.id, Some(1000))
+        .await
+        .expect("set");
+    larder_service::restore_from_trash(&database, &bob, id, old.node_id, old.deleted_seq)
+        .await
+        .expect("restored below the quota");
+}

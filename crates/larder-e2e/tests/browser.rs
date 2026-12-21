@@ -2507,6 +2507,57 @@ async fn administer_users() {
     wait_until(page, "document.querySelector('.modal') === null").await;
     let names = texts(page, ".admin-users .item-name").await;
     assert_eq!(names, ["Alice (alice)", "Root (root)"]);
+
+    // A quota for Alice: shown in her menu, and enforced on upload.
+    row_menu(page, "Alice (alice)", "Set quota").await;
+    type_into(page, ".modal input[name=quota]", "1 KiB").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".admin-users td", "0 B of 1.0 KiB").await;
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    open_user_menu(page).await;
+    wait_for_text(page, ".user-menu .space-used", "0 B of 1.0 KiB used").await;
+    click(page, ".user-menu summary").await;
+    wait_until(page, "!document.querySelector('.user-menu').open").await;
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File([pattern(1, 2000)], 'big.bin')])",
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(
+        page,
+        ".upload-list .form-error",
+        "The library owner's storage quota is used up.",
+    )
+    .await;
+    screenshot(page, "quota-exceeded").await;
+    // The refused commit answered 413, which the browser logs: expected.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let unexpected: Vec<String> = drain(&mut harness.problems)
+        .into_iter()
+        .filter(|problem| !(problem.contains("413") && problem.contains("/files")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
     harness.finish().await;
 }
 
@@ -2682,8 +2733,16 @@ async fn screenshot(page: &Page, name: &str) {
 
 /// Opens the top bar's user menu.
 async fn open_user_menu(page: &Page) {
-    click(page, ".user-menu summary").await;
-    wait_until(page, "document.querySelector('.user-menu').open").await;
+    // The header remounts when the signed-in user is fetched again, which
+    // can replace the summary between finding and clicking it: find and
+    // click in one step, until the menu is open.
+    wait_until(
+        page,
+        "(() => { const menu = document.querySelector('.user-menu'); \
+           if (menu && !menu.open) menu.querySelector('summary').click(); \
+           return menu !== null && menu.open; })()",
+    )
+    .await;
 }
 
 /// Logs out through the user menu and waits for the login page.

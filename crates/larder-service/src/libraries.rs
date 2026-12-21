@@ -67,6 +67,8 @@ pub enum FilesError {
     ShareWithOwner,
     #[error("history must be kept for at least 30 days")]
     HistoryTooShort,
+    #[error("the library owner's storage quota is used up")]
+    QuotaExceeded,
     #[error("reading the upload failed: {0}")]
     Body(String),
     #[error("storing the data failed: {0}")]
@@ -363,6 +365,8 @@ pub async fn copy_path(
 ) -> Result<EntryName, FilesError> {
     let (scope, entry, _) = entry_and_parent(database, user, id, path).await?;
     let target = folder_node(database, &scope, target).await?;
+    let adding = crate::quota::subtree_size(database, &scope.library, &[entry]).await?;
+    crate::quota::ensure_room(database, &scope.library, adding).await?;
     let (name, _) = database
         .copy_entry(scope.id(), entry, target, user.id)
         .await?;
@@ -398,6 +402,8 @@ pub async fn copy_paths(
 ) -> Result<Vec<EntryName>, FilesError> {
     let (scope, nodes) = children_named(database, user, id, folder, names).await?;
     let target = folder_node(database, &scope, target).await?;
+    let adding = crate::quota::subtree_size(database, &scope.library, &nodes).await?;
+    crate::quota::ensure_room(database, &scope.library, adding).await?;
     let (names, _) = database
         .copy_entries(scope.id(), &nodes, target, user.id)
         .await?;
@@ -584,6 +590,7 @@ pub async fn restore_from_trash(
 ) -> Result<EntryPath, FilesError> {
     let scope = writable(database, user, id).await?;
     scope.whole()?;
+    crate::quota::ensure_not_full(database, &scope.library).await?;
     let id = scope.id();
     let (folder, name) = database
         .restore_from_trash(id, node, deleted_seq, user.id)
@@ -670,6 +677,7 @@ pub async fn restore_from_snapshot(
     }
     let scope = writable(database, user, id).await?;
     scope.whole()?;
+    crate::quota::ensure_not_full(database, &scope.library).await?;
     let id = scope.id();
     snapshot_kept(database, id, seq).await?;
     let entry = database
@@ -690,7 +698,9 @@ pub async fn restore_library(
     id: LibraryId,
     seq: i64,
 ) -> Result<bool, FilesError> {
-    let id = owned(database, user, id).await?.id;
+    let library = owned(database, user, id).await?;
+    crate::quota::ensure_not_full(database, &library).await?;
+    let id = library.id;
     snapshot_kept(database, id, seq).await?;
     Ok(database.restore_library(id, seq, user.id).await?)
 }
@@ -763,6 +773,7 @@ pub async fn restore_file_version(
     file_version_id: i64,
 ) -> Result<(), FilesError> {
     let (scope, node) = live_file(database, user, id, path, Access::ReadWrite).await?;
+    crate::quota::ensure_not_full(database, &scope.library).await?;
     Ok(database
         .restore_version(scope.id(), node, file_version_id, user.id)
         .await?)

@@ -110,7 +110,7 @@ impl From<FilesError> for ApiError {
             FilesError::IntoItself | FilesError::HistoryTooShort | FilesError::BadLibraryKey => {
                 StatusCode::BAD_REQUEST
             }
-            FilesError::ChunkSize => StatusCode::PAYLOAD_TOO_LARGE,
+            FilesError::ChunkSize | FilesError::QuotaExceeded => StatusCode::PAYLOAD_TOO_LARGE,
             FilesError::ChunkMismatch => StatusCode::UNPROCESSABLE_ENTITY,
             FilesError::NotAFolder
             | FilesError::InvalidName(_)

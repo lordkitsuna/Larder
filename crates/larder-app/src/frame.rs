@@ -73,6 +73,11 @@ fn UserMenu(user: UserInfo) -> impl IntoView {
                 <div class="menu-header">
                     <strong>{shown_name}</strong>
                     <span class="muted">{user.username}</span>
+                    {user.space.map(|(usage, quota)| view! {
+                        <span class="muted space-used">
+                            {format!("{} of {} used", crate::format::format_size(usage), crate::format::format_size(quota))}
+                        </span>
+                    })}
                 </div>
                 <a class="menu-item" role="menuitem" href="/settings" on:click=close>"Settings"</a>
                 {user.is_admin.then(|| view! {

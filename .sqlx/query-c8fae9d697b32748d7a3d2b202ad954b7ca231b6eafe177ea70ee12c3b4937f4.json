@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(sum(c.size), 0)::bigint AS \"bytes!\"\n               FROM unnest($1::bytea[]) AS u(id) JOIN chunks c ON c.id = u.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "ByteaArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c8fae9d697b32748d7a3d2b202ad954b7ca231b6eafe177ea70ee12c3b4937f4"
+}

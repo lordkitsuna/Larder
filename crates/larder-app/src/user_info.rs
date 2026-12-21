@@ -9,6 +9,8 @@ pub struct UserInfo {
     pub username: String,
     pub display_name: String,
     pub is_admin: bool,
+    /// `(usage, quota)` in bytes, for users with a quota (D-048).
+    pub space: Option<(i64, i64)>,
 }
 
 impl UserInfo {

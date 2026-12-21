@@ -304,7 +304,7 @@ role, quota and usage; create users, reset passwords, change roles, set
 quotas, delete users (transfer or delete their libraries). The last admin
 can't be removed or demoted.
 
-### 11.2 Quotas
+### 11.2 Quotas (done, D-048)
 Usage computed per owner; enforced where content is added (chunk commits,
 new and copied files, restores, uploads through links: the library
 owner's quota); a clear "quota exceeded" error (413 in the API); usage

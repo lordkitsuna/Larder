@@ -1190,3 +1190,21 @@ Refines D-007's two columns per entry.
   user's links go (links act as their maker, D-035), as do their shares
   and memberships (cascades); authorship in history becomes empty.
 
+## D-048 Enforcing quotas (2026-12-20)
+- A user's quota (D-047) bounds the current files of the libraries they
+  own, at listed sizes. Whoever writes (a share member, a link upload),
+  the library owner's quota counts.
+- Checked before the change, in the service: a commit adds the new
+  version's listed size less the version it replaces (chunk sizes from
+  the `chunks` table, less 40 bytes each in encrypted libraries); a copy
+  adds the listed size of the copied subtrees. A restore's size is not
+  known beforehand, so restores (trash, snapshot, library, file version)
+  are refused only while the owner is at or past the quota, and may go
+  past it. Checks are not serialised: changes made at the same moment can
+  together go a little past the quota. Deleting frees room at once
+  (trash doesn't count).
+- `FilesError::QuotaExceeded`, 413 in the API; the upload panel shows the
+  message.
+- Users with a quota see "X of Y used" in the user menu; usage is
+  computed only for them.
+

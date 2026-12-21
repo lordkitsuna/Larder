@@ -142,11 +142,19 @@ pub async fn current_user() -> Result<Option<UserInfo>, ServerFnError> {
     let user = parts
         .extensions
         .get::<CurrentUser>()
-        .and_then(|CurrentUser(user)| user.as_ref());
-    Ok(user.map(|user| UserInfo {
+        .and_then(|CurrentUser(user)| user.clone());
+    let Some(user) = user else {
+        return Ok(None);
+    };
+    let services = expect_context::<larder_service::Services>();
+    let space = larder_service::my_space(&services.database, &user)
+        .await
+        .map_err(crate::files_api::server::files_error)?;
+    Ok(Some(UserInfo {
         username: user.username.to_string(),
         display_name: user.display_name.clone(),
         is_admin: user.role.is_admin(),
+        space,
     }))
 }
 

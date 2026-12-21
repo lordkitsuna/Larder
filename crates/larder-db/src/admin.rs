@@ -68,6 +68,47 @@ impl Database {
             .collect())
     }
 
+    /// A user's quota in bytes, if they have one.
+    pub async fn quota_of(&self, id: UserId) -> Result<Option<i64>, DatabaseError> {
+        Ok(
+            sqlx::query_scalar!("SELECT quota_bytes FROM users WHERE id = $1", id.get())
+                .fetch_optional(self.pool())
+                .await?
+                .flatten(),
+        )
+    }
+
+    /// [`Database::usage_by_owner`] for one owner.
+    pub async fn usage_of(&self, owner: UserId) -> Result<i64, DatabaseError> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT coalesce(sum(v.size - CASE WHEN l.encrypted
+                          THEN $2 * (SELECT count(*) FROM file_version_chunks c
+                                     WHERE c.file_version_id = v.id)
+                          ELSE 0 END), 0)::bigint AS "bytes!"
+               FROM libraries l
+               JOIN entries e ON e.library_id = l.id
+               JOIN file_versions v ON v.id = e.file_version_id
+               WHERE l.owner_id = $1 AND l.deleted_at IS NULL"#,
+            owner.get(),
+            SEALING_OVERHEAD,
+        )
+        .fetch_one(self.pool())
+        .await?)
+    }
+
+    /// Stored bytes of the chunks `ids`, each counted as often as it is
+    /// listed; unknown chunks count nothing.
+    pub async fn chunks_size(&self, ids: &[[u8; 32]]) -> Result<i64, DatabaseError> {
+        let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
+        Ok(sqlx::query_scalar!(
+            r#"SELECT coalesce(sum(c.size), 0)::bigint AS "bytes!"
+               FROM unnest($1::bytea[]) AS u(id) JOIN chunks c ON c.id = u.id"#,
+            &ids,
+        )
+        .fetch_one(self.pool())
+        .await?)
+    }
+
     /// Sets a user's quota; whether the user exists.
     pub async fn set_quota(&self, id: UserId, quota: Option<i64>) -> Result<bool, DatabaseError> {
         let result = sqlx::query!(

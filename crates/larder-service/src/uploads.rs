@@ -164,6 +164,29 @@ pub(crate) async fn commit_file_as(
         content_hash: content_hash(chunks),
         chunk_ids: chunks.iter().map(|id| *id.as_bytes()).collect(),
     };
+    // The owner's quota: the new size, less the version it replaces (D-048).
+    let chunk_count = i64::try_from(chunks.len()).unwrap_or(i64::MAX);
+    let mut adding = crate::quota::listed_size(
+        &scope.library,
+        database.chunks_size(&version.chunk_ids).await?,
+        chunk_count,
+    );
+    if save_as == SaveAs::NewVersion
+        && let Some(old) = database
+            .resolve_path(library_id, scope.real(path)?.names())
+            .await?
+        && let Some(old_version) = old.file_version_id
+    {
+        let old_chunks = database
+            .chunk_counts(&[old_version])
+            .await?
+            .get(&old_version)
+            .copied()
+            .unwrap_or_default();
+        adding -=
+            crate::quota::listed_size(&scope.library, old.size.unwrap_or_default(), old_chunks);
+    }
+    crate::quota::ensure_room(database, &scope.library, adding).await?;
     Ok(database
         .commit_file(library_id, parent.node_id, name, &version, user.id, save_as)
         .await?)

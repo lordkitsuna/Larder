@@ -745,3 +745,18 @@ Tests:
   area for members; add a user, a refused and a set quota, a role, a
   password reset, and deleting users both ways.
 
+## 11.2 Quotas (2026-12-20)
+larder-db `quota_of`, `usage_of`, `chunks_size`; service `quota.rs`
+(`listed_size`, `ensure_room`, `ensure_not_full`, `subtree_size`,
+`my_space`); checks in `commit_file_as` (so uploads, link uploads and
+sealed commits), `copy_path`, `copy_paths` and the four restores;
+`FilesError::QuotaExceeded` (413); `UserInfo.space` and "X of Y used" in
+the user menu. The e2e `open_user_menu` now finds and clicks in one step
+(the header can remount between the two).
+
+Tests: service (DB) `quotas_limit_what_owners_store` (no quota, refused
+upload, new version counting the difference, refused copy, a member's
+upload counting against the owner, restores refused when full and
+allowed below); e2e `administer_users` extended (quota in the menu, a
+refused upload).
+
