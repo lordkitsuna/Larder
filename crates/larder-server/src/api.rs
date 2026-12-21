@@ -72,7 +72,7 @@ pub fn routes() -> Router<AppState> {
             "/links/{token}/upload",
             put(link_upload).layer(DefaultBodyLimit::disable()),
         )
-        // Streamed without a size limit (quotas come in phase 11).
+        // Streamed without a size limit; the owner's quota stops it (D-053).
         .route(
             "/libraries/{library}/upload",
             put(upload_stream).layer(DefaultBodyLimit::disable()),

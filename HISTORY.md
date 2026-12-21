@@ -808,3 +808,13 @@ Tests: service (DB) `commits_made_together_are_committed_together` (41
 concurrent commits: fewer changes, a failing one alone refused, two
 versions of one file in two changes).
 
+## 12.2 Security review (2026-12-21)
+larder-server `security_headers.rs` (a layer over every route);
+`origin_check::redacted`; service `quota::room` and the check in
+`upload_stream_as`; cargo-audit installed in `~/.cargo/bin`. Findings and
+what was accepted in D-053.
+
+Tests: router `responses_carry_security_headers`; origin_check
+`link_tokens_stay_out_of_logs`; service (DB) `quotas_limit_what_owners_store`
+extended (a streamed upload past the quota stops after one piece).
+

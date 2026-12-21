@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use futures::StreamExt;
 use larder_core::Permission;
 use larder_core::Role;
 use larder_db::Database;
@@ -273,6 +274,29 @@ async fn quotas_limit_what_owners_store(pool: PgPool) {
     )
     .await;
     assert!(quota_full(carols.map(|_| ())));
+
+    // A streamed upload past the quota stops at the first piece past it,
+    // without reading the rest of the body.
+    let read = std::sync::atomic::AtomicUsize::new(0);
+    let pieces = futures::stream::iter((0..64).map(|_| Ok::<_, String>(vec![5; 64 * 1024])))
+        .inspect(|_| {
+            read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+    let stopped = larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &bob,
+        id,
+        &path("/huge.bin"),
+        pieces,
+    )
+    .await;
+    assert!(quota_full(stopped.map(|_| ())), "4 MiB is past the quota");
+    assert_eq!(
+        read.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "one piece was read"
+    );
 
     // Restores are refused while the quota is used up, allowed below it.
     larder_service::admin_set_quota(&database, &alice, bob.id, Some(900))

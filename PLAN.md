@@ -336,7 +336,7 @@ commit route, used by the upload worker for files that finish together),
 so small files aren't limited by one serial commit each (D-051). Measure
 again.
 
-### 12.2 Security review
+### 12.2 Security review (done, D-053)
 Go through authentication, sessions and CSRF, authorization of every route
 and server function (admin, shares, links, encrypted libraries), path and
 name handling, upload limits and quotas, response headers (CSP, frame,

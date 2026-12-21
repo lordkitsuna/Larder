@@ -20,6 +20,7 @@ use crate::assets::OUTPUT_NAME;
 use crate::config::Config;
 use crate::health;
 use crate::origin_check;
+use crate::security_headers;
 use crate::session;
 
 /// Builds the application router for `config`, using `services`.
@@ -60,5 +61,6 @@ pub fn router(config: &Config, services: Services) -> Router {
             state.clone(),
             origin_check::check_origin,
         ))
+        .layer(middleware::from_fn(security_headers::add_security_headers))
         .with_state(state)
 }

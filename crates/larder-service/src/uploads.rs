@@ -253,6 +253,21 @@ where
     // chunks from the browser only (D-041).
     scope.plain()?;
     let real_id = scope.id();
+    // The owner's quota, checked as the body arrives: an upload past it
+    // stops at once rather than filling the disk first (D-053). The commit
+    // checks again, exactly.
+    let replaced = if save_as == SaveAs::NewVersion {
+        database
+            .resolve_path(real_id, scope.real(path)?.names())
+            .await?
+            .filter(|entry| !entry.is_folder)
+            .and_then(|entry| entry.size)
+            .unwrap_or_default()
+    } else {
+        0
+    };
+    let room = crate::quota::room(database, &scope.library, replaced).await?;
+    let mut received: i64 = 0;
     let mut chunker = Chunker::new(ChunkParams::default());
     let mut ids = Vec::new();
     let mut ready: Vec<(ChunkId, Vec<u8>)> = Vec::new();
@@ -264,6 +279,11 @@ where
         match body.next().await {
             Some(piece) => {
                 let piece = piece.map_err(|error| FilesError::Body(error.to_string()))?;
+                received = received
+                    .saturating_add(i64::try_from(piece.as_ref().len()).unwrap_or(i64::MAX));
+                if room.is_some_and(|room| received > room) {
+                    return Err(FilesError::QuotaExceeded);
+                }
                 let Ok(()) = chunker.push(piece.as_ref(), collect_into(&mut ready));
             }
             None => {

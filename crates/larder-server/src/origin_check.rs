@@ -28,11 +28,25 @@ pub async fn check_origin(State(state): State<AppState>, request: Request, next:
         tracing::warn!(
             "rejected cross-origin {} {} from {:?}",
             request.method(),
-            request.uri().path(),
+            redacted(request.uri().path()),
             request.headers().get(header::ORIGIN)
         );
         (StatusCode::FORBIDDEN, "cross-origin request rejected").into_response()
     }
+}
+
+/// `path` with share-link tokens left out: a token is the link's
+/// permission, so logs must not hold it (D-053).
+fn redacted(path: &str) -> String {
+    let mut after_links = false;
+    path.split('/')
+        .map(|segment| {
+            let shown = if after_links { "…" } else { segment };
+            after_links = segment == "links";
+            shown
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn is_same_origin(headers: &HeaderMap, public_origin: Option<&str>) -> bool {
@@ -61,6 +75,15 @@ mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn link_tokens_stay_out_of_logs() {
+        assert_eq!(
+            redacted("/api/v1/links/0123abcd/upload"),
+            "/api/v1/links/…/upload"
+        );
+        assert_eq!(redacted("/api/login"), "/api/login");
+    }
 
     fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut map = HeaderMap::new();

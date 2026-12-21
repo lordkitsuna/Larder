@@ -50,6 +50,22 @@ pub(crate) async fn ensure_room(
     Ok(())
 }
 
+/// Bytes `library`'s owner may still add, if they have a quota: the quota
+/// less their usage, plus `freed` (what the change replaces). Streamed
+/// uploads stop once past it, before storing the rest (D-053).
+pub(crate) async fn room(
+    database: &Database,
+    library: &LibraryRecord,
+    freed: i64,
+) -> Result<Option<i64>, FilesError> {
+    let Some(quota) = database.quota_of(library.owner_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        quota - database.usage_of(library.owner_id).await? + freed,
+    ))
+}
+
 /// Refuses restores while `library`'s owner is at or past their quota: a
 /// restore's size isn't known beforehand, so one may go past it.
 pub(crate) async fn ensure_not_full(

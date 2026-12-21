@@ -72,6 +72,8 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   change that affects pages; don't ask the owner to check what headless Chromium
   can check. Add `LARDER_E2E_SCREENSHOTS=<dir>` (e.g. the session scratchpad) to
   save PNGs of each page and look at them after a styling change.
+- Known advisories: `~/.cargo/bin/cargo-audit audit` (before a release and after
+  dependency changes; D-053 lists what is accepted).
 - Benchmarks against the performance targets (after the release build; minutes
   of disk traffic, the store in `target/bench-work` or `LARDER_BENCH_DIR`):
   `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-e2e --features e2e --release --test bench -- --ignored --nocapture`.
@@ -113,11 +115,11 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-104 tests in `cargo test --workspace` (larder-app 14, larder-chunk 11, larder-core 16,
-larder-crypto 4, larder-db 5, larder-server 20 unit + 7 router, larder-service 20,
+106 tests in `cargo test --workspace` (larder-app 14, larder-chunk 11, larder-core 16,
+larder-crypto 4, larder-db 5, larder-server 21 unit + 8 router, larder-service 20,
 larder-store 7); database suite 51 (larder-db 2, larder-server 1 healthz + 5 login
 + 10 upload_api, larder-service 3 admin + 5 auth + 1 favorites + 16 libraries + 8 uploads; the
-command runs 103 including those crates' other tests); e2e 23
+command runs 105 including those crates' other tests); e2e 23
 (`tests/browser.rs`: login flow, libraries and folders). Update when the
 counts change.
 

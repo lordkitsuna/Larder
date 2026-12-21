@@ -151,3 +151,48 @@ async fn api_calls_need_a_session() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "body: {body}");
     assert_eq!(body, r#"{"error":"not logged in"}"#);
 }
+
+#[tokio::test]
+async fn responses_carry_security_headers() {
+    let page = Request::get("/login")
+        .body(Body::empty())
+        .expect("the request is valid");
+    let (status, headers, _) = send(page).await;
+    assert_eq!(status, StatusCode::OK, "the login page opens");
+    for (name, value) in [
+        ("x-frame-options", "SAMEORIGIN"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "same-origin"),
+    ] {
+        assert_eq!(
+            headers.get(name).map(|value| value.to_str().ok()),
+            Some(Some(value)),
+            "{name}"
+        );
+    }
+    let policy = headers
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        policy.contains("frame-ancestors 'self'"),
+        "page policy: {policy}"
+    );
+
+    // Not a page: the same headers, but no page policy (a PDF shown inline
+    // must not get one, D-029).
+    let api = Request::put("/api/v1/libraries/00000000-0000-0000-0000-000000000000/upload?path=/x")
+        .header(header::HOST, "localhost:3000")
+        .header(header::ORIGIN, "http://localhost:3000")
+        .body(Body::from("data"))
+        .expect("the request is valid");
+    let (_, headers, _) = send(api).await;
+    assert!(
+        headers.contains_key("x-frame-options"),
+        "API answers can't be framed elsewhere"
+    );
+    assert!(
+        !headers.contains_key(header::CONTENT_SECURITY_POLICY),
+        "no page policy on API answers"
+    );
+}

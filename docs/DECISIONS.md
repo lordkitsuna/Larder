@@ -1302,3 +1302,46 @@ comparison (database still on the array):
   the next gain would be batching `needed`/chunk PUTs across files in the
   worker.
 
+## D-053 Security review (2026-12-21)
+Went through authentication, sessions and CSRF, authorization of routes and
+server functions, names and paths, uploads and quotas, response headers,
+rate limits, logs and dependencies.
+
+Found sound, unchanged:
+- Login verifies a dummy hash for unknown users (no timing difference),
+  answers the same for both, and is rate limited (D-036); passwords are
+  Argon2id; sessions are random tokens stored hashed, cookie `HttpOnly`,
+  `SameSite=Lax`, `Secure` over HTTPS; logout and every change is a POST.
+- CSRF: non-safe requests need a same-origin `Origin` (or no cross-site
+  `Sec-Fetch-Site`), D-014.
+- Every server function calls `signed_in()` except login, logout,
+  `current_user` and the two link functions, which a link token
+  authorizes; every API route but links takes `SignedIn`; admin functions
+  check the role in the service; libraries and shares check access in
+  `scope`/`owned`.
+- Names refuse `.`, `..`, `/` and control characters, and never reach the
+  filesystem (chunks are stored by hash); assets refuse `..` and `\`.
+- Served files: attachments by default; inline views get nosniff and the
+  sandbox CSP (D-028), PDFs excepted (D-029).
+- Encrypted libraries: the server never sees keys or plaintext (D-039).
+
+Fixed:
+- **Headers on every response** (`security_headers.rs`), unless the
+  handler set them: `X-Frame-Options: SAMEORIGIN` (pages could be framed
+  by other sites: clickjacking), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin` (link pages' URLs hold their token and
+  would go to other sites as the referrer); pages (text/html) also get
+  `frame-ancestors 'self'; object-src 'none'; base-uri 'self';
+  form-action 'self'`. Scripts aren't limited: hydration uses inline
+  scripts; a nonce-based `script-src` is left for later.
+- **Quota while streaming**: streamed and link uploads stored every
+  chunk before the quota check at commit, so an upload link could fill the
+  disk. They now stop at the first piece past the owner's remaining room
+  (`quota::room`); the commit still checks exactly.
+- **Link tokens out of logs**: the rejected-cross-origin warning logged the
+  path, which holds a link token for `/api/v1/links/…`; it is redacted.
+
+Dependencies: `cargo audit` (cargo-audit 0.23, 1,667 advisories) finds no
+vulnerability; one warning, `paste` unmaintained (RUSTSEC-2024-0436), a
+compile-time macro Leptos uses: accepted.
+

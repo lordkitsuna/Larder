@@ -56,6 +56,5 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-050.
 
 ## Next
-Step 12.2, security review (PLAN.md "12.2"), committed to `main`. Fixes
-already in the working tree: security headers, quota while streaming, link
-tokens out of logs (their comments say D-052; make that D-053).
+Step 12.3, release build (PLAN.md "12.3"): ask the owner whether to make a
+static (musl) binary and whether to publish a release first.

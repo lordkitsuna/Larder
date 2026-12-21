@@ -11,6 +11,7 @@ mod health;
 mod jobs;
 mod origin_check;
 mod router;
+mod security_headers;
 mod serve;
 mod session;
 
