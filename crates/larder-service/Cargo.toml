@@ -19,16 +19,16 @@ http.workspace = true
 image.workspace = true
 larder-chunk.workspace = true
 larder-core.workspace = true
+larder-crypto.workspace = true
 larder-db.workspace = true
 larder-store.workspace = true
 thiserror.workspace = true
-zip.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 image.workspace = true
-larder-crypto.workspace = true
 sqlx.workspace = true
 
 [features]

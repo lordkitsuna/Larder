@@ -1069,3 +1069,26 @@ Refines D-007's two columns per entry.
 - For now file sizes are the stored ones (each chunk adds 40 bytes);
   step 10.4 shows the plaintext size when it lists the chunks to decrypt.
 
+## D-042 Encrypted download and preview (2026-12-20)
+- Two API routes, for encrypted libraries only (404 otherwise):
+  `GET .../sealed/chunks?path=` gives the current version, its stored size
+  and where each sealed chunk starts; `GET .../sealed?path=&version=`
+  streams the stored bytes of that version (ranges and ETag as for
+  downloads, D-019). Pinning the version keeps the list and the bytes in
+  step if the file changes in between.
+- The page reads the stream, cuts it at the chunk boundaries and opens
+  each chunk with the library key; a chunk that doesn't open fails the
+  whole file ("damaged or was changed"), so nothing unauthenticated is
+  ever shown or saved.
+- Saving: files over 256 MiB go through `showSaveFilePicker` and are
+  written chunk by chunk where the browser has it (Chromium); otherwise
+  the file is built as a `Blob` in memory and saved through a download
+  link. Browsers without the picker therefore need the file's size in
+  memory; a service-worker stream can lift that later if it matters.
+- Preview, up to 100 MiB, from a `Blob` URL: images, audio, video, PDF
+  (browser viewer, D-029) and text (Markdown shown as text). Pages carry
+  no CSP, so `blob:` URLs load; the preview never runs the content as
+  HTML.
+- Listings show the plaintext size: stored size less 40 bytes per chunk
+  (`plain_sizes`, one count query per listing).
+

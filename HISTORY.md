@@ -645,3 +645,19 @@ Tests:
 - e2e: the encrypted-library test uploads a file and finds its name
   decrypted in the listing.
 
+## 10.4 Encrypted download and preview (2026-12-20)
+Routes `GET .../sealed/chunks` and `GET .../sealed` (service
+`sealed_download`, `send_file` split into `respond_file`);
+`plain_sizes` and DB `chunk_counts`, so encrypted listings show plaintext
+sizes; app module `sealed_files` (stream, cut, open; save through the file
+picker or a `Blob`; `preview_kind`); a Download row action and the
+`SealedPreview` dialog in the encrypted folder view; the Modified column
+hides on narrow screens there. Folder zips moved to step 10.4b.
+
+Tests:
+- server (DB): the sealed-upload test also reads the chunk list and the
+  sealed bytes back, opens them, checks the plaintext size and that plain
+  libraries answer 404;
+- e2e: the encrypted-library test checks the size, previews the text file
+  and catches its download.
+

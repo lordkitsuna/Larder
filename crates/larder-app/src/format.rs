@@ -189,7 +189,7 @@ pub fn zip_href(library_id: &str, parent: &str, name: &str) -> String {
 }
 
 /// Percent-encodes everything but unreserved characters and `/`.
-fn push_query_value(href: &mut String, value: &str) {
+pub(crate) fn push_query_value(href: &mut String, value: &str) {
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
             href.push(char::from(byte));

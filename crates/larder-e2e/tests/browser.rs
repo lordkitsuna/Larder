@@ -2046,6 +2046,25 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     .expect("the file is picked");
     wait_for_text(page, ".sealed-table .item-name", "secret.txt").await;
     screenshot(page, "encrypted-upload").await;
+    wait_for_text(page, ".sealed-table .size-cell", "16 B").await;
+
+    // Opened in the browser: a preview, and a download of the plaintext.
+    click_text(page, ".sealed-table .item-name", "secret.txt").await;
+    wait_for_text(page, ".sealed-preview .preview-text", "top secret plans").await;
+    screenshot(page, "encrypted-preview").await;
+    page.evaluate(
+        "window.saved = null; const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }",
+    )
+    .await
+    .expect("downloads are caught");
+    click_text(page, ".dialog-buttons button", "Download").await;
+    wait_until(page, "window.saved === 'secret.txt:top secret plans'").await;
+    click_text(page, ".dialog-buttons button", "Close").await;
+    wait_until(page, "document.querySelector('.sealed-preview') === null").await;
 
     // Locked again: a wrong password, then the right one, remembered.
     click_text(page, ".pane-title .toolbar button", "Lock").await;

@@ -287,6 +287,25 @@ impl Database {
     }
 
     /// The chunks of a file version, in order.
+    /// How many chunks each of the file versions has.
+    pub async fn chunk_counts(
+        &self,
+        versions: &[i64],
+    ) -> Result<std::collections::HashMap<i64, i64>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"SELECT file_version_id, count(*) AS "chunks!"
+               FROM file_version_chunks WHERE file_version_id = ANY($1)
+               GROUP BY file_version_id"#,
+            versions,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.file_version_id, row.chunks))
+            .collect())
+    }
+
     pub async fn version_chunks(
         &self,
         file_version_id: i64,

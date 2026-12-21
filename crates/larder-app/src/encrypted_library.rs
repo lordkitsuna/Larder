@@ -82,6 +82,8 @@ enum FolderDialog {
     /// The entry's path and shown name.
     Rename(String, String),
     Delete(String, String),
+    /// A file's path, shown name and plaintext size.
+    Preview(String, String, i64),
 }
 
 /// An unlocked encrypted library's folder: names decrypted and checked
@@ -108,6 +110,23 @@ fn EncryptedFolder(id: String) -> impl IntoView {
         move |(path, ..)| sealed_folder(id.get_value(), path),
     );
     let dialog = RwSignal::new(None::<FolderDialog>);
+    // A download that failed, shown above the listing.
+    let problem = RwSignal::new(None::<String>);
+    let download = move |path: String, name: String, size: i64| {
+        problem.set(None);
+        leptos::task::spawn_local(async move {
+            let Some(keys) = library_keys(&id.get_value()) else {
+                problem.set(Some("The library is locked.".to_owned()));
+                return;
+            };
+            if let Err(message) =
+                crate::sealed_files::save(&id.get_value(), &path, &name, size, &keys).await
+                && !message.is_empty()
+            {
+                problem.set(Some(message));
+            }
+        });
+    };
     Effect::new(move |_| {
         let done = create.value().with(|value| matches!(value, Some(Ok(()))))
             || rename.value().with(|value| matches!(value, Some(Ok(()))))
@@ -146,7 +165,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                         .into_iter()
                         .map(|(name, entry)| {
                             let entry_path = join_path(&here, &entry.hash);
-                            view! { <SealedRow name entry entry_path now id=id.get_value() writable open/> }
+                            view! { <SealedRow name entry entry_path now id=id.get_value() writable open download/> }
                         })
                         .collect_view();
                     let empty = rows.is_empty();
@@ -162,6 +181,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                                 </div>
                             })}
                         </div>
+                        {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
                         {if empty {
                             view! {
                                 <div class="empty-state">
@@ -232,6 +252,10 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                         })/>
                 }
                 .into_any(),
+                FolderDialog::Preview(target, name, size) => view! {
+                    <SealedPreview id=id.get_value() path=target name size on_close=close download/>
+                }
+                .into_any(),
                 FolderDialog::Delete(target, name) => view! {
                     <Modal title="Delete".to_owned() on_close=close>
                         <ActionForm action=delete>
@@ -258,9 +282,14 @@ fn SealedRow(
     id: String,
     writable: bool,
     open: impl Fn(FolderDialog) + Copy + Send + Sync + 'static,
+    download: impl Fn(String, String, i64) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let target = StoredValue::new((entry_path.clone(), name.clone()));
     let link = entry.is_folder.then(|| folder_href(&id, &entry_path));
+    let size = entry.size.unwrap_or_default();
+    let previewable = !entry.is_folder
+        && size <= crate::sealed_files::PREVIEW_LIMIT
+        && crate::sealed_files::preview_kind(&name).is_some();
     view! {
         <tr>
             <td class="icon-cell">
@@ -269,10 +298,23 @@ fn SealedRow(
             <td>
                 {match link {
                     Some(href) => view! { <a class="item-name" href=href>{name}</a> }.into_any(),
+                    None if previewable => view! {
+                        <button type="button" class="item-name link-button" on:click=move |_| {
+                            let (path, name) = target.get_value();
+                            open(FolderDialog::Preview(path, name, size));
+                        }>{name}</button>
+                    }
+                    .into_any(),
                     None => view! { <span class="item-name">{name}</span> }.into_any(),
                 }}
             </td>
             <td class="actions-cell">
+                {(!entry.is_folder).then(|| view! {
+                    <button type="button" class="row-action" on:click=move |_| {
+                        let (path, name) = target.get_value();
+                        download(path, name, size);
+                    }>"Download"</button>
+                })}
                 {writable.then(|| view! {
                     <button type="button" class="row-action" on:click=move |_| {
                         let (path, name) = target.get_value();
@@ -287,6 +329,76 @@ fn SealedRow(
             <td class="size-cell">{entry.size.map(format_size).unwrap_or_default()}</td>
             <td class="time-cell" title=utc_date_time(entry.changed_at)>{relative_time(now, entry.changed_at)}</td>
         </tr>
+    }
+}
+
+/// A file of an encrypted library shown here, decrypted in the browser
+/// (D-042).
+#[component]
+fn SealedPreview(
+    id: String,
+    path: String,
+    name: String,
+    size: i64,
+    on_close: Callback<()>,
+    download: impl Fn(String, String, i64) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    use crate::sealed_files::PreviewKind;
+
+    let (media_type, kind) =
+        crate::sealed_files::preview_kind(&name).unwrap_or(("text/plain", PreviewKind::Text));
+    // The object URL (or, for text, the text), once opened.
+    let opened = RwSignal::new(None::<Result<String, String>>);
+    let url = StoredValue::new(None::<String>);
+    let target = StoredValue::new((id, path, name.clone()));
+    leptos::task::spawn_local(async move {
+        let (id, path, _) = target.get_value();
+        let Some(keys) = library_keys(&id) else {
+            opened.set(Some(Err("The library is locked.".to_owned())));
+            return;
+        };
+        let result = match crate::sealed_files::open_blob(&id, &path, &keys, media_type).await {
+            Err(message) => Err(message),
+            Ok(blob) if kind == PreviewKind::Text => {
+                match wasm_bindgen_futures::JsFuture::from(blob.text()).await {
+                    Ok(text) => Ok(text.as_string().unwrap_or_default()),
+                    Err(_) => Err("The file could not be read.".to_owned()),
+                }
+            }
+            Ok(blob) => web_sys::Url::create_object_url_with_blob(&blob)
+                .inspect(|created| url.set_value(Some(created.clone())))
+                .map_err(|_| "The file could not be shown.".to_owned()),
+        };
+        opened.set(Some(result));
+    });
+    on_cleanup(move || {
+        if let Some(created) = url.try_get_value().flatten() {
+            let _ = web_sys::Url::revoke_object_url(&created);
+        }
+    });
+    view! {
+        <Modal title=name on_close>
+            <div class="sealed-preview">
+                {move || match opened.get() {
+                    None => view! { <p class="muted">"Decrypting…"</p> }.into_any(),
+                    Some(Err(message)) => view! { <p class="form-error">{message}</p> }.into_any(),
+                    Some(Ok(source)) => match kind {
+                        PreviewKind::Image => view! { <img class="preview-image" src=source alt=""/> }.into_any(),
+                        PreviewKind::Video => view! { <video class="preview-media" src=source controls></video> }.into_any(),
+                        PreviewKind::Audio => view! { <audio src=source controls></audio> }.into_any(),
+                        PreviewKind::Pdf => view! { <iframe class="preview-pdf" src=source title="PDF"></iframe> }.into_any(),
+                        PreviewKind::Text => view! { <pre class="preview-text">{source}</pre> }.into_any(),
+                    },
+                }}
+            </div>
+            <div class="dialog-buttons">
+                <button type="button" class="button subtle" on:click=move |_| {
+                    let (_, path, name) = target.get_value();
+                    download(path, name, size);
+                }>"Download"</button>
+                <button type="button" class="button" on:click=move |_| on_close.run(())>"Close"</button>
+            </div>
+        </Modal>
     }
 }
 

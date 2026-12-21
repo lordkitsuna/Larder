@@ -259,12 +259,15 @@ The upload worker seals chunks in WASM with keyed-BLAKE3 ids (dedup only
 inside the library), sends them through the chunk API as opaque blobs and
 commits with the sealed name.
 
-### 10.4 Encrypted download and preview
+### 10.4 Encrypted download and preview (done, D-042)
 Files are fetched and decrypted in the browser, streamed to disk (File
-System Access API, else an in-memory `Blob` up to a size limit); images,
-text, Markdown, audio, video and PDF preview from decrypted data. Folder
-downloads are zipped in WASM and streamed the same way. Listings show
+System Access API, else an in-memory `Blob`); images, text (Markdown as
+text), audio, video and PDF preview from decrypted data. Listings show
 plaintext sizes (stored size less 40 bytes per chunk).
+
+### 10.4b Encrypted folder downloads
+Folder downloads are zipped in the browser (names opened, files decrypted
+one after another) and streamed the same way.
 
 ### 10.5 Sharing and the rest
 Shares of encrypted libraries (recipients unlock with the password),

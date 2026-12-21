@@ -61,6 +61,9 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/{library}/view", get(view))
         .route("/libraries/{library}/thumbnail", get(thumbnail))
         .route("/libraries/{library}/zip", get(download_zip))
+        // Encrypted libraries: sealed bytes for the browser (D-042).
+        .route("/libraries/{library}/sealed", get(sealed_file))
+        .route("/libraries/{library}/sealed/chunks", get(sealed_chunks))
         // Share links: no session, the link is the permission (D-035).
         .route("/links/{token}/download", get(link_download))
         .route("/links/{token}/view", get(link_view))
@@ -356,6 +359,67 @@ impl FileQuery {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct SealedQuery {
+    path: String,
+    /// The version the chunk list was given for.
+    version: Option<i64>,
+}
+
+/// `GET /libraries/{library}/sealed?path=/<hash>&version=7`: a file of an
+/// encrypted library as stored, its sealed chunks one after another, for
+/// the browser to split and open (D-042); `Range` works as for downloads.
+async fn sealed_file(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<SealedQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let file = larder_service::sealed_download(
+        &state.services.database,
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        query.version,
+    )
+    .await?;
+    respond_file(&state, file, &headers, false)
+}
+
+#[derive(Debug, Serialize)]
+struct SealedChunks {
+    version: i64,
+    /// Stored bytes in all.
+    size: u64,
+    /// Where each sealed chunk starts.
+    offsets: Vec<i64>,
+}
+
+/// `GET /libraries/{library}/sealed/chunks?path=/<hash>`: the current
+/// version of a file of an encrypted library and where its sealed chunks
+/// start (D-042).
+async fn sealed_chunks(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<SealedQuery>,
+) -> Result<Json<SealedChunks>, ApiError> {
+    let file = larder_service::sealed_download(
+        &state.services.database,
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        query.version,
+    )
+    .await?;
+    Ok(Json(SealedChunks {
+        version: file.version,
+        size: file.size,
+        offsets: file.chunk_offsets(),
+    }))
+}
+
 /// Answers a download (`inline` false) or a view of one file.
 async fn send_file(
     state: &AppState,
@@ -373,6 +437,17 @@ async fn send_file(
         query.at,
     )
     .await?;
+    respond_file(state, file, headers, inline)
+}
+
+/// The response for `file`: its bytes or a range of them, as an attachment
+/// or (`inline`) a view.
+fn respond_file(
+    state: &AppState,
+    file: larder_service::FileDownload,
+    headers: &HeaderMap,
+    inline: bool,
+) -> Result<Response, ApiError> {
     let media_type = if inline {
         Some(larder_core::inline_type(&file.name).ok_or_else(|| {
             ApiError(

@@ -41,6 +41,8 @@ pub struct FileDownload {
     pub content_hash: [u8; 32],
     /// Seconds since 1970.
     pub changed_at: i64,
+    /// The file version sent.
+    pub version: i64,
     chunks: Vec<VersionChunk>,
 }
 
@@ -57,7 +59,57 @@ pub async fn file_download(
 ) -> Result<FileDownload, FilesError> {
     let scope = scope(database, user, id, Access::Read).await?;
     scope.plain()?;
-    let entry = resolve(database, &scope, at, path).await?;
+    download_in(database, &scope, path, version, at).await
+}
+
+/// Looks up a file of an encrypted library for the browser to decrypt
+/// (D-042): its sealed bytes, `version` or the current one. Only for
+/// encrypted libraries.
+pub async fn sealed_download(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    version: Option<i64>,
+) -> Result<FileDownload, FilesError> {
+    let scope = scope(database, user, id, Access::Read).await?;
+    if !scope.library.encrypted {
+        return Err(FilesError::NotFound);
+    }
+    download_in(database, &scope, path, version, None).await
+}
+
+/// What sizes the files of `entries` have before sealing: the stored size
+/// less what sealing adds to each chunk (D-042), by file version.
+pub async fn plain_sizes(
+    database: &Database,
+    entries: &[larder_db::EntryRecord],
+) -> Result<std::collections::HashMap<i64, i64>, FilesError> {
+    let versions: Vec<i64> = entries
+        .iter()
+        .filter_map(|entry| entry.file_version_id)
+        .collect();
+    let counts = database.chunk_counts(&versions).await?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            let version = entry.file_version_id?;
+            let chunks = counts.get(&version).copied().unwrap_or_default();
+            let overhead =
+                chunks * i64::try_from(larder_crypto::CHUNK_OVERHEAD).unwrap_or_default();
+            Some((version, (entry.size.unwrap_or_default() - overhead).max(0)))
+        })
+        .collect())
+}
+
+async fn download_in(
+    database: &Database,
+    scope: &crate::libraries::Scope,
+    path: &EntryPath,
+    version: Option<i64>,
+    at: Option<i64>,
+) -> Result<FileDownload, FilesError> {
+    let entry = resolve(database, scope, at, path).await?;
     let id = scope.id();
     let (false, Some(current)) = (entry.is_folder, entry.file_version_id) else {
         return Err(FilesError::IsAFolder);
@@ -84,11 +136,17 @@ pub async fn file_download(
         size: u64::try_from(size).unwrap_or_default(),
         content_hash: database.content_hash(version).await?,
         changed_at,
+        version,
         chunks: database.version_chunks(version).await?,
     })
 }
 
 impl FileDownload {
+    /// Where each chunk starts, in order.
+    pub fn chunk_offsets(&self) -> Vec<i64> {
+        self.chunks.iter().map(|chunk| chunk.offset).collect()
+    }
+
     /// The bytes in `range` (clamped to the file), as a stream of pieces of
     /// at most 4 MiB, read one piece ahead.
     pub fn stream(

@@ -22,6 +22,7 @@ mod login_page;
 #[cfg(feature = "ssr")]
 mod markdown;
 mod modal;
+mod sealed_files;
 mod settings_page;
 mod share_admin_page;
 mod share_dialog;

@@ -1218,7 +1218,7 @@ async fn refused_upload_link_on_a_file(
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
     let database = Database::from_pool(pool.clone());
-    let (app, cookie, _, _store) = setup(pool).await;
+    let (app, cookie, files, _store) = setup(pool).await;
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
         .expect("alice can log in");
@@ -1274,6 +1274,54 @@ async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
         .expect("listed");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, name);
+
+    // The browser gets the chunk boundaries and the sealed bytes, which
+    // open to the plaintext; listings can show the plaintext size.
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{vault}/sealed/chunks?path=/{name}"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let version = listed[0].file_version_id.expect("a file");
+    assert_eq!(
+        String::from_utf8(body).expect("JSON"),
+        format!(
+            r#"{{"version":{version},"size":{},"offsets":[0]}}"#,
+            sealed.len()
+        ),
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{vault}/sealed?path=/{name}&version={version}"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, sealed);
+    assert_eq!(keys.open_chunk(&body).expect("it opens"), b"the plans");
+    let sizes = larder_service::plain_sizes(&database, &listed)
+        .await
+        .expect("sizes");
+    assert_eq!(sizes.get(&version), Some(&9));
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{files}/sealed?path=/{name}"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "plain libraries have no sealed files"
+    );
 
     // Plaintext names, server-side chunking and plain downloads are refused.
     let (status, _) = send(

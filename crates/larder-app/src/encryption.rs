@@ -168,6 +168,9 @@ pub async fn sealed_folder(
     let names = larder_service::sealed_names(&services.database, &user, id, hashes)
         .await
         .map_err(files::files_error)?;
+    let sizes = larder_service::plain_sizes(&services.database, &entries)
+        .await
+        .map_err(files::files_error)?;
     Ok(SealedListing {
         now: files::now(),
         library: files::scope_info(id, &scope),
@@ -175,9 +178,11 @@ pub async fn sealed_folder(
         entries: entries
             .into_iter()
             .map(|entry| SealedEntry {
+                size: entry
+                    .file_version_id
+                    .and_then(|version| sizes.get(&version).copied()),
                 hash: entry.name,
                 is_folder: entry.is_folder,
-                size: entry.size,
                 changed_at: entry.changed_at,
             })
             .collect(),
