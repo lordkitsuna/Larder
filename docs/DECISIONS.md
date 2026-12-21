@@ -1281,3 +1281,24 @@ comparison (database still on the array):
   HTTP, the database and the server, so they are the ones the targets
   should be judged by from now on.
 
+## D-052 Group commit of uploaded files (2026-12-21)
+- `Database::commit_file` no longer commits by itself: it queues the
+  commit by library and author (`commit_queue.rs`). A task per queue
+  commits the first at once and whatever arrived meanwhile together, as one
+  change ("Saved "a" and N more files") in one transaction, up to 1,000
+  files. No call waits for others, so a lone upload is not slower.
+- Each file of a batch is in a savepoint: one that fails (a folder has the
+  name, chunks missing) is left out with its own error; the others go in.
+  If the transaction itself fails, each is committed on its own. Two
+  versions of one path never share a change (`valid_from < valid_to`):
+  the second waits for the next batch.
+- The upload worker runs four files at once (it ran one), so a folder of
+  small files reaches the server concurrently and is committed in groups.
+- Measured with the D-051 benchmark (10,000 × 16 KiB, 16 at a time): 32
+  files/s before; 84 to 175 files/s after, on a disk shared with other
+  work (its plain read rate varied from 969 to 3370 MiB/s between the
+  runs). Still far from "one transaction per batch" of a whole upload: each
+  file's chunk is still its own store batch and database row. Recorded;
+  the next gain would be batching `needed`/chunk PUTs across files in the
+  worker.
+

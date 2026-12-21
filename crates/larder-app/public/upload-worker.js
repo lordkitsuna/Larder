@@ -1,7 +1,8 @@
 // Upload worker (D-018): chunks and hashes files with the WASM bundle, asks
 // the server which chunks it lacks, PUTs those straight from the File (no copy
-// in memory), then commits the file. Files are handled one at a time in the
-// order they arrive.
+// in memory), then commits the file. Up to JOBS files are handled at once,
+// started in the order they arrive: small files then commit together on the
+// server (D-052).
 //
 // Messages in:  {id, library, folder, path, file, key}
 //   folder: path of a folder to create first (with its parents), or null
@@ -23,21 +24,24 @@ const SLICE = 8 << 20;
 const BATCH = 16;
 // Chunk PUTs in flight at once.
 const PARALLEL = 4;
+// Files uploaded at once.
+const JOBS = 4;
 // Attempts for a request that fails on the network or with a server error.
 const ATTEMPTS = 4;
 
 const queue = [];
-let running = false;
+let running = 0;
 
 self.onmessage = (event) => {
   queue.push(event.data);
-  if (!running) {
+  if (running < JOBS) {
     run();
   }
 };
 
+// Takes jobs from the queue until it is empty; JOBS of these run at most.
 async function run() {
-  running = true;
+  running++;
   await ready;
   while (queue.length > 0) {
     const job = queue.shift();
@@ -48,7 +52,7 @@ async function run() {
       self.postMessage({ id: job.id, kind: "error", message: error.message || String(error) });
     }
   }
-  running = false;
+  running--;
 }
 
 async function upload(job) {

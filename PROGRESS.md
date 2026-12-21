@@ -56,6 +56,6 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-050.
 
 ## Next
-Step 12.1b, batch commits (PLAN.md "12.1b"), committed to `main`. Fixes
-from the 12.2 review are already in the working tree (security headers,
-quota while streaming, link tokens out of logs): commit them with 12.2.
+Step 12.2, security review (PLAN.md "12.2"), committed to `main`. Fixes
+already in the working tree: security headers, quota while streaming, link
+tokens out of logs (their comments say D-052; make that D-053).

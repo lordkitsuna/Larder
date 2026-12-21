@@ -330,7 +330,7 @@ a 10,000-entry folder (server time), renaming and moving a big folder. Results
 against ARCHITECTURE.md's targets in a decision; fix what misses where the
 fix is clear, otherwise record it.
 
-### 12.1b Batch commits
+### 12.1b Batch commits (done, D-052)
 Commit many uploaded files as one change and one transaction (a batch
 commit route, used by the upload worker for files that finish together),
 so small files aren't limited by one serial commit each (D-051). Measure

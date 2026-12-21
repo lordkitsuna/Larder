@@ -1169,3 +1169,70 @@ async fn thumbnails_are_shared_and_swept(pool: PgPool) {
         "the used one stays"
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn commits_made_together_are_committed_together(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("group");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("made")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/taken.txt"))
+        .await
+        .expect("made");
+    let changes = |database: &Database| {
+        let (database, alice) = (database.clone(), alice.clone());
+        async move {
+            larder_service::list_changes(&database, &alice, id, None, 1000)
+                .await
+                .expect("listed")
+                .len()
+        }
+    };
+    let before = changes(&database).await;
+
+    // 40 files, two versions of one of them, and one commit that must fail
+    // (a folder has its name), all at once.
+    let mut paths: Vec<String> = (0..40).map(|index| format!("/f{index:02}.txt")).collect();
+    paths.push("/f00.txt".to_owned());
+    paths.push("/taken.txt".to_owned());
+    let uploads = paths.iter().enumerate().map(|(index, name)| {
+        let data = bytes(&format!("file {index}"), 1000);
+        let (database, store, alice) = (&database, &store, &alice);
+        async move {
+            larder_service::upload_stream(
+                database,
+                &store.writer,
+                alice,
+                id,
+                &path(name),
+                body(&data),
+            )
+            .await
+        }
+    });
+    let results = futures::future::join_all(uploads).await;
+    for (name, result) in paths.iter().zip(&results) {
+        if name == "/taken.txt" {
+            assert!(
+                matches!(result, Err(FilesError::IsAFolder)),
+                "{name}: {result:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{name}: {result:?}");
+        }
+    }
+    let listed = larder_service::list_folder(&database, &alice, id, &path("/"))
+        .await
+        .expect("listed");
+    assert_eq!(listed.len(), 41, "40 files and the folder");
+    // Fewer changes than files; f00.txt's two versions are in two changes.
+    let made = changes(&database).await - before;
+    assert!((2..41).contains(&made), "{made} changes for 41 commits");
+    let versions = larder_service::file_history(&database, &alice, id, &path("/f00.txt"))
+        .await
+        .expect("listed");
+    assert_eq!(versions.len(), 2, "both versions of f00.txt are kept");
+}

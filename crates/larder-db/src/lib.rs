@@ -2,6 +2,7 @@
 //! (from phase 2 on) all queries.
 
 mod admin;
+mod commit_queue;
 mod database;
 mod database_url;
 mod favorites;

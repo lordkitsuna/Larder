@@ -36,6 +36,8 @@ pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
 #[derive(Debug, Clone)]
 pub struct Database {
     pool: PgPool,
+    /// Commits waiting to be committed together (D-052).
+    commits: std::sync::Arc<crate::commit_queue::CommitQueues>,
 }
 
 impl Database {
@@ -48,7 +50,7 @@ impl Database {
             .connect(url.as_str())
             .await
             .map_err(DatabaseError::Connect)?;
-        Ok(Self { pool })
+        Ok(Self::from_pool(pool))
     }
 
     /// Creates a pool that connects only when first used. For tests that never
@@ -58,12 +60,23 @@ impl Database {
             .acquire_timeout(ACQUIRE_TIMEOUT)
             .connect_lazy(url.as_str())
             .map_err(DatabaseError::Connect)?;
-        Ok(Self { pool })
+        Ok(Self::from_pool(pool))
     }
 
     /// Wraps an existing pool, e.g. the one `#[sqlx::test]` provides.
     pub fn from_pool(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            commits: std::sync::Arc::default(),
+        }
+    }
+
+    pub(crate) fn commit_queues(&self) -> &crate::commit_queue::CommitQueues {
+        &self.commits
+    }
+
+    pub(crate) fn commit_queues_arc(&self) -> &std::sync::Arc<crate::commit_queue::CommitQueues> {
+        &self.commits
     }
 
     pub(crate) fn pool(&self) -> &PgPool {

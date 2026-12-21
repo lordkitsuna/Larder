@@ -796,3 +796,15 @@ move, against a plain file baseline; the shared server and database helpers
 moved to `tests/support/mod.rs`; reqwest (already in the lockfile) as a
 dev-dependency. Results and causes in D-051.
 
+## 12.1b Group commit (2026-12-21)
+larder-db `commit_queue.rs` (queues by library and author, a draining
+task, batches without duplicate paths, fallback one by one),
+`Database::commit_files_now` with a savepoint per file and the change's
+description written last, `commit_in`; tokio (sync, rt) for larder-db; the
+upload worker runs four jobs at once. The e2e `row_menu` helper opens and
+clicks in one retried step (a listing could render again in between).
+
+Tests: service (DB) `commits_made_together_are_committed_together` (41
+concurrent commits: fewer changes, a failing one alone refused, two
+versions of one file in two changes).
+

@@ -2819,15 +2819,28 @@ async fn check_row(page: &Page, name: &str) {
 
 /// Opens the More menu of the row named `name` and picks `item`.
 async fn row_menu(page: &Page, name: &str, item: &str) {
-    page.evaluate(format!(
-        "[...document.querySelectorAll('.item-table tbody tr')]
-            .find(row => row.querySelector('.item-name').textContent.trim() === {})
-            .querySelector('details.row-menu').open = true",
-        js_string(name)
-    ))
-    .await
-    .expect("the row's menu opens");
-    click_text(page, ".row-menu[open] .menu-item", item).await;
+    // The listing can render again (a late upload, names being opened)
+    // between opening the menu and clicking: do both in one step, until the
+    // item is clicked.
+    wait_until(
+        page,
+        &format!(
+            "(() => {{ const row = [...document.querySelectorAll('.item-table tbody tr')] \
+                 .find(row => row.querySelector('.item-name')?.textContent.trim() === {}); \
+               if (!row) return false; \
+               const menu = row.querySelector('details.row-menu'); \
+               if (!menu) return false; \
+               menu.open = true; \
+               const button = [...menu.querySelectorAll('.menu-item')] \
+                 .find(element => element.innerText.trim() === {}); \
+               if (!button) return false; \
+               button.click(); \
+               return true; }})()",
+            js_string(name),
+            js_string(item)
+        ),
+    )
+    .await;
     wait_until(page, "document.querySelector('.modal') !== null").await;
 }
 
