@@ -18,6 +18,7 @@ mod login_page;
 mod markdown;
 mod modal;
 mod settings_page;
+mod share_admin_page;
 mod share_dialog;
 mod shared_page;
 mod sharing_api;

@@ -1515,6 +1515,90 @@ async fn share_a_folder() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn share_with_all_and_share_admin() {
+    let harness = Harness::start("share_all").await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Handbook").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Handbook").await;
+
+    // Alice shares the library with everyone, read-only.
+    click(page, ".item-table .row-action[title=Share]").await;
+    wait_until(
+        page,
+        "document.querySelector('.share-everyone select') !== null",
+    )
+    .await;
+    page.evaluate(
+        "{ const select = document.querySelector('.share-everyone select');
+         select.value = 'r';
+         select.dispatchEvent(new Event('change', { bubbles: true })) }",
+    )
+    .await
+    .expect("the permission can be chosen");
+    wait_until(
+        page,
+        "document.querySelector('.share-none') === null
+         && document.querySelector('.share-everyone select')?.value === 'r'",
+    )
+    .await;
+    click_text(page, ".modal .dialog-buttons button", "Done").await;
+
+    // Share Admin lists it, and the permission changes in place.
+    click(page, ".side-nav a[href='/share-admin']").await;
+    wait_for_text(page, ".share-admin-table td:nth-child(3)", "Everyone").await;
+    page.evaluate(
+        "{ const select = document.querySelector('.share-admin-table select');
+         select.value = 'rw';
+         select.dispatchEvent(new Event('change', { bubbles: true })) }",
+    )
+    .await
+    .expect("the permission can be changed");
+    wait_until(
+        page,
+        "document.querySelector('.share-admin-table select')?.value === 'rw'",
+    )
+    .await;
+    screenshot(page, "share-admin").await;
+    log_out(page).await;
+
+    // Bob finds it under "Shared with all" and can write to it.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "bob", "bob's password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click(page, ".side-nav a[href='/shared-with-all']").await;
+    wait_for_text(page, "a.item-name", "Handbook").await;
+    let row: Vec<String> = texts(page, ".item-table tbody td").await;
+    assert_eq!(row[2..4], ["Alice".to_owned(), "Read-write".to_owned()]);
+    screenshot(page, "shared-with-all").await;
+    click_text(page, "a.item-name", "Handbook").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.querySelector('.upload-menu') !== null").await;
+    log_out(page).await;
+
+    // Alice removes the share; Share Admin is empty again.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click(page, ".side-nav a[href='/share-admin']").await;
+    wait_for_text(page, ".share-admin-table td:nth-child(3)", "Everyone").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".share-admin-table .row-action", "Remove").await;
+    wait_for_text(page, ".empty-state p", "You haven't shared anything yet.").await;
+    harness.finish().await;
+}
+
 /// JavaScript for the Download link in the row of the file named `name`.
 fn download_link(name: &str) -> String {
     format!(

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO library_public_shares (library_id, permission) VALUES ($1, $2)\n                     ON CONFLICT (library_id) DO UPDATE SET permission = EXCLUDED.permission",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc10e837ef02c6e6a88988aa1e786b1df35d75955131a71b011c1d62575fcee0"
+}

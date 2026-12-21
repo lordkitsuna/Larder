@@ -1,4 +1,5 @@
-//! Sharing libraries and folders with users and groups (D-031 to D-033). Only a library's owner shares it,
+//! Sharing libraries and folders with users, groups and everyone (D-031
+//! to D-034). Only a library's owner shares it,
 //! sees its shares or changes them.
 
 use larder_core::EntryName;
@@ -13,6 +14,7 @@ use larder_db::DatabaseError;
 use larder_db::FolderShareRecord;
 use larder_db::GroupShareRecord;
 use larder_db::LibraryRecord;
+use larder_db::OutgoingShare;
 use larder_db::Recipient;
 use larder_db::ShareRecord;
 use larder_db::SharedFolder;
@@ -263,4 +265,63 @@ pub(crate) async fn live_folders(
         }
     }
     Ok(folders)
+}
+
+/// Shares the library with every user (`Some`), or stops (`None`) (D-034).
+pub async fn share_with_all(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    permission: Option<Permission>,
+) -> Result<(), FilesError> {
+    let library = owned(database, user, id).await?;
+    Ok(database.share_with_all(library.id, permission).await?)
+}
+
+/// The permission everyone has to the library, if it is shared with all.
+pub async fn public_share(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<Option<Permission>, FilesError> {
+    let library = owned(database, user, id).await?;
+    Ok(database.public_share(library.id).await?)
+}
+
+/// The libraries other users have shared with everyone.
+pub async fn shared_with_all(
+    database: &Database,
+    user: &UserRecord,
+) -> Result<Vec<SharedLibrary>, FilesError> {
+    Ok(database.libraries_shared_with_all(user.id).await?)
+}
+
+/// One share `user` has made, for Share Admin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MadeShare {
+    pub share: OutgoingShare,
+    /// Where it is in the library: the root for a library share, the
+    /// folder's path for a folder share, `None` while the folder is deleted.
+    pub path: Option<EntryPath>,
+}
+
+/// Everything `user` has shared: libraries and folders, with whom.
+pub async fn my_shares(
+    database: &Database,
+    user: &UserRecord,
+) -> Result<Vec<MadeShare>, FilesError> {
+    let shares = database.outgoing_shares(user.id).await?;
+    let mut made = Vec::with_capacity(shares.len());
+    for share in shares {
+        let path = match share.folder {
+            None => Some(EntryPath::root()),
+            Some((_, node)) => match path_in(database, share.library, node).await {
+                Ok(path) => Some(path),
+                Err(FilesError::Database(error)) => return Err(error.into()),
+                Err(_) => None,
+            },
+        };
+        made.push(MadeShare { share, path });
+    }
+    Ok(made)
 }

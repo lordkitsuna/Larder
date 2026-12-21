@@ -881,3 +881,19 @@ Carries out D-022.
   is the library's, with a `path` (the server functions take `/` for the
   whole library).
 
+## D-034 Shared with all and Share Admin (2026-12-20)
+- **Shared with all**: `library_public_shares (library_id, permission)`,
+  whole libraries only (folders go to users or groups). Only the owner
+  sets it, in the Share dialog's "Everyone on this server" select (not
+  shared, read-only, read-write). The access check takes the best of the
+  user's own share, their groups' and this one. Every user sees such
+  libraries on "Shared with all" (not their own), not in "Shared with me".
+- **Share Admin** (`/share-admin`) lists everything the user has shared,
+  in one query over the four share tables: library shares to users,
+  groups and everyone, then each folder's. Each row changes its
+  permission or removes it in place. A share of a deleted folder stays
+  listed (without a link or a permission choice) so it can be removed;
+  it would come back with the folder.
+- Phase 8 is done: groups, library and folder shares to users, groups and
+  everyone, all through one access check (`Scope`).
+

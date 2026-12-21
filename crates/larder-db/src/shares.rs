@@ -45,8 +45,8 @@ impl Database {
         let row = sqlx::query!(
             r#"SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,
                       extract(epoch FROM l.updated_at)::bigint AS "updated_at!",
-                      -- The best of the user's own share and their groups'
-                      -- ('rw' sorts after 'r').
+                      -- The best of the user's own share, their groups' and
+                      -- the one with everyone ('rw' sorts after 'r').
                       (SELECT max(p.permission) FROM (
                            SELECT s.permission FROM library_shares s
                            WHERE s.library_id = l.id AND s.user_id = $2
@@ -54,6 +54,9 @@ impl Database {
                            SELECT g.permission FROM group_library_shares g
                            JOIN group_members m ON m.group_id = g.group_id AND m.user_id = $2
                            WHERE g.library_id = l.id
+                           UNION ALL
+                           SELECT a.permission FROM library_public_shares a
+                           WHERE a.library_id = l.id
                        ) p) AS "permission?"
                FROM libraries l
                WHERE l.id = $1 AND l.deleted_at IS NULL"#,

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM library_public_shares WHERE library_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eaa038ea3eeecc1b7f90f8328ecf41e45c6ddb6cb5b2451cbd3c08b7e79ae603"
+}

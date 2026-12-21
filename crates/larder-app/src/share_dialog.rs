@@ -11,11 +11,13 @@ use crate::libraries_page::ActionError;
 use crate::modal::Modal;
 use crate::sharing_api::ShareLibrary;
 use crate::sharing_api::ShareLibraryWithGroup;
+use crate::sharing_api::ShareWithAll;
 use crate::sharing_api::UnshareLibrary;
 use crate::sharing_api::UnshareLibraryGroup;
 use crate::sharing_api::find_users;
 use crate::sharing_api::library_group_shares;
 use crate::sharing_api::library_shares;
+use crate::sharing_api::public_share;
 
 /// The label of a permission.
 pub fn permission_label(permission: &str) -> &'static str {
@@ -66,6 +68,18 @@ pub fn ShareDialog(
         move |_| library_group_shares(id.get_value(), path.get_value()),
     );
     let groups = Resource::new(|| (), |()| my_groups());
+    // Everyone: whole libraries only (D-034).
+    let with_all = ServerAction::<ShareWithAll>::new();
+    let everyone = Resource::new(
+        move || with_all.version().get(),
+        move |_| async move {
+            if is_folder {
+                Ok(None)
+            } else {
+                public_share(id.get_value()).await
+            }
+        },
+    );
     let name_field = NodeRef::<leptos::html::Input>::new();
     // A new share empties the name field.
     Effect::new(move |_| {
@@ -137,6 +151,29 @@ pub fn ShareDialog(
             </Transition>
             <ActionError value=share_group.value()/>
             <ActionError value=unshare_group.value()/>
+            {(!is_folder).then(|| view! {
+                <Transition>
+                    {move || everyone.get().and_then(Result::ok).map(|current| {
+                        let current = current.unwrap_or_default();
+                        view! {
+                            <label class="field share-everyone">
+                                <span>"Everyone on this server"</span>
+                                <select name="everyone" on:change=move |event| {
+                                    with_all.dispatch(ShareWithAll {
+                                        id: id.get_value(),
+                                        permission: event_target_value(&event),
+                                    });
+                                }>
+                                    <option value="" selected=current.is_empty()>"Not shared"</option>
+                                    <option value="r" selected=current == "r">"Read-only"</option>
+                                    <option value="rw" selected=current == "rw">"Read-write"</option>
+                                </select>
+                            </label>
+                        }
+                    })}
+                </Transition>
+                <ActionError value=with_all.value()/>
+            })}
             <h3 class="share-heading">"Shared with"</h3>
             <Transition>
                 {move || group_shares.get().and_then(Result::ok).map(|list| view! {
@@ -179,7 +216,8 @@ pub fn ShareDialog(
                         let no_groups = group_shares
                             .get()
                             .and_then(Result::ok)
-                            .is_some_and(|groups| groups.is_empty());
+                            .is_some_and(|groups| groups.is_empty())
+                            && everyone.get().and_then(Result::ok).flatten().is_none();
                         no_groups
                             .then(|| view! { <p class="muted share-none">{nobody}</p> })
                             .into_any()

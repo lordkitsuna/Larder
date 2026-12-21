@@ -297,3 +297,140 @@ pub async fn unshare_library_group(
     }
     Ok(())
 }
+
+/// The permission everyone has to a library of the signed-in user: `"r"`,
+/// `"rw"`, or `None` when it isn't shared with all (D-034).
+#[server(endpoint = "public_share")]
+pub async fn public_share(id: String) -> Result<Option<String>, ServerFnError> {
+    use crate::files_api::server;
+    let (services, user) = crate::auth::signed_in()?;
+    let permission =
+        larder_service::public_share(&services.database, &user, server::library_id(&id)?)
+            .await
+            .map_err(server::files_error)?;
+    Ok(permission.map(|permission| permission.as_str().to_owned()))
+}
+
+/// Shares a library with everyone (`permission` `"r"` or `"rw"`), or stops
+/// (`""`).
+#[server(endpoint = "share_with_all")]
+pub async fn share_with_all(id: String, permission: String) -> Result<(), ServerFnError> {
+    use crate::files_api::server;
+    let (services, user) = crate::auth::signed_in()?;
+    let permission = if permission.is_empty() {
+        None
+    } else {
+        Some(self::permission(&permission)?)
+    };
+    larder_service::share_with_all(
+        &services.database,
+        &user,
+        server::library_id(&id)?,
+        permission,
+    )
+    .await
+    .map_err(server::files_error)
+}
+
+/// The libraries other users have shared with everyone.
+#[server(endpoint = "shared_with_all")]
+pub async fn shared_with_all() -> Result<LibraryList, ServerFnError> {
+    use crate::files_api::server;
+    let (services, user) = crate::auth::signed_in()?;
+    let shared = larder_service::shared_with_all(&services.database, &user)
+        .await
+        .map_err(server::files_error)?;
+    Ok(LibraryList {
+        now: server::now(),
+        libraries: shared
+            .into_iter()
+            .map(|shared| {
+                let mut info = server::library_info(&shared.library, shared.permission.access());
+                info.owner = Some(server::owner_name(shared.owner));
+                info
+            })
+            .collect(),
+    })
+}
+
+/// One share the signed-in user has made, for Share Admin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeShareInfo {
+    pub library_id: String,
+    pub library_name: String,
+    /// `/` for the library itself, the folder's path for a folder share,
+    /// `None` while the shared folder is deleted.
+    pub path: Option<String>,
+    /// A folder share's id.
+    pub share_id: Option<String>,
+    /// `"user"`, `"group"` or `"all"`.
+    pub kind: String,
+    /// The user's id or the group's id; 0 for everyone.
+    pub target_id: i64,
+    /// The username for users, the group's name, or empty for everyone.
+    pub target_key: String,
+    /// What to show for whom it is shared with.
+    pub target_label: String,
+    pub permission: String,
+}
+
+/// Everything the signed-in user has shared.
+#[server(endpoint = "my_shares")]
+pub async fn my_shares() -> Result<Vec<MadeShareInfo>, ServerFnError> {
+    use crate::files_api::server;
+    let (services, user) = crate::auth::signed_in()?;
+    let made = larder_service::my_shares(&services.database, &user)
+        .await
+        .map_err(server::files_error)?;
+    Ok(made
+        .into_iter()
+        .map(|made| {
+            let share = made.share;
+            let (kind, target_id, target_key, target_label) = match share.target {
+                larder_service::ShareTarget::User(shared) => {
+                    let label = if shared.display_name.is_empty() {
+                        shared.username.to_string()
+                    } else {
+                        format!("{} ({})", shared.display_name, shared.username)
+                    };
+                    ("user", shared.id.get(), shared.username.to_string(), label)
+                }
+                larder_service::ShareTarget::Group(group) => (
+                    "group",
+                    group.id,
+                    group.name.clone(),
+                    format!("Group {}", group.name),
+                ),
+                larder_service::ShareTarget::Everyone => {
+                    ("all", 0, String::new(), "Everyone".to_owned())
+                }
+            };
+            MadeShareInfo {
+                library_id: share.library.to_string(),
+                library_name: share.library_name,
+                path: made.path.map(|path| path.to_string()),
+                share_id: share.folder.map(|(id, _)| id.to_string()),
+                kind: kind.to_owned(),
+                target_id,
+                target_key,
+                target_label,
+                permission: share.permission.as_str().to_owned(),
+            }
+        })
+        .collect())
+}
+
+/// Ends the folder share `share_id` of a library of the signed-in user.
+#[server(endpoint = "unshare_folder")]
+pub async fn unshare_folder(id: String, share_id: String) -> Result<(), ServerFnError> {
+    use crate::files_api::server;
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::unshare_folder(
+        &services.database,
+        &user,
+        server::library_id(&id)?,
+        server::library_id(&share_id)?,
+    )
+    .await
+    .map_err(server::files_error)
+}

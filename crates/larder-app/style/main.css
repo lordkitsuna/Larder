@@ -239,7 +239,8 @@ body {
 
 .field input,
 .field select,
-.share-row select {
+.share-row select,
+.share-admin-table select {
   width: 100%;
   padding: 8px;
   border: 1px solid #ccc;
@@ -248,7 +249,8 @@ body {
   font: inherit;
 }
 
-.share-row select {
+.share-row select,
+.share-admin-table select {
   width: auto;
   padding: 4px 6px;
 }
@@ -1238,4 +1240,14 @@ tr.checked {
 
 .share-groups-none {
   margin: 12px 0 0;
+}
+
+/* Shared with all (D-034). */
+.share-everyone {
+  margin-top: 12px;
+  max-width: 260px;
+}
+
+.share-admin-table .row-action {
+  visibility: visible;
 }

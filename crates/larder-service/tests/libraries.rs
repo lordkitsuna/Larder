@@ -1524,3 +1524,129 @@ async fn folder_shares_reach_only_their_folder(pool: PgPool) {
         "LibraryNotFound",
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn libraries_are_shared_with_all_and_listed_in_share_admin(pool: PgPool) {
+    use larder_core::Permission;
+    use larder_service::FolderRecipient;
+    use larder_service::ShareTarget;
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Handbook")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Forms"))
+        .await
+        .expect("the folder can be made");
+
+    // Only the owner shares with all; then everyone can read, not write.
+    refused(
+        larder_service::share_with_all(&database, &bob, id, Some(Permission::Read)).await,
+        "LibraryNotFound",
+    );
+    larder_service::share_with_all(&database, &alice, id, Some(Permission::Read))
+        .await
+        .expect("alice shares it with all");
+    assert_eq!(
+        larder_service::public_share(&database, &alice, id)
+            .await
+            .expect("read"),
+        Some(Permission::Read)
+    );
+    let all = larder_service::shared_with_all(&database, &bob)
+        .await
+        .expect("listed");
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].library.id, id);
+    assert!(
+        larder_service::shared_with_all(&database, &alice)
+            .await
+            .expect("listed")
+            .is_empty(),
+        "the owner's own libraries aren't listed for them"
+    );
+    assert_eq!(names(&database, &bob, id, "/").await, ["Forms"]);
+    refused(
+        larder_service::create_folder(&database, &bob, id, &path("/x")).await,
+        "ReadOnly",
+    );
+    // A better direct share wins.
+    larder_service::share_library(&database, &alice, id, "bob", Permission::ReadWrite)
+        .await
+        .expect("shared with bob");
+    larder_service::create_folder(&database, &bob, id, &path("/x"))
+        .await
+        .expect("bob can write with his own share");
+    larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Forms"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("the folder can be shared");
+
+    // Share Admin: library shares first, then the folder's.
+    let made = larder_service::my_shares(&database, &alice)
+        .await
+        .expect("listed");
+    let summary: Vec<(String, String, &str)> = made
+        .iter()
+        .map(|made| {
+            let target = match &made.share.target {
+                ShareTarget::User(user) => user.username.to_string(),
+                ShareTarget::Group(group) => group.name.clone(),
+                ShareTarget::Everyone => "everyone".to_owned(),
+            };
+            (
+                made.path
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+                target,
+                made.share.permission.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("/".to_owned(), "bob".to_owned(), "rw"),
+            ("/".to_owned(), "everyone".to_owned(), "r"),
+            ("/Forms".to_owned(), "bob".to_owned(), "r"),
+        ]
+    );
+    assert!(
+        larder_service::my_shares(&database, &bob)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+
+    // A deleted folder's share is still listed, without a path, so it can
+    // be removed.
+    larder_service::delete_path(&database, &alice, id, &path("/Forms"))
+        .await
+        .expect("deleted");
+    let made = larder_service::my_shares(&database, &alice)
+        .await
+        .expect("listed");
+    assert_eq!(made.len(), 3);
+    assert_eq!(made[2].path, None);
+
+    // Stopping the share with all leaves bob's own.
+    larder_service::share_with_all(&database, &alice, id, None)
+        .await
+        .expect("stopped");
+    assert!(
+        larder_service::shared_with_all(&database, &bob)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+    assert_eq!(names(&database, &bob, id, "/").await, ["x"]);
+}

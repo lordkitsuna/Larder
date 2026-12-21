@@ -144,7 +144,7 @@ size (so copies and versions share them) and dropped by the GC sweep when no
 version has that content. Shown in the folder table, and in a grid view
 toggled from the toolbar.
 
-## Phase 8: Groups and sharing
+## Phase 8: Groups and sharing (done)
 Groups and members; share libraries/folders to users and groups with r/rw;
 Shared with me, Shared with all, Share Admin pages; permission checks centralised in
 larder-core.
@@ -178,7 +178,7 @@ paths inside the share, never anything outside it. Moving or renaming the
 folder keeps the share (it names the folder's node, not its path);
 deleting it ends the share until it is restored.
 
-### 8.4 Shared with all and Share Admin
+### 8.4 Shared with all and Share Admin (done, D-034)
 An owner can share a library with every user of the instance, read-only or
 read-write ("Shared with all" page). "Share Admin" lists everything the
 user has shared (libraries and folders, to whom, which permission) and

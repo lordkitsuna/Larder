@@ -474,3 +474,23 @@ Tests:
   it in "Shared with me", sees no History or Trash, adds a folder; Alice
   sees it in her library.
 
+## 8.4 Shared with all and Share Admin (2026-12-20)
+Migration 0010 (`library_public_shares`); `larder_db::public_shares`
+(`share_with_all`, `public_share`, `libraries_shared_with_all`,
+`outgoing_shares`); the access query counts the share with everyone;
+`larder_service::{share_with_all, public_share, shared_with_all,
+my_shares}`. The app: an "Everyone on this server" select in the Share
+dialog; "Shared with all" (sharing its table with "Shared with me") and
+"Share Admin" pages and sidebar links; `unshare_folder` by share id.
+
+Tests:
+- service (DB): only the owner shares with all; everyone else can read,
+  the owner doesn't see their own; a better direct share wins; Share
+  Admin lists library shares then folder shares, keeps a deleted folder's
+  share without a path; stopping leaves direct shares;
+- e2e: Alice shares a library with everyone, changes it to read-write in
+  Share Admin; Bob finds it under "Shared with all" and can upload; Alice
+  removes it from Share Admin.
+
+Phase 8 is done.
+

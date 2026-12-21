@@ -1,0 +1,128 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT x.library_id AS \"library_id!\", l.name AS library_name,\n                      x.share_id, x.node_id, x.permission AS \"permission!\",\n                      u.id AS \"user_id?\", u.username AS \"username?\",\n                      u.display_name AS \"display_name?\", u.is_admin AS \"is_admin?\",\n                      g.id AS \"group_id?\", g.name AS \"group_name?\"\n               FROM (\n                   SELECT library_id, NULL::uuid AS share_id, NULL::bigint AS node_id,\n                          user_id, NULL::bigint AS group_id, permission\n                   FROM library_shares\n                   UNION ALL\n                   SELECT library_id, NULL, NULL, NULL, group_id, permission\n                   FROM group_library_shares\n                   UNION ALL\n                   SELECT library_id, NULL, NULL, NULL, NULL, permission\n                   FROM library_public_shares\n                   UNION ALL\n                   SELECT library_id, id, node_id, user_id, group_id, permission\n                   FROM folder_shares\n               ) x\n               JOIN libraries l ON l.id = x.library_id\n               LEFT JOIN users u ON u.id = x.user_id\n               LEFT JOIN groups g ON g.id = x.group_id\n               WHERE l.owner_id = $1 AND l.deleted_at IS NULL\n               ORDER BY lower(l.name), l.id, x.node_id NULLS FIRST, x.node_id,\n                        x.user_id IS NULL, x.group_id IS NULL, u.username, lower(g.name)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "library_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "library_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "share_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "node_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "permission!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "user_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "username?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "display_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "is_admin?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "group_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "group_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "groups",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      null,
+      null,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ab3cd878812e620473f6634e9d023d3ca6bf02f2e4497ebd684965b213606083"
+}
