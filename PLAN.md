@@ -321,3 +321,30 @@ Star files, folders and libraries; a Favorites page in the side nav.
 ## Phase 12: Release hardening
 Benchmarks against targets; security review; static release build; install docs and
 a systemd unit; backup/restore guide (Postgres dump + chunk dir).
+
+### 12.1 Benchmarks against the targets
+A `larder-bench` tool (not shipped) that starts the server on a throwaway
+database and store and measures, over loopback HTTP: a large upload and
+download (sealed-free, streamed API), 10,000 small files in one batch, listing
+a 10,000-entry folder (server time), renaming and moving a big folder. Results
+against ARCHITECTURE.md's targets in a decision; fix what misses where the
+fix is clear, otherwise record it.
+
+### 12.2 Security review
+Go through authentication, sessions and CSRF, authorization of every route
+and server function (admin, shares, links, encrypted libraries), path and
+name handling, upload limits and quotas, response headers (CSP, frame,
+content types of served files), rate limits, logging of secrets. Fix
+findings with tests; `cargo audit` for known advisories. Record in a
+decision.
+
+### 12.3 Release build
+Release profile (LTO, one codegen unit, stripped); a static binary if
+the owner wants one (musl, with a fast allocator); `larder --version`;
+check that the binary alone serves the site.
+
+### 12.4 Install and operations docs
+`docs/INSTALL.md`: requirements, configuration (`larder.example.toml`),
+first admin, reverse proxy, a systemd unit in `dist/`; upgrades (migrations
+run at start); `docs/BACKUP.md`: Postgres dump plus chunk directory, in
+which order, and a restore tried end to end.
