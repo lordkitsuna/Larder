@@ -8,8 +8,10 @@ use larder_core::UserId;
 
 use crate::database::Database;
 use crate::database::DatabaseError;
+use crate::tree::OnConflict;
 use crate::tree::TreeError;
 use crate::tree::begin_change;
+use crate::tree::free_name;
 use crate::tree::live_entry;
 
 /// A file version to commit: its chunks in order. Sizes and offsets come from
@@ -21,13 +23,25 @@ pub struct NewFileVersion {
 }
 
 /// What a commit did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommittedFile {
     pub node_id: NodeId,
+    /// The name it got (see [`SaveAs`]).
+    pub name: EntryName,
     pub file_version_id: i64,
     pub size: i64,
     /// Whether an existing file got a new version (its old one is in history).
     pub replaced: bool,
+}
+
+/// What a commit does when the name is taken by a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveAs {
+    /// The file gets a new version (ordinary uploads and saves).
+    NewVersion,
+    /// The new file takes the first free "name (n).ext" (upload links,
+    /// which never replace anything).
+    NewFile,
 }
 
 /// One entry below the folders a zip download starts from.
@@ -137,6 +151,7 @@ impl Database {
         name: &EntryName,
         version: &NewFileVersion,
         author_id: UserId,
+        save_as: SaveAs,
     ) -> Result<CommittedFile, TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
         let seq = begin_change(
@@ -196,6 +211,22 @@ impl Database {
         .execute(&mut *transaction)
         .await?;
 
+        // The library row lock taken by `begin_change` keeps the free name
+        // free until the commit.
+        let name = match save_as {
+            SaveAs::NewVersion => name.clone(),
+            SaveAs::NewFile => {
+                free_name(
+                    &mut transaction,
+                    library_id,
+                    parent,
+                    name,
+                    false,
+                    OnConflict::Number,
+                )
+                .await?
+            }
+        };
         let existing = sqlx::query!(
             "SELECT node_id, is_folder FROM entries
              WHERE library_id = $1 AND parent_node_id = $2 AND name = $3",
@@ -248,6 +279,7 @@ impl Database {
         transaction.commit().await.map_err(DatabaseError::from)?;
         Ok(CommittedFile {
             node_id: NodeId::new(node_id),
+            name,
             file_version_id,
             size: version_row.size,
             replaced,

@@ -40,6 +40,7 @@ pub fn App() -> impl IntoView {
             <Routes fallback=|| view! { <p class="empty">"Page not found."</p> }>
                 <Route path=path!("/login") view=LoginPage/>
                 <Route path=path!("/d/:token") view=LinkPage/>
+                <Route path=path!("/u/:token") view=LinkPage/>
                 <ParentRoute path=path!("") view=Frame>
                     <Route path=path!("") view=LibrariesPage/>
                     <Route path=path!("library/:id") view=LibraryPage/>

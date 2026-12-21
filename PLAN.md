@@ -208,7 +208,7 @@ so plainly.
 The same for folders: `/d/<token>` browses the folder read-only (folders,
 files, previews, single downloads and zips), never anything above it.
 
-### 9.3 Upload links
+### 9.3 Upload links (done, D-037)
 A folder's upload link: `/u/<token>` lets anyone with the link (and
 password, if set) upload files into that folder, streamed like ordinary
 uploads; existing files are never replaced (a taken name gets a number).

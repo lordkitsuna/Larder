@@ -1316,3 +1316,63 @@ tr.checked {
 .link-trail {
   margin-bottom: 8px;
 }
+
+/* Upload links (D-037). */
+.link-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 48px 16px;
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.link-drop.dragging {
+  border-color: var(--accent);
+  background: #fff7f0;
+}
+
+.link-drop-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.link-sent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link-sent-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.link-sent-name {
+  overflow-wrap: anywhere;
+}
+
+.link-sent-item .form-error {
+  margin: 0;
+}
+
+.link-section {
+  margin-bottom: 8px;
+}
+
+.link-options {
+  display: flex;
+  gap: 12px;
+}
+
+.link-options .field {
+  flex: 1;
+}

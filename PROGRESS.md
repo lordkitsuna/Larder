@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-8 and steps 9.1-9.2 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-8 and steps 9.1-9.3 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -39,9 +39,11 @@ startup, and opens the chunk store in `data_dir`. What works:
 - Libraries shared with everyone; Share Admin lists and changes every
   share made (D-034).
 - Download links to files and folders, with optional password and
-  expiry, opened by anyone at `/d/<token>` (D-035, D-036).
+  expiry, opened by anyone at `/d/<token>` (D-035, D-036); upload links
+  to folders at `/u/<token>` that never replace files (D-037).
 
-Decisions: docs/DECISIONS.md D-001 to D-036.
+Decisions: docs/DECISIONS.md D-001 to D-037.
 
 ## Next
-Step 9.3, upload links (PLAN.md "9.3"), committed to `main`.
+Step 9.4, link management and attempt limits (PLAN.md "9.4"), committed
+to `main`.

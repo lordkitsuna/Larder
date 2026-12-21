@@ -1,5 +1,5 @@
-//! The dialog where a user makes, sees or deletes their download link to a
-//! file or folder (D-035).
+//! The dialog where a user makes, sees or deletes their links to a file or
+//! folder (D-035): a download link, and for folders an upload link (D-037).
 
 use leptos::prelude::*;
 
@@ -17,7 +17,39 @@ pub fn LinkDialog(
     library_id: String,
     path: String,
     name: String,
+    is_folder: bool,
     on_close: Callback<()>,
+) -> impl IntoView {
+    // The page's own address, for the full link; known in the browser only.
+    let origin = RwSignal::new(String::new());
+    Effect::new(move |_| {
+        origin.set(window().location().origin().unwrap_or_default());
+    });
+    let upload = is_folder.then(|| {
+        view! {
+            <h3 class="share-heading">"Upload link"</h3>
+            <LinkSection library_id=library_id.clone() path=path.clone() kind="upload" origin/>
+        }
+    });
+    view! {
+        <Modal title=format!("Share links for {name}") on_close>
+            {is_folder.then(|| view! { <h3 class="share-heading">"Download link"</h3> })}
+            <LinkSection library_id=library_id.clone() path=path.clone() kind="download" origin/>
+            {upload}
+            <div class="dialog-buttons">
+                <button type="button" class="button subtle" on:click=move |_| on_close.run(())>"Done"</button>
+            </div>
+        </Modal>
+    }
+}
+
+/// One kind of link: the existing one, or a form to make it.
+#[component]
+fn LinkSection(
+    library_id: String,
+    path: String,
+    kind: &'static str,
+    origin: RwSignal<String>,
 ) -> impl IntoView {
     let create = ServerAction::<CreateLink>::new();
     let delete = ServerAction::<DeleteLink>::new();
@@ -26,16 +58,16 @@ pub fn LinkDialog(
         move || (create.version().get(), delete.version().get()),
         move |_| {
             let (library_id, path) = place.get_value();
-            item_link(library_id, path)
+            item_link(library_id, path, kind.to_owned())
         },
     );
-    // The page's own address, for the full link; known in the browser only.
-    let origin = RwSignal::new(String::new());
-    Effect::new(move |_| {
-        origin.set(window().location().origin().unwrap_or_default());
-    });
+    let explanation = if kind == "upload" {
+        "Anyone with the link can add files to this folder, without seeing what is in it."
+    } else {
+        "Anyone with the link can view and download it."
+    };
     view! {
-        <Modal title=format!("Share link for {name}") on_close>
+        <div class=format!("link-section link-{kind}")>
             <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
                 {move || link.get().map(|result| match result {
                     Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
@@ -46,27 +78,30 @@ pub fn LinkDialog(
                             <ActionForm action=create attr:class="link-form">
                                 <input type="hidden" name="library_id" value=library_id/>
                                 <input type="hidden" name="path" value=path/>
-                                <p class="muted">"Anyone with the link can view and download it."</p>
-                                <label class="field">
-                                    <span>"Password (optional, at least 8 characters)"</span>
-                                    <input type="password" name="password" autocomplete="new-password" minlength="8"/>
-                                </label>
-                                <label class="field">
-                                    <span>"Expires after days (optional)"</span>
-                                    <input type="number" name="expire_days" min="1" max="3650" placeholder="Never"/>
-                                </label>
-                                <ActionError value=Signal::derive(move || create.value().get().map(|result| result.map(|_| ())))/>
-                                <div class="dialog-buttons">
-                                    <button type="button" class="button subtle" on:click=move |_| on_close.run(())>"Cancel"</button>
-                                    <button type="submit" class="button" disabled=move || create.pending().get()>"Create link"</button>
+                                <input type="hidden" name="kind" value=kind/>
+                                <p class="muted">{explanation}</p>
+                                <div class="link-options">
+                                    <label class="field">
+                                        <span>"Password (optional)"</span>
+                                        <input type="password" name="password" autocomplete="new-password" minlength="8"
+                                            placeholder="8 characters or more"/>
+                                    </label>
+                                    <label class="field">
+                                        <span>"Expires in days (optional)"</span>
+                                        <input type="number" name="expire_days" min="1" max="3650" placeholder="Never"/>
+                                    </label>
                                 </div>
+                                <ActionError value=Signal::derive(move || create.value().get().map(|result| result.map(|_| ())))/>
+                                <button type="submit" class="button" disabled=move || create.pending().get()>
+                                    {if kind == "upload" { "Create upload link" } else { "Create link" }}
+                                </button>
                             </ActionForm>
                         }
                         .into_any()
                     }
                 })}
             </Transition>
-        </Modal>
+        </div>
     }
 }
 
@@ -88,7 +123,12 @@ fn ExistingLink(
     } else {
         "no password"
     };
-    let token = link.token.clone();
+    let counts = if link.kind == "upload" {
+        format!("{} visits", link.views)
+    } else {
+        format!("{} views · {} downloads", link.views, link.downloads)
+    };
+    let token = link.token;
     view! {
         <div class="link-url">
             <input type="text" class="link-url-field" readonly aria-label="Link" prop:value=url
@@ -105,17 +145,12 @@ fn ExistingLink(
                 let _ = window().navigator().clipboard().write_text(&url());
                 copied.set(true);
             }>{move || if copied.get() { "Copied" } else { "Copy" }}</button>
-        </div>
-        <p class="muted link-facts">
-            {expiry} " · " {password} " · "
-            {link.views} " views · " {link.downloads} " downloads"
-        </p>
-        <ActionError value=delete.value()/>
-        <div class="dialog-buttons">
             <button type="button" class="button subtle"
                 on:click=move |_| { delete.dispatch(DeleteLink { token: token.clone() }); }>
-                "Delete link"
+                "Delete"
             </button>
         </div>
+        <p class="muted link-facts">{expiry} " · " {password} " · " {counts}</p>
+        <ActionError value=delete.value()/>
     }
 }

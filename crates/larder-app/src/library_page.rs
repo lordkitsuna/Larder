@@ -61,8 +61,9 @@ enum Dialog {
     DeleteMany(Vec<String>),
     /// The path of a folder to share (D-033).
     Share(String),
-    /// The path and name of a file or folder to make a link to (D-035).
-    Link(String, String),
+    /// The path and name of a file or folder to make links to, and
+    /// whether it is a folder (D-035, D-037).
+    Link(String, String, bool),
 }
 
 /// The folder view.
@@ -281,8 +282,8 @@ pub fn LibraryPage() -> impl IntoView {
                         .map(|library| view! { <ShareDialog library path=folder on_close=close/> })
                         .into_any()
                 }
-                Dialog::Link(file, name) => view! {
-                    <LinkDialog library_id=id path=file name on_close=close/>
+                Dialog::Link(target, name, is_folder) => view! {
+                    <LinkDialog library_id=id path=target name is_folder on_close=close/>
                 }
                 .into_any(),
                 Dialog::Delete(entry) => {
@@ -778,7 +779,12 @@ fn RowMenu(
     let items = share
         .map(|path| ("Share", Dialog::Share(path)))
         .into_iter()
-        .chain(link.map(|path| ("Share link", Dialog::Link(path, entry.name.clone()))))
+        .chain(link.map(|path| {
+            (
+                "Share link",
+                Dialog::Link(path, entry.name.clone(), entry.is_folder),
+            )
+        }))
         .chain(
             can_write
                 .then(|| {

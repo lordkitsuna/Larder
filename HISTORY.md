@@ -536,3 +536,22 @@ Tests:
   "Download all" works, a subfolder and a Markdown file inside open, the
   breadcrumbs lead back, and `..` lists nothing.
 
+## 9.3 Upload links (2026-12-20)
+`larder_db::SaveAs` (`commit_file` numbers a taken name inside its
+transaction) and `CommittedFile::name`; `create_upload_link`,
+`upload_link_of`, `upload_through_link`, `upload_stream_as`; the server's
+`PUT /api/v1/links/{token}/upload` and kind checks; `/u/` public. The
+app: link kinds in `links_api`, the dialog with a download and an upload
+section for folders, `LinkUploader` on the link page (streamed `fetch`
+PUTs; web-sys `RequestInit` and `Response`), `link_upload_href`.
+
+Tests:
+- server (DB): no session needed; taken names get numbers and the
+  existing file is untouched; names only (`..`, `/`, empty refused); an
+  upload link shows and serves nothing; a download link takes no uploads;
+  upload links are for folders only;
+- e2e: Alice makes an upload link to a folder (the download link stays
+  separate); signed out, two files go in, a repeated name is "Uploaded as
+  two (1).txt"; Alice sees all three. The folder-link test now picks the
+  dialog's download section (it raced with the new upload section).
+

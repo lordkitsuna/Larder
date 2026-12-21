@@ -132,6 +132,14 @@ pub fn link_file_href(token: &str, path: &str, what: &str) -> String {
     href
 }
 
+/// Where a file called `name` is uploaded through the upload link `token`
+/// (D-037).
+pub fn link_upload_href(token: &str, name: &str) -> String {
+    let mut href = format!("/api/v1/links/{token}/upload?name=");
+    push_query_value(&mut href, name);
+    href
+}
+
 /// A zip of the folder at `path` inside the share link `token`.
 pub fn link_zip_href(token: &str, path: &str) -> String {
     let mut href = format!("/api/v1/links/{token}/zip?path=");

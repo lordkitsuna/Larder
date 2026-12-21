@@ -25,6 +25,7 @@ pub use database::MIGRATOR;
 pub use database_url::DatabaseUrl;
 pub use files::CommittedFile;
 pub use files::NewFileVersion;
+pub use files::SaveAs;
 pub use files::SubtreeEntry;
 pub use files::VersionChunk;
 pub use folder_shares::FolderShareRecord;

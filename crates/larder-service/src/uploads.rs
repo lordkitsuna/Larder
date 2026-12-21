@@ -12,6 +12,7 @@ use larder_core::LibraryId;
 use larder_db::CommittedFile;
 use larder_db::Database;
 use larder_db::NewFileVersion;
+use larder_db::SaveAs;
 use larder_db::UserRecord;
 
 use crate::chunk_writer::ChunkWriter;
@@ -139,6 +140,18 @@ pub async fn commit_file(
     path: &EntryPath,
     chunks: &[ChunkId],
 ) -> Result<CommittedFile, FilesError> {
+    commit_file_as(database, user, library_id, path, chunks, SaveAs::NewVersion).await
+}
+
+/// [`commit_file`], choosing what happens when a file has the name.
+pub(crate) async fn commit_file_as(
+    database: &Database,
+    user: &UserRecord,
+    library_id: LibraryId,
+    path: &EntryPath,
+    chunks: &[ChunkId],
+    save_as: SaveAs,
+) -> Result<CommittedFile, FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
     let scope = writable(database, user, library_id).await?;
     let (library_id, parent_path) = (scope.id(), scope.real(&parent_path));
@@ -151,7 +164,7 @@ pub async fn commit_file(
         chunk_ids: chunks.iter().map(|id| *id.as_bytes()).collect(),
     };
     Ok(database
-        .commit_file(library_id, parent.node_id, name, &version, user.id)
+        .commit_file(library_id, parent.node_id, name, &version, user.id, save_as)
         .await?)
 }
 
@@ -172,7 +185,34 @@ pub async fn upload_stream<S, B, E>(
     user: &UserRecord,
     library_id: LibraryId,
     path: &EntryPath,
+    body: S,
+) -> Result<CommittedFile, FilesError>
+where
+    S: futures::Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
+    upload_stream_as(
+        database,
+        writer,
+        user,
+        library_id,
+        path,
+        body,
+        SaveAs::NewVersion,
+    )
+    .await
+}
+
+/// [`upload_stream`], choosing what happens when a file has the name.
+pub(crate) async fn upload_stream_as<S, B, E>(
+    database: &Database,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    library_id: LibraryId,
+    path: &EntryPath,
     mut body: S,
+    save_as: SaveAs,
 ) -> Result<CommittedFile, FilesError>
 where
     S: futures::Stream<Item = Result<B, E>> + Unpin,
@@ -215,7 +255,7 @@ where
     while let Some(result) = in_flight.next().await {
         result?;
     }
-    commit_file(database, user, library_id, path, &ids).await
+    commit_file_as(database, user, library_id, path, &ids, save_as).await
 }
 
 /// A chunker callback that copies each chunk into `ready`.

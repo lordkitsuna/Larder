@@ -103,13 +103,39 @@ pub async fn create_download_link(
     path: &EntryPath,
     options: LinkOptions,
 ) -> Result<LinkRecord, LinkError> {
+    create_link(database, user, id, path, options, LinkKind::Download).await
+}
+
+/// Makes an upload link to the folder at `path` (D-037): visitors add
+/// files to it and see nothing of it.
+pub async fn create_upload_link(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    options: LinkOptions,
+) -> Result<LinkRecord, LinkError> {
+    create_link(database, user, id, path, options, LinkKind::Upload).await
+}
+
+async fn create_link(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    options: LinkOptions,
+    kind: LinkKind,
+) -> Result<LinkRecord, LinkError> {
     let scope = scope(database, user, id, Access::ReadWrite).await?;
     let entry = database
         .resolve_path(scope.id(), scope.real(path).names())
         .await?
         .ok_or(FilesError::NotFound)?;
+    if kind == LinkKind::Upload && !entry.is_folder {
+        return Err(FilesError::NotAFolder.into());
+    }
     if database
-        .link_of_node(user.id, scope.id(), entry.node_id, LinkKind::Download)
+        .link_of_node(user.id, scope.id(), entry.node_id, kind)
         .await?
         .is_some()
     {
@@ -142,7 +168,7 @@ pub async fn create_download_link(
             scope: id,
             node: entry.node_id,
             maker: user.id,
-            kind: LinkKind::Download,
+            kind,
             password_hash: password_hash.as_deref(),
             expires_at,
         })
@@ -156,13 +182,33 @@ pub async fn download_link_of(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<Option<LinkRecord>, LinkError> {
+    link_of(database, user, id, path, LinkKind::Download).await
+}
+
+/// The user's upload link to the folder at `path`, if they made one.
+pub async fn upload_link_of(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<Option<LinkRecord>, LinkError> {
+    link_of(database, user, id, path, LinkKind::Upload).await
+}
+
+async fn link_of(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    kind: LinkKind,
+) -> Result<Option<LinkRecord>, LinkError> {
     let scope = scope(database, user, id, Access::Read).await?;
     let entry = database
         .resolve_path(scope.id(), scope.real(path).names())
         .await?
         .ok_or(FilesError::NotFound)?;
     Ok(database
-        .link_of_node(user.id, scope.id(), entry.node_id, LinkKind::Download)
+        .link_of_node(user.id, scope.id(), entry.node_id, kind)
         .await?)
 }
 
@@ -239,6 +285,37 @@ pub async fn open_link(database: &Database, token: &str) -> Result<OpenLink, Lin
         path,
         name,
     })
+}
+
+/// Uploads a file called `name` through an upload link into its folder,
+/// as the link's maker; a taken name gets a number, so nothing is ever
+/// replaced. Returns the name it got.
+pub async fn upload_through_link<S, B, E>(
+    database: &Database,
+    writer: &crate::ChunkWriter,
+    link: &OpenLink,
+    name: &larder_core::EntryName,
+    body: S,
+) -> Result<larder_core::EntryName, LinkError>
+where
+    S: futures::Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
+    if link.link.kind != LinkKind::Upload || !link.is_folder {
+        return Err(LinkError::NotFound);
+    }
+    let committed = crate::uploads::upload_stream_as(
+        database,
+        writer,
+        &link.maker,
+        link.scope,
+        &link.path.join(name.clone()),
+        body,
+        larder_db::SaveAs::NewFile,
+    )
+    .await?;
+    Ok(committed.name)
 }
 
 /// Counts a visit to the link's page.

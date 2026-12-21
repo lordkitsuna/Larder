@@ -24,8 +24,9 @@ fn is_public(path: &str) -> bool {
         LOGIN_PATH | "/healthz" | "/favicon.svg" | "/upload-worker.js"
     ) || path.starts_with("/pkg/")
         || path.starts_with("/api/")
-        // Share links: their pages check the link (D-035).
+        // Share links: their pages check the link (D-035, D-037).
         || path.starts_with("/d/")
+        || path.starts_with("/u/")
 }
 
 /// Puts a [`CurrentUser`] into the request's extensions. Signed-out `GET`s of
@@ -71,6 +72,7 @@ mod tests {
             "/pkg/larder.wasm",
             "/api/login",
             "/d/0123456789abcdef0123456789abcdef",
+            "/u/0123456789abcdef0123456789abcdef",
         ] {
             assert!(is_public(path), "{path} must be public");
         }

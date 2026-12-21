@@ -10,6 +10,8 @@ use crate::files_api::Viewer;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkInfo {
     pub token: String,
+    /// `"download"` or `"upload"`.
+    pub kind: String,
     pub has_password: bool,
     /// Seconds since 1970.
     pub expires_at: Option<i64>,
@@ -18,15 +20,12 @@ pub struct LinkInfo {
 }
 
 impl LinkInfo {
-    /// The link's page, from the site's root.
+    /// The link's page, from the site's root: `/d/` for downloads, `/u/`
+    /// for uploads.
     pub fn href(&self) -> String {
-        link_href(&self.token)
+        let prefix = if self.kind == "upload" { "u" } else { "d" };
+        format!("/{prefix}/{}", self.token)
     }
-}
-
-/// The page of the link `token`.
-fn link_href(token: &str) -> String {
-    format!("/d/{token}")
 }
 
 /// What a link's page shows.
@@ -36,6 +35,11 @@ pub enum LinkShown {
     File(LinkedFile),
     /// A folder of a folder link.
     Folder(LinkedFolder),
+    /// An upload link's page: the folder's name and who shared it.
+    Upload {
+        name: String,
+        owner: String,
+    },
     /// The link has a password and this browser hasn't given it.
     Locked,
     Expired,
@@ -111,6 +115,7 @@ pub(crate) mod server {
     pub fn link_info(link: larder_service::LinkRecord) -> LinkInfo {
         LinkInfo {
             token: link.token,
+            kind: link.kind.as_str().to_owned(),
             has_password: link.password_hash.is_some(),
             expires_at: link.expires_at,
             views: link.views,
@@ -119,31 +124,38 @@ pub(crate) mod server {
     }
 }
 
-/// The signed-in user's download link to the item at `path`, if any.
+/// The signed-in user's link of `kind` (`"download"` or `"upload"`) to
+/// the item at `path`, if any.
 #[server(endpoint = "item_link")]
 pub async fn item_link(
     library_id: String,
     path: String,
+    kind: String,
 ) -> Result<Option<LinkInfo>, ServerFnError> {
     use crate::files_api::server as files;
     let (services, user) = crate::auth::signed_in()?;
-    let link = larder_service::download_link_of(
+    let (database, id, path) = (
         &services.database,
-        &user,
         files::library_id(&library_id)?,
-        &files::entry_path(&path)?,
-    )
-    .await
+        files::entry_path(&path)?,
+    );
+    let link = if kind == "upload" {
+        larder_service::upload_link_of(database, &user, id, &path).await
+    } else {
+        larder_service::download_link_of(database, &user, id, &path).await
+    }
     .map_err(server::link_error)?;
     Ok(link.map(server::link_info))
 }
 
-/// Makes a download link to the item at `path`: `password` empty for none,
-/// `expire_days` empty for never.
+/// Makes a link of `kind` (`"download"`, or `"upload"` for folders) to
+/// the item at `path`: `password` empty for none, `expire_days` empty for
+/// never.
 #[server(endpoint = "create_link")]
 pub async fn create_link(
     library_id: String,
     path: String,
+    kind: String,
     password: String,
     expire_days: String,
 ) -> Result<LinkInfo, ServerFnError> {
@@ -160,14 +172,16 @@ pub async fn create_link(
         password: (!password.is_empty()).then_some(password),
         expire_days,
     };
-    let link = larder_service::create_download_link(
+    let (database, id, path) = (
         &services.database,
-        &user,
         files::library_id(&library_id)?,
-        &files::entry_path(&path)?,
-        options,
-    )
-    .await
+        files::entry_path(&path)?,
+    );
+    let link = if kind == "upload" {
+        larder_service::create_upload_link(database, &user, id, &path, options).await
+    } else {
+        larder_service::create_download_link(database, &user, id, &path, options).await
+    }
     .map_err(server::link_error)?;
     Ok(server::link_info(link))
 }
@@ -200,6 +214,18 @@ pub async fn open_link(token: String, path: String) -> Result<LinkShown, ServerF
     };
     if !larder_service::is_unlocked(&link, &parts.headers) {
         return Ok(LinkShown::Locked);
+    }
+    if link.link.kind == larder_service::LinkKind::Upload {
+        if path != "/" || !link.is_folder {
+            return Ok(LinkShown::Gone);
+        }
+        larder_service::count_link_view(&services.database, &link)
+            .await
+            .map_err(server::link_error)?;
+        return Ok(LinkShown::Upload {
+            owner: files::owner_name(link.maker.clone()),
+            name: link.name,
+        });
     }
     let inner = files::entry_path(&path)?;
     let target = if inner.is_root() {

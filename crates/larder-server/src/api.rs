@@ -29,6 +29,7 @@ use larder_service::CommittedFile;
 use larder_service::CurrentUser;
 use larder_service::FilesError;
 use larder_service::LinkError;
+use larder_service::LinkKind;
 use larder_service::OpenLink;
 use larder_service::UserRecord;
 use serde::Deserialize;
@@ -64,6 +65,10 @@ pub fn routes() -> Router<AppState> {
         .route("/links/{token}/download", get(link_download))
         .route("/links/{token}/view", get(link_view))
         .route("/links/{token}/zip", get(link_zip))
+        .route(
+            "/links/{token}/upload",
+            put(link_upload).layer(DefaultBodyLimit::disable()),
+        )
         // Streamed without a size limit (quotas come in phase 11).
         .route(
             "/libraries/{library}/upload",
@@ -621,18 +626,32 @@ struct LinkQuery {
     path: Option<String>,
 }
 
-/// The working, unlocked link `token` and the path in its scope of what
-/// `query` asks for.
+/// The working, unlocked link `token` of `kind`.
+async fn unlocked_link(
+    state: &AppState,
+    token: &str,
+    headers: &HeaderMap,
+    kind: LinkKind,
+) -> Result<OpenLink, ApiError> {
+    let link = larder_service::open_link(&state.services.database, token).await?;
+    if link.link.kind != kind {
+        return Err(LinkError::NotFound.into());
+    }
+    if !larder_service::is_unlocked(&link, headers) {
+        return Err(LinkError::PasswordNeeded.into());
+    }
+    Ok(link)
+}
+
+/// The working, unlocked download link `token` and the path in its scope
+/// of what `query` asks for.
 async fn open_link(
     state: &AppState,
     token: &str,
     query: &LinkQuery,
     headers: &HeaderMap,
 ) -> Result<(OpenLink, EntryPath), ApiError> {
-    let link = larder_service::open_link(&state.services.database, token).await?;
-    if !larder_service::is_unlocked(&link, headers) {
-        return Err(LinkError::PasswordNeeded.into());
-    }
+    let link = unlocked_link(state, token, headers, LinkKind::Download).await?;
     let inner = entry_path(query.path.as_deref().unwrap_or("/"))?;
     let path = if inner.is_root() {
         link.path.clone()
@@ -709,4 +728,43 @@ async fn link_zip(
     let response = send_zip(&state, &link.maker, link.scope, &folder, &query.names, None).await?;
     larder_service::count_link_download(&state.services.database, &link).await?;
     Ok(response)
+}
+
+#[derive(Debug, Deserialize)]
+struct LinkUploadQuery {
+    /// The file's name (no folders).
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+struct LinkUploaded {
+    /// The name the file got: a taken one gets a number.
+    name: String,
+}
+
+/// `PUT /links/{token}/upload?name=`: streams one file into an upload
+/// link's folder (D-037); nothing there is ever replaced.
+async fn link_upload(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Query(query): Query<LinkUploadQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Json<LinkUploaded>, ApiError> {
+    let name = query
+        .name
+        .parse()
+        .map_err(|error| ApiError::from(FilesError::InvalidName(error)))?;
+    let link = unlocked_link(&state, &token, &headers, LinkKind::Upload).await?;
+    let name = larder_service::upload_through_link(
+        &state.services.database,
+        &state.services.chunks,
+        &link,
+        &name,
+        body.into_data_stream(),
+    )
+    .await?;
+    Ok(Json(LinkUploaded {
+        name: name.to_string(),
+    }))
 }

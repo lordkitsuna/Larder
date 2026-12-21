@@ -947,3 +947,23 @@ Carries out D-022.
   counted when the link's own folder is opened, not each subfolder.
 - "Share link" is in folders' menus too.
 
+## D-037 Upload links (2026-12-20)
+- A folder's upload link (`kind = 'upload'` in `share_links`) opens at
+  `/u/<token>` (public, like `/d/`): a drop zone and file picker, nothing
+  of the folder's contents. Folders offer both a download and an upload
+  link in their "Share link" dialog; files only a download link.
+- Files go one at a time as a plain streamed `PUT
+  /api/v1/links/{token}/upload?name=` (the browser streams the `File`;
+  the server chunks it like any streamed upload, as the link's maker). Only
+  names, no paths: the file lands in the link's folder itself.
+- **Nothing is replaced**: `commit_file` takes `SaveAs::NewFile`, which
+  picks the first free "name (n).ext" inside the same transaction and
+  library lock as the commit, so two visitors can't race into one name.
+  The page shows "Uploaded as …" when the name changed.
+- The kinds are kept apart: download endpoints answer 404 for upload links
+  and the upload endpoint 404 for download links. Upload links count
+  visits only.
+- Same rules as download links otherwise: password, expiry, acting as the
+  maker (who needs write access when uploading, so a maker who lost it
+  stops the link).
+

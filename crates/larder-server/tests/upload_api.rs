@@ -1082,3 +1082,132 @@ async fn folder_links_reach_only_their_folder(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unzip(&body), [("b.txt".to_owned(), b"deeper".to_vec())]);
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn upload_links_add_files_and_replace_nothing(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let (app, cookie, library, _store) = setup(pool).await;
+    let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
+        .await
+        .expect("alice can log in");
+    let id = library.parse().expect("a library id");
+    larder_service::ensure_folder(&database, &alice, id, &"/Inbox".parse().expect("valid"))
+        .await
+        .expect("the folder can be made");
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{library}/upload?path=/Inbox/report.txt"),
+        &cookie,
+        "application/octet-stream",
+        b"alice's".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    refused_upload_link_on_a_file(&database, &alice, id).await;
+    let link = larder_service::create_upload_link(
+        &database,
+        &alice,
+        id,
+        &"/Inbox".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    let upload = |name: &str| format!("/api/v1/links/{}/upload?name={name}", link.token);
+
+    // No session needed; a taken name gets a number.
+    for expected in ["report (1).txt", "report (2).txt"] {
+        let (status, body) = send(
+            &app,
+            Method::PUT,
+            &upload("report.txt"),
+            "",
+            "application/octet-stream",
+            b"from a visitor".to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, format!(r#"{{"name":"{expected}"}}"#));
+    }
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{library}/download?path=/Inbox/report.txt"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"alice's", "the existing file is untouched");
+
+    // Names, not paths; an upload link shows nothing.
+    for bad in ["..", "a%2Fb.txt", ""] {
+        let (status, _) = send(
+            &app,
+            Method::PUT,
+            &upload(bad),
+            "",
+            "application/octet-stream",
+            b"x".to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    for what in ["download?path=/report.txt", "zip", "view?path=/report.txt"] {
+        let (status, _, _) = fetch(
+            &app,
+            Method::GET,
+            &format!("/api/v1/links/{}/{what}", link.token),
+            "",
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{what}");
+    }
+
+    // A download link can't take uploads.
+    let download = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &"/Inbox".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/links/{}/upload?name=x.txt", download.token),
+        "",
+        "application/octet-stream",
+        b"x".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+async fn refused_upload_link_on_a_file(
+    database: &Database,
+    alice: &larder_service::UserRecord,
+    id: larder_core::LibraryId,
+) {
+    let result = larder_service::create_upload_link(
+        database,
+        alice,
+        id,
+        &"/Inbox/report.txt".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await;
+    assert!(
+        matches!(
+            result,
+            Err(larder_service::LinkError::Files(
+                larder_service::FilesError::NotAFolder
+            ))
+        ),
+        "upload links are for folders: {result:?}"
+    );
+}

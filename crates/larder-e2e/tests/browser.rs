@@ -1626,7 +1626,7 @@ async fn share_a_file_by_link() {
         .await
         .expect("the menu opens");
     click_text(page, ".row-menu[open] .menu-item", "Share link").await;
-    wait_for_text(page, ".modal h2", "Share link for plan.md").await;
+    wait_for_text(page, ".modal h2", "Share links for plan.md").await;
     wait_until(
         page,
         "document.querySelector('.modal input[name=password]') !== null",
@@ -1756,19 +1756,20 @@ async fn share_a_folder_by_link() {
     .await
     .expect("the menu opens");
     click_text(page, ".row-menu[open] .menu-item", "Share link").await;
+    // Folders have a download and an upload section; use the download one.
     wait_until(
         page,
-        "document.querySelector('.modal button[type=submit]') !== null",
+        "document.querySelector('.link-download button[type=submit]') !== null",
     )
     .await;
-    click(page, ".modal button[type=submit]").await;
+    click(page, ".link-download button[type=submit]").await;
     wait_until(
         page,
-        "document.querySelector('.link-url-field')?.value.includes('/d/') === true",
+        "document.querySelector('.link-download .link-url-field')?.value.includes('/d/') === true",
     )
     .await;
     let link: String = page
-        .evaluate("document.querySelector('.link-url-field').value")
+        .evaluate("document.querySelector('.link-download .link-url-field').value")
         .await
         .expect("the link can be read")
         .into_value()
@@ -1811,6 +1812,107 @@ async fn share_a_folder_by_link() {
         "nothing outside the folder is listed"
     );
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn upload_through_a_link() {
+    let harness = Harness::start("upload_link").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Shared").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Shared").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Inbox").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Inbox").await;
+
+    // Alice makes an upload link to Inbox: folders offer both kinds.
+    page.evaluate("document.querySelector('.item-table .row-menu').open = true")
+        .await
+        .expect("the menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "Share link").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-upload button[type=submit]') !== null",
+    )
+    .await;
+    click(page, ".link-upload button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-upload .link-url-field')?.value.includes('/u/') === true",
+    )
+    .await;
+    let link: String = page
+        .evaluate("document.querySelector('.link-upload .link-url-field').value")
+        .await
+        .expect("the link can be read")
+        .into_value()
+        .expect("a string");
+    assert!(
+        page.evaluate("document.querySelector('.link-download button[type=submit]') !== null")
+            .await
+            .expect("checked")
+            .into_value::<bool>()
+            .expect("a boolean"),
+        "the download link is separate and not made yet"
+    );
+    screenshot(page, "upload-link-dialog").await;
+    click_text(page, ".modal .dialog-buttons button", "Done").await;
+    log_out(page).await;
+
+    // Signed out, two files go in, the second twice.
+    page.goto(link.as_str()).await.expect("the link opens");
+    wait_for_text(page, ".link-title h1", "Upload to Inbox").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.link-drop-input', [new File(['one'], 'one.txt'), new File(['two'], 'two.txt')])",
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "[...document.querySelectorAll('.link-sent-item .upload-done')].length === 2",
+    )
+    .await;
+    page.evaluate("pick('.link-drop-input', [new File(['again'], 'two.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(
+        page,
+        ".link-sent-item .upload-done",
+        "Uploaded as two (1).txt",
+    )
+    .await;
+    screenshot(page, "upload-link-page").await;
+
+    // Alice finds them, nothing replaced.
+    log_in_again(page).await;
+    click_text(page, "a.item-name", "Shared").await;
+    click_text(page, "a.item-name", "Inbox").await;
+    wait_for_text(page, "a.item-name", "two (1).txt").await;
+    assert_eq!(
+        texts(page, "a.item-name").await,
+        ["one.txt", "two (1).txt", "two.txt"]
+    );
+    harness.finish().await;
+}
+
+/// Signs Alice in again from wherever the page is.
+async fn log_in_again(page: &Page) {
+    page.evaluate("location.href = '/login'")
+        .await
+        .expect("the login page opens");
+    wait_until(page, "location.pathname === '/login'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
 }
 
 /// JavaScript for the Download link in the row of the file named `name`.
