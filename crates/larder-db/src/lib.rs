@@ -4,6 +4,7 @@
 mod database;
 mod database_url;
 mod files;
+mod folder_shares;
 mod gc;
 mod groups;
 mod history;
@@ -24,6 +25,9 @@ pub use files::CommittedFile;
 pub use files::NewFileVersion;
 pub use files::SubtreeEntry;
 pub use files::VersionChunk;
+pub use folder_shares::FolderShareRecord;
+pub use folder_shares::Recipient;
+pub use folder_shares::SharedFolder;
 pub use gc::ChunkDeletion;
 pub use groups::GroupNameError;
 pub use groups::GroupRecord;

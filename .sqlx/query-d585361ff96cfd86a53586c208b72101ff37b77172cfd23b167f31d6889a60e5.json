@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE folder_shares SET permission = $5\n             WHERE library_id = $1 AND node_id = $2\n               AND user_id IS NOT DISTINCT FROM $3 AND group_id IS NOT DISTINCT FROM $4\n             RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "folder_shares",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d585361ff96cfd86a53586c208b72101ff37b77172cfd23b167f31d6889a60e5"
+}

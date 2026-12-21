@@ -36,7 +36,7 @@ pub async fn needed_chunks(
     library_id: LibraryId,
     ids: &[ChunkId],
 ) -> Result<Vec<ChunkId>, FilesError> {
-    writable(database, user, library_id).await?;
+    let library_id = writable(database, user, library_id).await?.id();
     let raw: Vec<[u8; 32]> = ids.iter().map(|id| *id.as_bytes()).collect();
     let present: HashSet<[u8; 32]> = database
         .chunks_in_library(library_id, &raw)
@@ -61,7 +61,7 @@ pub async fn upload_chunk(
     claimed: ChunkId,
     data: Vec<u8>,
 ) -> Result<(), FilesError> {
-    writable(database, user, library_id).await?;
+    let library_id = writable(database, user, library_id).await?.id();
     if data.is_empty() || data.len() > max_chunk_size() {
         return Err(FilesError::ChunkSize);
     }
@@ -140,7 +140,8 @@ pub async fn commit_file(
     chunks: &[ChunkId],
 ) -> Result<CommittedFile, FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
-    writable(database, user, library_id).await?;
+    let scope = writable(database, user, library_id).await?;
+    let (library_id, parent_path) = (scope.id(), scope.real(&parent_path));
     let parent = database
         .resolve_path(library_id, parent_path.names())
         .await?
@@ -183,7 +184,7 @@ where
     if path.is_root() {
         return Err(FilesError::IsAFolder);
     }
-    writable(database, user, library_id).await?;
+    let real_id = writable(database, user, library_id).await?.id();
     let mut chunker = Chunker::new(ChunkParams::default());
     let mut ids = Vec::new();
     let mut ready: Vec<(ChunkId, Vec<u8>)> = Vec::new();
@@ -208,7 +209,7 @@ where
             while in_flight.len() >= CHUNKS_IN_FLIGHT {
                 in_flight.next().await.unwrap_or(Ok(()))?;
             }
-            in_flight.push(store_chunk(database, writer, library_id, id, data));
+            in_flight.push(store_chunk(database, writer, real_id, id, data));
         }
     }
     while let Some(result) = in_flight.next().await {

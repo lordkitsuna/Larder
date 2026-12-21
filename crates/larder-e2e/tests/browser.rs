@@ -1430,6 +1430,91 @@ async fn groups_share_libraries() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn share_a_folder() {
+    let harness = Harness::start("folder_share").await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Work").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Work").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    for folder in ["Docs", "Secret"] {
+        click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+        type_into(page, ".modal input[name=name]", folder).await;
+        click(page, ".modal button[type=submit]").await;
+        wait_for_text(page, "a.item-name", folder).await;
+    }
+
+    // Alice shares Docs with Bob, read-write, from the folder's menu.
+    page.evaluate(
+        "[...document.querySelectorAll('.item-table tbody tr')]
+            .find(row => row.querySelector('a.item-name')?.textContent === 'Docs')
+            .querySelector('.row-menu').open = true",
+    )
+    .await
+    .expect("the menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "Share").await;
+    wait_for_text(page, ".modal h2", "Share Docs").await;
+    wait_for_text(page, ".share-none", "Only you can see this folder.").await;
+    type_into(page, ".modal input[name=username]", "bob").await;
+    page.evaluate(
+        "document.querySelector('.modal .share-form select[name=permission]').value = 'rw'",
+    )
+    .await
+    .expect("the permission can be chosen");
+    click(page, ".modal .share-form button[type=submit]").await;
+    wait_for_text(page, ".share-row .share-user", "Bob (bob)").await;
+    screenshot(page, "folder-share-dialog").await;
+    click_text(page, ".modal .dialog-buttons button", "Done").await;
+    log_out(page).await;
+
+    // Bob sees only the folder, as its own root, and can add to it.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "bob", "bob's password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click(page, ".side-nav a[href='/shared']").await;
+    wait_for_text(page, "a.item-name", "Docs").await;
+    let row: Vec<String> = texts(page, ".item-table tbody td").await;
+    assert_eq!(row[2..4], ["Alice".to_owned(), "Read-write".to_owned()]);
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_for_text(page, ".crumb.current", "Docs").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let toolbar = texts(page, ".pane-title .toolbar a.button").await;
+    assert!(
+        !toolbar
+            .iter()
+            .any(|label| label == "Trash" || label == "History"),
+        "trash and history are the library's: {toolbar:?}"
+    );
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "From Bob").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "From Bob").await;
+    screenshot(page, "shared-folder").await;
+    log_out(page).await;
+
+    // Alice finds Bob's folder inside Docs.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click_text(page, "a.item-name", "Work").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, "a.item-name", "From Bob").await;
+    harness.finish().await;
+}
+
 /// JavaScript for the Download link in the row of the file named `name`.
 fn download_link(name: &str) -> String {
     format!(

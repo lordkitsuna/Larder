@@ -87,7 +87,9 @@ impl From<FilesError> for ApiError {
                 StatusCode::CONFLICT
             }
             FilesError::ChunksMissing => StatusCode::CONFLICT,
-            FilesError::ReadOnly | FilesError::OwnerOnly => StatusCode::FORBIDDEN,
+            FilesError::ReadOnly | FilesError::OwnerOnly | FilesError::WholeLibraryOnly => {
+                StatusCode::FORBIDDEN
+            }
             FilesError::NoSuchUser | FilesError::NoSuchGroup | FilesError::ShareWithOwner => {
                 StatusCode::BAD_REQUEST
             }

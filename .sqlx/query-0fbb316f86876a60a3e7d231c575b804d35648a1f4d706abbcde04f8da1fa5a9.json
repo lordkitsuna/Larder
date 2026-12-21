@@ -1,0 +1,168 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id AS share_id, s.node_id, s.permission,\n                      l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      u.username, u.display_name, u.is_admin\n               FROM folder_shares s\n               JOIN libraries l ON l.id = s.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE l.deleted_at IS NULL\n                 AND (($1::bigint IS NOT NULL AND s.user_id = $1)\n                      OR ($2::bigint IS NOT NULL AND s.group_id = $2))\n               ORDER BY s.created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "share_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "folder_shares",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "folder_shares",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "permission",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "folder_shares",
+            "name": "permission"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "owner_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "head_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "head_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "root_node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "root_node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "history_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "history_days"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "is_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0fbb316f86876a60a3e7d231c575b804d35648a1f4d706abbcde04f8da1fa5a9"
+}

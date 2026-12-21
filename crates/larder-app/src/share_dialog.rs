@@ -1,5 +1,6 @@
-//! The Share dialog of a library (D-031): add people by name with read-only
-//! or read-write access, change it, or remove it.
+//! The Share dialog of a library or a folder in it (D-031 to D-033): add
+//! people by name or groups with read-only or read-write access, change it,
+//! or remove it.
 
 use leptos::prelude::*;
 
@@ -25,21 +26,44 @@ pub fn permission_label(permission: &str) -> &'static str {
     }
 }
 
+/// Shares `library`, or with `path` the folder there.
 #[component]
-pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoView {
+pub fn ShareDialog(
+    library: LibraryInfo,
+    #[prop(optional, into)] path: Option<String>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    let path = StoredValue::new(path.unwrap_or_else(|| "/".to_owned()));
+    let is_folder = path.with_value(|path| !path.trim_matches('/').is_empty());
+    let title = if is_folder {
+        let name = path.with_value(|path| {
+            path.rsplit('/')
+                .find(|piece| !piece.is_empty())
+                .unwrap_or_default()
+                .to_owned()
+        });
+        format!("Share {name}")
+    } else {
+        format!("Share {}", library.name)
+    };
+    let nobody = if is_folder {
+        "Only you can see this folder."
+    } else {
+        "Only you can see this library."
+    };
     let share = ServerAction::<ShareLibrary>::new();
     let unshare = ServerAction::<UnshareLibrary>::new();
     let id = StoredValue::new(library.id.clone());
     let shares = Resource::new(
         move || (share.version().get(), unshare.version().get()),
-        move |_| library_shares(id.get_value()),
+        move |_| library_shares(id.get_value(), path.get_value()),
     );
     let typed = RwSignal::new(String::new());
     let share_group = ServerAction::<ShareLibraryWithGroup>::new();
     let unshare_group = ServerAction::<UnshareLibraryGroup>::new();
     let group_shares = Resource::new(
         move || (share_group.version().get(), unshare_group.version().get()),
-        move |_| library_group_shares(id.get_value()),
+        move |_| library_group_shares(id.get_value(), path.get_value()),
     );
     let groups = Resource::new(|| (), |()| my_groups());
     let name_field = NodeRef::<leptos::html::Input>::new();
@@ -54,9 +78,10 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
     });
 
     view! {
-        <Modal title=format!("Share {}", library.name) on_close>
+        <Modal title on_close>
             <ActionForm action=share attr:class="share-form">
                 <input type="hidden" name="id" value=library.id.clone()/>
+                <input type="hidden" name="path" value=path.get_value()/>
                 <label class="field share-name">
                     <span>"User"</span>
                     <input type="text" name="username" required autofocus autocomplete="off"
@@ -88,6 +113,7 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
                     view! {
                         <ActionForm action=share_group attr:class="share-form share-group-form">
                             <input type="hidden" name="id" value=id.get_value()/>
+                            <input type="hidden" name="path" value=path.get_value()/>
                             <label class="field share-name">
                                 <span>"Group"</span>
                                 <select name="group_id">
@@ -126,6 +152,7 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
                                         on:change=move |event| {
                                             share_group.dispatch(ShareLibraryWithGroup {
                                                 id: id.get_value(),
+                                                path: path.get_value(),
                                                 group_id,
                                                 permission: event_target_value(&event),
                                             });
@@ -135,7 +162,7 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
                                     </select>
                                     <button type="button" class="row-action" title=format!("Stop sharing with the group {name}")
                                         on:click=move |_| {
-                                            unshare_group.dispatch(UnshareLibraryGroup { id: id.get_value(), group_id });
+                                            unshare_group.dispatch(UnshareLibraryGroup { id: id.get_value(), path: path.get_value(), group_id });
                                         }>
                                         "Remove"
                                     </button>
@@ -154,7 +181,7 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
                             .and_then(Result::ok)
                             .is_some_and(|groups| groups.is_empty());
                         no_groups
-                            .then(|| view! { <p class="muted share-none">"Only you can see this library."</p> })
+                            .then(|| view! { <p class="muted share-none">{nobody}</p> })
                             .into_any()
                     }
                     Ok(list) => view! {
@@ -177,6 +204,7 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
                                                 on:change=move |event| {
                                                     share.dispatch(ShareLibrary {
                                                         id: id.get_value(),
+                                                        path: path.get_value(),
                                                         username: username.clone(),
                                                         permission: event_target_value(&event),
                                                     });
@@ -186,7 +214,7 @@ pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoVie
                                             </select>
                                             <button type="button" class="row-action" title=format!("Stop sharing with {name}")
                                                 on:click=move |_| {
-                                                    unshare.dispatch(UnshareLibrary { id: id.get_value(), user_id });
+                                                    unshare.dispatch(UnshareLibrary { id: id.get_value(), path: path.get_value(), user_id });
                                                 }>
                                                 "Remove"
                                             </button>

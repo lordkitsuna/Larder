@@ -1,4 +1,5 @@
-//! "Shared with me": libraries other users have shared (D-031).
+//! "Shared with me": libraries and folders other users have shared (D-031,
+//! D-033).
 
 use leptos::prelude::*;
 use leptos_meta::Title;
@@ -7,6 +8,7 @@ use crate::auth::error_message;
 use crate::format::folder_href;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
+use crate::icons::FolderIcon;
 use crate::icons::LibraryIcon;
 use crate::share_dialog::permission_label;
 use crate::sharing_api::shared_libraries;
@@ -48,7 +50,9 @@ pub fn SharedPage() -> impl IntoView {
                                     .into_iter()
                                     .map(|library| view! {
                                         <tr>
-                                            <td class="icon-cell"><LibraryIcon/></td>
+                                            <td class="icon-cell">
+                                                {if library.folder { view! { <FolderIcon/> }.into_any() } else { view! { <LibraryIcon/> }.into_any() }}
+                                            </td>
                                             <td>
                                                 <a class="item-name" href=folder_href(&library.id, "/")>{library.name.clone()}</a>
                                             </td>

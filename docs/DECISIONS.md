@@ -857,3 +857,27 @@ Carries out D-022.
   group row (the owner's groups) next to the user row, and lists group
   shares with their permission.
 
+## D-033 Folder shares (2026-12-20)
+- **Table** `folder_shares (id uuid, library_id, node_id, user_id | group_id,
+  permission)`: exactly one recipient, one share per folder and recipient
+  (two partial unique indexes). The share names the folder's node, so
+  moving or renaming the folder keeps it; while the folder is deleted the
+  share leads nowhere (and comes back with a restore).
+- **Addressing**: the share's id stands in for a library id (it has the
+  `LibraryId` type), so every page, server function and HTTP endpoint
+  works on a shared folder unchanged. The service resolves an id to a
+  `Scope` (library, access, root path): a library id gives the root, a
+  share id the folder; then every path the user gives is joined below the
+  scope's root, so nothing outside it can be named (names can't be `..`).
+  The scope's root can't be renamed, moved or deleted (`IsRoot`).
+- **Whole-library things** (trash, library history, snapshots, space)
+  refuse a folder scope (`WholeLibraryOnly`, 403): they show the whole
+  library. A file's own history works inside the share.
+- **Who shares**: the library's owner, from the folder's "More" menu (not
+  the root: share the library). Recipients can't share further. A group
+  must have the owner as a member, as for libraries.
+- **Where it shows**: direct folder shares in "Shared with me" with a
+  folder icon; group folder shares on the group's page. The Share dialog
+  is the library's, with a `path` (the server functions take `/` for the
+  whole library).
+

@@ -40,6 +40,19 @@ impl EntryPath {
         names.push(name);
         Self(names)
     }
+
+    /// `inner` (a path from this folder) as a path from the root.
+    #[must_use]
+    pub fn concat(&self, inner: &Self) -> Self {
+        Self(self.0.iter().chain(&inner.0).cloned().collect())
+    }
+
+    /// This path from the folder `base` down, if it is `base` or inside it.
+    pub fn strip_prefix(&self, base: &Self) -> Option<Self> {
+        self.0
+            .strip_prefix(base.0.as_slice())
+            .map(|rest| Self(rest.to_vec()))
+    }
 }
 
 impl FromStr for EntryPath {
@@ -89,5 +102,18 @@ mod tests {
             EntryPath::root().split_last().is_none(),
             "the root has no parent"
         );
+    }
+
+    #[test]
+    fn paths_inside_folders() {
+        let base: EntryPath = "/Work/Docs".parse().expect("valid");
+        let inner: EntryPath = "/a/b.txt".parse().expect("valid");
+        let whole = base.concat(&inner);
+        assert_eq!(whole.to_string(), "/Work/Docs/a/b.txt");
+        assert_eq!(whole.strip_prefix(&base), Some(inner));
+        assert_eq!(base.strip_prefix(&base), Some(EntryPath::root()));
+        let other: EntryPath = "/Work/Docsx/a".parse().expect("valid");
+        assert_eq!(other.strip_prefix(&base), None, "whole names only");
+        assert_eq!(base.concat(&EntryPath::root()), base);
     }
 }

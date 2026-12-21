@@ -33,6 +33,7 @@ use crate::icons::FolderIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
 use crate::modal::Modal;
+use crate::share_dialog::ShareDialog;
 use crate::uploads::Uploads;
 use crate::uploads::dropped_entries;
 use crate::uploads::dropped_items;
@@ -57,6 +58,8 @@ enum Dialog {
     Copy(Vec<String>),
     Delete(EntryInfo),
     DeleteMany(Vec<String>),
+    /// The path of a folder to share (D-033).
+    Share(String),
 }
 
 /// The folder view.
@@ -266,6 +269,15 @@ pub fn LibraryPage() -> impl IntoView {
                     }
                     .into_any()
                 }
+                Dialog::Share(folder) => {
+                    let library = listing
+                        .get_untracked()
+                        .and_then(Result::ok)
+                        .map(|listing| listing.library);
+                    library
+                        .map(|library| view! { <ShareDialog library path=folder on_close=close/> })
+                        .into_any()
+                }
                 Dialog::Delete(entry) => {
                     let what = if entry.is_folder { "the folder" } else { "the file" };
                     let extra = if entry.is_folder { " and everything in it" } else { "" };
@@ -315,6 +327,10 @@ fn FolderView(
     let crumbs = breadcrumbs(&library.id, &library.name, &path);
     // Read-only users see no actions that change the library (D-031).
     let can_write = library.can_write();
+    // Folders are shared by the library's owner, from the library (D-033);
+    // trash and history belong to the whole library.
+    let can_share = library.is_owner() && !library.folder;
+    let whole = !library.folder;
     let is_empty = entries.is_empty();
     let entries = StoredValue::new(entries);
     let sorted = Memo::new(move |_| {
@@ -373,8 +389,10 @@ fn FolderView(
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
                             })}
-                            <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
-                            <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
+                            {whole.then(|| view! {
+                                <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
+                                <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
+                            })}
                             <ViewToggle grid/>
                         </div>
                     }
@@ -418,7 +436,7 @@ fn FolderView(
                         if grid.get() {
                             view! { <ItemGrid entries=sorted library_id row_path selected checked/> }.into_any()
                         } else {
-                            view! { <ItemTable entries=sorted library_id row_path now selected checked sort all_checked all_names can_write open/> }.into_any()
+                            view! { <ItemTable entries=sorted library_id row_path now selected checked sort all_checked all_names can_write can_share open/> }.into_any()
                         }
                     }}
                     {move || {
@@ -493,6 +511,7 @@ fn ItemTable(
     all_checked: impl Fn() -> bool + Copy + Send + Sync + 'static,
     all_names: impl Fn() -> Vec<String> + Copy + Send + Sync + 'static,
     can_write: bool,
+    can_share: bool,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let header = move |key: SortKey, label: &'static str| {
@@ -616,7 +635,10 @@ fn ItemTable(
                                             "Delete"
                                         </button>
                                     })}
-                                    <RowMenu entry=target history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path)) can_write open/>
+                                    <RowMenu entry=target
+                                        history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path))
+                                        share=(entry.is_folder && can_share).then(|| entry_path.clone())
+                                        can_write open/>
                                 </td>
                                 <td class="size-cell">{entry.size.map(format_size)}</td>
                                 <td class="time-cell" title=utc_date_time(entry.changed_at)>
@@ -736,25 +758,33 @@ fn RowMenu(
     entry: EntryInfo,
     /// Files only: the link to the file's history.
     history: Option<String>,
+    /// Folders the user may share: the folder's path (D-033).
+    share: Option<String>,
     /// Without it, only History is offered (D-031).
     can_write: bool,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let menu = NodeRef::<leptos::html::Details>::new();
-    let items = can_write.then(|| {
-        [
-            ("Rename", Dialog::Rename(entry.clone())),
-            ("Move", Dialog::Move(vec![entry.name.clone()])),
-            ("Copy", Dialog::Copy(vec![entry.name])),
-        ]
-    });
+    let items = share
+        .map(|path| ("Share", Dialog::Share(path)))
+        .into_iter()
+        .chain(
+            can_write
+                .then(|| {
+                    [
+                        ("Rename", Dialog::Rename(entry.clone())),
+                        ("Move", Dialog::Move(vec![entry.name.clone()])),
+                        ("Copy", Dialog::Copy(vec![entry.name])),
+                    ]
+                })
+                .into_iter()
+                .flatten(),
+        );
     view! {
         <details class="row-menu" node_ref=menu on:click=|event| event.stop_propagation()>
             <summary class="row-action" title="More">"More"</summary>
             <div class="menu" role="menu">
                 {items
-                    .into_iter()
-                    .flatten()
                     .map(|(label, next)| view! {
                         <button type="button" class="menu-item" role="menuitem"
                             on:click=move |_| {

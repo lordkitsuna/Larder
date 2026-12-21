@@ -171,7 +171,7 @@ mine, manage members (add by name, set admin, remove, leave), rename and
 delete. Libraries can be shared with a group; members get the access, and
 the group's page lists its libraries.
 
-### 8.3 Sharing a folder
+### 8.3 Sharing a folder (done, D-033)
 Share a folder (not just a whole library) with users or groups. Recipients
 see it in "Shared with me" as its own root: the folder's contents, with
 paths inside the share, never anything outside it. Moving or renaming the

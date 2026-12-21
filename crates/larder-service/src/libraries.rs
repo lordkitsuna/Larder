@@ -55,6 +55,8 @@ pub enum FilesError {
     OwnerOnly,
     #[error("no user has this name")]
     NoSuchUser,
+    #[error("only people with the whole library can do this")]
+    WholeLibraryOnly,
     #[error("you are not in a group of this name")]
     NoSuchGroup,
     #[error("a library is not shared with its owner")]
@@ -113,22 +115,62 @@ pub async fn create_library(
     Ok(database.create_library(user.id, &name).await?)
 }
 
-/// The library `id`, if `user` may see it (D-031).
+/// Where a request's paths lead (D-033): a whole library, or a folder of
+/// one shared with the user, addressed by the share's id; then paths start
+/// at that folder and nothing outside it can be reached.
+#[derive(Debug, Clone)]
+pub struct Scope {
+    pub library: LibraryRecord,
+    pub access: Access,
+    /// The shared folder's path in the library; the root for a library.
+    root: EntryPath,
+}
+
+impl Scope {
+    /// The library's own id (not a share's).
+    pub fn id(&self) -> LibraryId {
+        self.library.id
+    }
+
+    /// The shared folder's name, when this is a folder share.
+    pub fn folder_name(&self) -> Option<&EntryName> {
+        self.root.names().last()
+    }
+
+    /// The path in the library of `path` as the user gave it.
+    pub(crate) fn real(&self, path: &EntryPath) -> EntryPath {
+        self.root.concat(path)
+    }
+
+    /// Fails for a folder share: trash, history of the library and its
+    /// snapshots belong to the whole library.
+    pub(crate) fn whole(&self) -> Result<(), FilesError> {
+        if self.root.is_root() {
+            Ok(())
+        } else {
+            Err(FilesError::WholeLibraryOnly)
+        }
+    }
+}
+
+/// The library `id` (or the library of folder share `id`), if `user` may
+/// see it.
 pub async fn library(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<LibraryRecord, FilesError> {
-    Ok(library_with(database, user, id, Access::Read).await?.0)
+    Ok(scope(database, user, id, Access::Read).await?.library)
 }
 
-/// The library `id` and what `user` may do with it, if they may see it.
+/// The library `id` (or folder share `id`) and what `user` may do with it,
+/// if they may see it (D-031, D-033).
 pub async fn library_access(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
-) -> Result<(LibraryRecord, Access), FilesError> {
-    library_with(database, user, id, Access::Read).await
+) -> Result<Scope, FilesError> {
+    scope(database, user, id, Access::Read).await
 }
 
 /// The library `id`, if `user` may change its contents.
@@ -136,8 +178,8 @@ pub(crate) async fn writable(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
-) -> Result<LibraryRecord, FilesError> {
-    Ok(library_with(database, user, id, Access::ReadWrite).await?.0)
+) -> Result<Scope, FilesError> {
+    scope(database, user, id, Access::ReadWrite).await
 }
 
 /// The library `id`, if `user` owns it.
@@ -146,23 +188,36 @@ pub(crate) async fn owned(
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<LibraryRecord, FilesError> {
-    Ok(library_with(database, user, id, Access::Owner).await?.0)
+    Ok(scope(database, user, id, Access::Owner).await?.library)
 }
 
-/// The library `id` and `user`'s access, if it allows `needed`. A library
-/// they can't see at all is "not found", so its id can't be probed.
-async fn library_with(
+/// The scope `id` names for `user`, if their access allows `needed`. What
+/// they can't see at all is "not found", so ids can't be probed.
+pub(crate) async fn scope(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     needed: Access,
-) -> Result<(LibraryRecord, Access), FilesError> {
-    let (library, access) = database
-        .library_access(id, user.id)
-        .await?
-        .ok_or(FilesError::LibraryNotFound)?;
+) -> Result<Scope, FilesError> {
+    let found = match database.library_access(id, user.id).await? {
+        Some((library, access)) => Some((library, access, EntryPath::root())),
+        None => match database.folder_share_access(id, user.id).await? {
+            // While the folder is deleted the share leads nowhere.
+            Some((library, permission, node)) => match path_in(database, library.id, node).await {
+                Ok(root) => Some((library, permission.access(), root)),
+                Err(FilesError::NotFound) => None,
+                Err(error) => return Err(error),
+            },
+            None => None,
+        },
+    };
+    let (library, access, root) = found.ok_or(FilesError::LibraryNotFound)?;
     if access.allows(needed) {
-        Ok((library, access))
+        Ok(Scope {
+            library,
+            access,
+            root,
+        })
     } else if needed == Access::Owner {
         Err(FilesError::OwnerOnly)
     } else {
@@ -178,7 +233,7 @@ pub async fn rename_library(
     name: &str,
 ) -> Result<(), FilesError> {
     let name: EntryName = name.parse()?;
-    owned(database, user, id).await?;
+    let id = owned(database, user, id).await?.id;
     Ok(database.rename_library(id, &name).await?)
 }
 
@@ -188,7 +243,7 @@ pub async fn delete_library(
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<(), FilesError> {
-    owned(database, user, id).await?;
+    let id = owned(database, user, id).await?.id;
     Ok(database.delete_library(id).await?)
 }
 
@@ -199,7 +254,8 @@ pub async fn list_folder(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<Vec<EntryRecord>, FilesError> {
-    library(database, user, id).await?;
+    let scope = scope(database, user, id, Access::Read).await?;
+    let (id, path) = (scope.id(), scope.real(path));
     let folder = database
         .resolve_path(id, path.names())
         .await?
@@ -218,7 +274,8 @@ pub async fn create_folder(
     path: &EntryPath,
 ) -> Result<(), FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::NameTaken)?;
-    writable(database, user, id).await?;
+    let scope = writable(database, user, id).await?;
+    let (id, parent_path) = (scope.id(), scope.real(&parent_path));
     let parent = database
         .resolve_path(id, parent_path.names())
         .await?
@@ -237,9 +294,16 @@ pub async fn rename_path(
     path: &EntryPath,
     name: &EntryName,
 ) -> Result<(), FilesError> {
-    let (entry, parent) = entry_and_parent(database, user, id, path).await?;
+    let (scope, entry, parent) = entry_and_parent(database, user, id, path).await?;
     database
-        .move_entry(id, entry, parent, Some(name), OnConflict::Fail, user.id)
+        .move_entry(
+            scope.id(),
+            entry,
+            parent,
+            Some(name),
+            OnConflict::Fail,
+            user.id,
+        )
         .await?;
     Ok(())
 }
@@ -253,10 +317,10 @@ pub async fn move_path(
     path: &EntryPath,
     target: &EntryPath,
 ) -> Result<EntryName, FilesError> {
-    let (entry, _) = entry_and_parent(database, user, id, path).await?;
-    let target = folder_node(database, id, target).await?;
+    let (scope, entry, _) = entry_and_parent(database, user, id, path).await?;
+    let target = folder_node(database, &scope, target).await?;
     Ok(database
-        .move_entry(id, entry, target, None, OnConflict::Number, user.id)
+        .move_entry(scope.id(), entry, target, None, OnConflict::Number, user.id)
         .await?)
 }
 
@@ -269,9 +333,11 @@ pub async fn copy_path(
     path: &EntryPath,
     target: &EntryPath,
 ) -> Result<EntryName, FilesError> {
-    let (entry, _) = entry_and_parent(database, user, id, path).await?;
-    let target = folder_node(database, id, target).await?;
-    let (name, _) = database.copy_entry(id, entry, target, user.id).await?;
+    let (scope, entry, _) = entry_and_parent(database, user, id, path).await?;
+    let target = folder_node(database, &scope, target).await?;
+    let (name, _) = database
+        .copy_entry(scope.id(), entry, target, user.id)
+        .await?;
     Ok(name)
 }
 
@@ -285,9 +351,11 @@ pub async fn move_paths(
     names: &[EntryName],
     target: &EntryPath,
 ) -> Result<Vec<EntryName>, FilesError> {
-    let nodes = children_named(database, user, id, folder, names).await?;
-    let target = folder_node(database, id, target).await?;
-    Ok(database.move_entries(id, &nodes, target, user.id).await?)
+    let (scope, nodes) = children_named(database, user, id, folder, names).await?;
+    let target = folder_node(database, &scope, target).await?;
+    Ok(database
+        .move_entries(scope.id(), &nodes, target, user.id)
+        .await?)
 }
 
 /// Copies the entries `names` of the folder `folder` into the folder `target`
@@ -300,9 +368,11 @@ pub async fn copy_paths(
     names: &[EntryName],
     target: &EntryPath,
 ) -> Result<Vec<EntryName>, FilesError> {
-    let nodes = children_named(database, user, id, folder, names).await?;
-    let target = folder_node(database, id, target).await?;
-    let (names, _) = database.copy_entries(id, &nodes, target, user.id).await?;
+    let (scope, nodes) = children_named(database, user, id, folder, names).await?;
+    let target = folder_node(database, &scope, target).await?;
+    let (names, _) = database
+        .copy_entries(scope.id(), &nodes, target, user.id)
+        .await?;
     Ok(names)
 }
 
@@ -315,8 +385,8 @@ pub async fn delete_paths(
     folder: &EntryPath,
     names: &[EntryName],
 ) -> Result<u64, FilesError> {
-    let nodes = children_named(database, user, id, folder, names).await?;
-    Ok(database.delete_entries(id, &nodes, user.id).await?)
+    let (scope, nodes) = children_named(database, user, id, folder, names).await?;
+    Ok(database.delete_entries(scope.id(), &nodes, user.id).await?)
 }
 
 /// Creates an empty file at `path`; fails if something has that name.
@@ -326,27 +396,32 @@ pub async fn create_file(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<(), FilesError> {
-    writable(database, user, id).await?;
-    if database.resolve_path(id, path.names()).await?.is_some() {
+    let scope = writable(database, user, id).await?;
+    let real = scope.real(path);
+    if database
+        .resolve_path(scope.id(), real.names())
+        .await?
+        .is_some()
+    {
         return Err(FilesError::NameTaken);
     }
     crate::uploads::commit_file(database, user, id, path, &[]).await?;
     Ok(())
 }
 
-/// The nodes of the entries `names` in the folder `folder`, after the access
-/// check; all must exist.
+/// The scope and the nodes of the entries `names` in the folder `folder`,
+/// after the access check; all must exist.
 async fn children_named(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     folder: &EntryPath,
     names: &[EntryName],
-) -> Result<Vec<NodeId>, FilesError> {
-    writable(database, user, id).await?;
-    let parent = folder_node(database, id, folder).await?;
-    let children = database.list_folder(id, parent).await?;
-    names
+) -> Result<(Scope, Vec<NodeId>), FilesError> {
+    let scope = writable(database, user, id).await?;
+    let parent = folder_node(database, &scope, folder).await?;
+    let children = database.list_folder(scope.id(), parent).await?;
+    let nodes = names
         .iter()
         .map(|name| {
             children
@@ -355,33 +430,36 @@ async fn children_named(
                 .map(|child| child.node_id)
                 .ok_or(FilesError::NotFound)
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((scope, nodes))
 }
 
-/// The node of the entry at `path` and of its folder, after the access check.
+/// The scope, the node of the entry at `path` and of its folder, after the
+/// access check. The scope's root itself can't be renamed or moved.
 async fn entry_and_parent(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
-) -> Result<(NodeId, NodeId), FilesError> {
+) -> Result<(Scope, NodeId, NodeId), FilesError> {
     let (parent_path, _) = path.split_last().ok_or(FilesError::IsRoot)?;
-    writable(database, user, id).await?;
+    let scope = writable(database, user, id).await?;
     let entry = database
-        .resolve_path(id, path.names())
+        .resolve_path(scope.id(), scope.real(path).names())
         .await?
         .ok_or(FilesError::NotFound)?;
-    let parent = folder_node(database, id, &parent_path).await?;
-    Ok((entry.node_id, parent))
+    let parent = folder_node(database, &scope, &parent_path).await?;
+    Ok((scope, entry.node_id, parent))
 }
 
+/// The node of the folder at `path` (as the user gave it).
 async fn folder_node(
     database: &Database,
-    id: LibraryId,
+    scope: &Scope,
     path: &EntryPath,
 ) -> Result<NodeId, FilesError> {
     let folder = database
-        .resolve_path(id, path.names())
+        .resolve_path(scope.id(), scope.real(path).names())
         .await?
         .ok_or(FilesError::NotFound)?;
     if !folder.is_folder {
@@ -398,13 +476,18 @@ pub async fn ensure_folder(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<(), FilesError> {
-    writable(database, user, id).await?;
-    let names = path.names();
+    let scope = writable(database, user, id).await?;
+    let id = scope.id();
+    // Below the scope's root, which exists.
+    let base = scope.real(&EntryPath::root());
+    let base_depth = base.names().len();
+    let real = scope.real(path);
+    let names = real.names();
     let mut parent = database
-        .resolve_path(id, &[])
+        .resolve_path(id, base.names())
         .await?
         .ok_or(FilesError::LibraryNotFound)?;
-    for depth in 1..=names.len() {
+    for depth in base_depth + 1..=names.len() {
         let existing = match database.resolve_path(id, &names[..depth]).await? {
             Some(entry) => entry,
             None => {
@@ -441,12 +524,14 @@ pub async fn delete_path(
     if path.is_root() {
         return Err(FilesError::IsRoot);
     }
-    writable(database, user, id).await?;
+    let scope = writable(database, user, id).await?;
     let entry = database
-        .resolve_path(id, path.names())
+        .resolve_path(scope.id(), scope.real(path).names())
         .await?
         .ok_or(FilesError::NotFound)?;
-    Ok(database.delete_entry(id, entry.node_id, user.id).await?)
+    Ok(database
+        .delete_entry(scope.id(), entry.node_id, user.id)
+        .await?)
 }
 
 /// The library's trash, newest deletes first.
@@ -455,8 +540,9 @@ pub async fn list_trash(
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<Vec<TrashRecord>, FilesError> {
-    library(database, user, id).await?;
-    Ok(database.list_trash(id).await?)
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    Ok(database.list_trash(scope.id()).await?)
 }
 
 /// Puts a trash item back (see `Database::restore_from_trash`). Returns the
@@ -468,7 +554,9 @@ pub async fn restore_from_trash(
     node: NodeId,
     deleted_seq: i64,
 ) -> Result<EntryPath, FilesError> {
-    writable(database, user, id).await?;
+    let scope = writable(database, user, id).await?;
+    scope.whole()?;
+    let id = scope.id();
     let (folder, name) = database
         .restore_from_trash(id, node, deleted_seq, user.id)
         .await?;
@@ -484,7 +572,9 @@ pub async fn list_changes(
     before: Option<i64>,
     limit: i64,
 ) -> Result<Vec<ChangeRecord>, FilesError> {
-    library(database, user, id).await?;
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    let id = scope.id();
     let since = database.oldest_snapshot(id).await?;
     Ok(database.list_changes(id, since, before, limit).await?)
 }
@@ -509,7 +599,9 @@ pub async fn change(
     id: LibraryId,
     seq: i64,
 ) -> Result<ChangeRecord, FilesError> {
-    library(database, user, id).await?;
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    let id = scope.id();
     snapshot_kept(database, id, seq).await?;
     database.change(id, seq).await?.ok_or(FilesError::NotFound)
 }
@@ -522,7 +614,9 @@ pub async fn list_folder_at(
     seq: i64,
     path: &EntryPath,
 ) -> Result<Vec<EntryRecord>, FilesError> {
-    library(database, user, id).await?;
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    let id = scope.id();
     snapshot_kept(database, id, seq).await?;
     let folder = database
         .resolve_path_at(id, seq, path.names())
@@ -546,7 +640,9 @@ pub async fn restore_from_snapshot(
     if path.is_root() {
         return Err(FilesError::IsRoot);
     }
-    writable(database, user, id).await?;
+    let scope = writable(database, user, id).await?;
+    scope.whole()?;
+    let id = scope.id();
     snapshot_kept(database, id, seq).await?;
     let entry = database
         .resolve_path_at(id, seq, path.names())
@@ -566,7 +662,7 @@ pub async fn restore_library(
     id: LibraryId,
     seq: i64,
 ) -> Result<bool, FilesError> {
-    owned(database, user, id).await?;
+    let id = owned(database, user, id).await?.id;
     snapshot_kept(database, id, seq).await?;
     Ok(database.restore_library(id, seq, user.id).await?)
 }
@@ -578,8 +674,9 @@ pub async fn library_space(
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<(i64, i64), FilesError> {
-    library(database, user, id).await?;
-    Ok(database.library_space(id).await?)
+    let scope = scope(database, user, id, Access::Read).await?;
+    scope.whole()?;
+    Ok(database.library_space(scope.id()).await?)
 }
 
 /// Sets how many days a library of `user` keeps history: `None` keeps
@@ -590,7 +687,7 @@ pub async fn set_history_days(
     id: LibraryId,
     days: Option<i32>,
 ) -> Result<(), FilesError> {
-    owned(database, user, id).await?;
+    let id = owned(database, user, id).await?.id;
     if days.is_some_and(|days| days < TRASH_DAYS) {
         return Err(FilesError::HistoryTooShort);
     }
@@ -602,7 +699,7 @@ pub async fn set_history_days(
 }
 
 /// The path of the live folder `folder`.
-async fn path_in(
+pub(crate) async fn path_in(
     database: &Database,
     id: LibraryId,
     folder: NodeId,
@@ -625,8 +722,8 @@ pub async fn file_history(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<Vec<VersionRecord>, FilesError> {
-    let node = live_file(database, user, id, path, Access::Read).await?;
-    Ok(database.file_history(id, node).await?)
+    let (scope, node) = live_file(database, user, id, path, Access::Read).await?;
+    Ok(database.file_history(scope.id(), node).await?)
 }
 
 /// Makes an earlier version of the file at `path` its current one.
@@ -637,27 +734,28 @@ pub async fn restore_file_version(
     path: &EntryPath,
     file_version_id: i64,
 ) -> Result<(), FilesError> {
-    let node = live_file(database, user, id, path, Access::ReadWrite).await?;
+    let (scope, node) = live_file(database, user, id, path, Access::ReadWrite).await?;
     Ok(database
-        .restore_version(id, node, file_version_id, user.id)
+        .restore_version(scope.id(), node, file_version_id, user.id)
         .await?)
 }
 
-/// The node of the file at `path`, after checking `user` has `needed`.
+/// The scope and the node of the file at `path`, after checking `user` has
+/// `needed`.
 async fn live_file(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
     needed: Access,
-) -> Result<NodeId, FilesError> {
-    library_with(database, user, id, needed).await?;
+) -> Result<(Scope, NodeId), FilesError> {
+    let scope = scope(database, user, id, needed).await?;
     let entry = database
-        .resolve_path(id, path.names())
+        .resolve_path(scope.id(), scope.real(path).names())
         .await?
         .ok_or(FilesError::NotFound)?;
     if entry.is_folder {
         return Err(FilesError::IsAFolder);
     }
-    Ok(entry.node_id)
+    Ok((scope, entry.node_id))
 }

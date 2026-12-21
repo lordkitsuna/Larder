@@ -449,3 +449,28 @@ Tests:
   with the group read-write; Bob sees it on the group page (and only Leave
   in the toolbar), can upload to it, leaves and has no groups left.
 
+## 8.3 Folder shares (2026-12-20)
+Migration 0009 (`folder_shares`); `larder_db::folder_shares`;
+`EntryPath::concat`/`strip_prefix`; the service's access check returns a
+`Scope` and every operation joins paths below its root
+(`FilesError::WholeLibraryOnly` for trash, history, snapshots and space);
+`share_folder`, `unshare_folder`, `folder_shares`,
+`folders_shared_with_me`, `group_folders`. The app: share server
+functions take a `path`; the Share dialog shares folders; "Share" in a
+folder's menu for owners; shared folders on "Shared with me" and group
+pages; no History or Trash inside a shared folder.
+
+Tests:
+- core: paths joined below and taken apart from a folder;
+- service (DB): only the owner shares, only folders, not the root, not
+  with themselves; one share per recipient; the recipient sees the folder
+  as its root and nothing outside; downloads and zips work and are named
+  after the folder; read-only refuses writes; trash, changes and old
+  snapshots refused; read-write writes land inside; the root can't be
+  deleted or renamed; the share follows a move and ends with a delete;
+  group shares need the owner in the group and reach members; unsharing
+  ends access;
+- e2e: Alice shares a folder with Bob read-write from its menu; Bob finds
+  it in "Shared with me", sees no History or Trash, adds a folder; Alice
+  sees it in her library.
+

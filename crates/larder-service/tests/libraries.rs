@@ -1245,3 +1245,282 @@ async fn groups_follow_their_roles_and_share_libraries(pool: PgPool) {
         "LibraryNotFound",
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn folder_shares_reach_only_their_folder(pool: PgPool) {
+    use larder_core::Permission;
+    use larder_service::FolderRecipient;
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let carol = user(&database, "carol").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    for folder in ["/Docs", "/Docs/inner", "/Secret"] {
+        larder_service::create_folder(&database, &alice, id, &path(folder))
+            .await
+            .expect("the folder can be made");
+    }
+    larder_service::create_file(&database, &alice, id, &path("/Docs/a.txt"))
+        .await
+        .expect("the file can be made");
+    larder_service::create_file(&database, &alice, id, &path("/Secret/s.txt"))
+        .await
+        .expect("the file can be made");
+
+    // Only the owner shares, only folders, never the root.
+    refused(
+        larder_service::share_folder(
+            &database,
+            &bob,
+            id,
+            &path("/Docs"),
+            FolderRecipient::User("carol".to_owned()),
+            Permission::Read,
+        )
+        .await,
+        "LibraryNotFound",
+    );
+    refused(
+        larder_service::share_folder(
+            &database,
+            &alice,
+            id,
+            &path("/"),
+            FolderRecipient::User("bob".to_owned()),
+            Permission::Read,
+        )
+        .await,
+        "IsRoot",
+    );
+    refused(
+        larder_service::share_folder(
+            &database,
+            &alice,
+            id,
+            &path("/Docs/a.txt"),
+            FolderRecipient::User("bob".to_owned()),
+            Permission::Read,
+        )
+        .await,
+        "NotAFolder",
+    );
+    refused(
+        larder_service::share_folder(
+            &database,
+            &alice,
+            id,
+            &path("/Docs"),
+            FolderRecipient::User("alice".to_owned()),
+            Permission::Read,
+        )
+        .await,
+        "ShareWithOwner",
+    );
+    let docs = larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("the folder can be shared");
+    let again = larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("sharing again changes nothing");
+    assert_eq!(docs, again, "one share per folder and user");
+
+    // Bob sees the folder as its own root, and nothing outside it.
+    let received = larder_service::folders_shared_with_me(&database, &bob)
+        .await
+        .expect("listed");
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].name.as_str(), "Docs");
+    assert_eq!(received[0].share.share_id, docs);
+    assert_eq!(names(&database, &bob, docs, "/").await, ["a.txt", "inner"]);
+    refused(
+        larder_service::list_folder(&database, &bob, id, &path("/")).await,
+        "LibraryNotFound",
+    );
+    refused(
+        larder_service::list_folder(&database, &bob, docs, &path("/Secret")).await,
+        "NotFound",
+    );
+    let file = larder_service::file_download(&database, &bob, docs, &path("/a.txt"), None, None)
+        .await
+        .expect("the shared file can be read");
+    assert_eq!(file.name, "a.txt");
+    let zip = larder_service::zip_download(&database, &bob, docs, &path("/"), &[], None)
+        .await
+        .expect("the shared folder can be zipped");
+    assert_eq!(
+        zip.name, "Docs.zip",
+        "named after the folder, not the library"
+    );
+    refused(
+        larder_service::list_folder(&database, &carol, docs, &path("/")).await,
+        "LibraryNotFound",
+    );
+
+    // Read-only means read-only; whole-library things stay with the library.
+    refused(
+        larder_service::create_folder(&database, &bob, docs, &path("/new")).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::list_trash(&database, &bob, docs).await,
+        "WholeLibraryOnly",
+    );
+    refused(
+        larder_service::list_changes(&database, &bob, docs, None, 10).await,
+        "WholeLibraryOnly",
+    );
+    refused(
+        larder_service::zip_download(&database, &bob, docs, &path("/"), &[], Some(1)).await,
+        "WholeLibraryOnly",
+    );
+    refused(
+        larder_service::folder_shares(&database, &bob, docs, &path("/inner")).await,
+        "OwnerOnly",
+    );
+
+    // Read-write: changes land in the right place, and stay inside.
+    larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::ReadWrite,
+    )
+    .await
+    .expect("the permission can change");
+    larder_service::create_folder(&database, &bob, docs, &path("/new"))
+        .await
+        .expect("bob can write now");
+    larder_service::commit_file(&database, &bob, docs, &path("/new/b.txt"), &[])
+        .await
+        .expect("bob can upload");
+    larder_service::ensure_folder(&database, &bob, docs, &path("/deep/er"))
+        .await
+        .expect("folders are made below the share");
+    assert_eq!(
+        names(&database, &alice, id, "/Docs").await,
+        ["a.txt", "deep", "inner", "new"]
+    );
+    assert_eq!(names(&database, &alice, id, "/Docs/new").await, ["b.txt"]);
+    larder_service::move_path(&database, &bob, docs, &path("/a.txt"), &path("/inner"))
+        .await
+        .expect("moves within the share work");
+    refused(
+        larder_service::delete_path(&database, &bob, docs, &path("/")).await,
+        "IsRoot",
+    );
+    refused(
+        larder_service::rename_path(
+            &database,
+            &bob,
+            docs,
+            &path("/"),
+            &"X".parse().expect("valid"),
+        )
+        .await,
+        "IsRoot",
+    );
+    assert_eq!(names(&database, &alice, id, "/Secret").await, ["s.txt"]);
+
+    // The share follows the folder when it moves, and leads nowhere while
+    // it is deleted.
+    larder_service::move_path(&database, &alice, id, &path("/Docs"), &path("/Secret"))
+        .await
+        .expect("alice can move the folder");
+    assert_eq!(
+        names(&database, &bob, docs, "/").await,
+        ["deep", "inner", "new"]
+    );
+    refused(
+        larder_service::list_folder(&database, &bob, docs, &path("/s.txt")).await,
+        "NotFound",
+    );
+    larder_service::delete_path(&database, &alice, id, &path("/Secret"))
+        .await
+        .expect("alice can delete it");
+    refused(
+        larder_service::list_folder(&database, &bob, docs, &path("/")).await,
+        "LibraryNotFound",
+    );
+    assert!(
+        larder_service::folders_shared_with_me(&database, &bob)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+
+    // Groups: members of the group reach the folder; the owner must be in it.
+    larder_service::create_folder(&database, &alice, id, &path("/Team"))
+        .await
+        .expect("the folder can be made");
+    let group = larder_service::create_group(&database, &bob, "Crew")
+        .await
+        .expect("the group can be made");
+    refused(
+        larder_service::share_folder(
+            &database,
+            &alice,
+            id,
+            &path("/Team"),
+            FolderRecipient::Group(group.id),
+            Permission::Read,
+        )
+        .await,
+        "NoSuchGroup",
+    );
+    larder_service::add_group_member(&database, &bob, group.id, "alice")
+        .await
+        .expect("alice joins");
+    larder_service::add_group_member(&database, &bob, group.id, "carol")
+        .await
+        .expect("carol joins");
+    let team = larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Team"),
+        FolderRecipient::Group(group.id),
+        Permission::Read,
+    )
+    .await
+    .expect("the folder can be shared with the group");
+    assert!(names(&database, &carol, team, "/").await.is_empty());
+    let folders = larder_service::group_folders(&database, &carol, group.id)
+        .await
+        .expect("listed");
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].name.as_str(), "Team");
+    let shares = larder_service::folder_shares(&database, &alice, id, &path("/Team"))
+        .await
+        .expect("listed");
+    assert_eq!(shares.len(), 1);
+    assert_eq!(
+        shares[0].group.as_ref().map(|group| group.name.as_str()),
+        Some("Crew")
+    );
+    larder_service::unshare_folder(&database, &alice, id, team)
+        .await
+        .expect("the share can end");
+    refused(
+        larder_service::list_folder(&database, &carol, team, &path("/")).await,
+        "LibraryNotFound",
+    );
+}

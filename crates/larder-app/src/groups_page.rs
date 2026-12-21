@@ -21,6 +21,7 @@ use crate::groups_api::may_add_members;
 use crate::groups_api::may_remove;
 use crate::groups_api::my_groups;
 use crate::groups_api::role_label;
+use crate::icons::FolderIcon;
 use crate::icons::GroupIcon;
 use crate::icons::LibraryIcon;
 use crate::libraries_page::ActionError;
@@ -259,7 +260,9 @@ fn GroupView(
         .map(|library| {
             view! {
                 <tr>
-                    <td class="icon-cell"><LibraryIcon/></td>
+                    <td class="icon-cell">
+                                                {if library.folder { view! { <FolderIcon/> }.into_any() } else { view! { <LibraryIcon/> }.into_any() }}
+                                            </td>
                     <td><a class="item-name" href=folder_href(&library.id, "/")>{library.name.clone()}</a></td>
                     <td class="muted">{library.owner.clone().unwrap_or_default()}</td>
                     <td class="muted">{permission_label(&library.access)}</td>

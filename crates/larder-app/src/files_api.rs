@@ -17,6 +17,9 @@ pub struct LibraryInfo {
     pub access: String,
     /// Who shared it, for libraries shared with the user.
     pub owner: Option<String>,
+    /// A folder shared with the user rather than a whole library (D-033):
+    /// trash and history are the library's, so they aren't offered.
+    pub folder: bool,
 }
 
 impl LibraryInfo {
@@ -85,7 +88,40 @@ pub(crate) mod server {
             history_days: library.history_days,
             access: access.as_str().to_owned(),
             owner: None,
+            folder: false,
         }
+    }
+
+    /// A folder shared with the user, listed among libraries (D-033).
+    pub fn folder_info(folder: larder_service::ReceivedFolder) -> LibraryInfo {
+        let shared = folder.share;
+        let mut info = library_info(&shared.library, shared.permission.access());
+        info.id = shared.share_id.to_string();
+        info.name = folder.name.to_string();
+        info.folder = true;
+        info.owner = Some(owner_name(shared.owner));
+        info
+    }
+
+    /// How a library's owner is shown to those it is shared with.
+    pub fn owner_name(owner: larder_service::UserRecord) -> String {
+        if owner.display_name.is_empty() {
+            owner.username.to_string()
+        } else {
+            owner.display_name
+        }
+    }
+
+    /// The library or shared folder `id` names (D-033): a folder share
+    /// keeps its own id and shows the folder's name.
+    pub fn scope_info(id: larder_core::LibraryId, scope: &larder_service::Scope) -> LibraryInfo {
+        let mut info = library_info(&scope.library, scope.access);
+        info.id = id.to_string();
+        if let Some(name) = scope.folder_name() {
+            info.name = name.to_string();
+            info.folder = true;
+        }
+        info
     }
 
     /// A message for the person using the interface; database failures are
@@ -176,7 +212,7 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let entries = larder_service::list_folder(&services.database, &user, id, &path)
@@ -184,7 +220,7 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
         .map_err(server::files_error)?;
     Ok(FolderListing {
         now: server::now(),
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         path: path.to_string(),
         entries: entries
             .into_iter()
@@ -371,7 +407,7 @@ pub struct TrashListing {
 pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let items = larder_service::list_trash(&services.database, &user, id)
@@ -379,7 +415,7 @@ pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnErro
         .map_err(server::files_error)?;
     Ok(TrashListing {
         now: server::now(),
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         items: items
             .into_iter()
             .map(|item| TrashInfo {
@@ -445,7 +481,7 @@ pub async fn file_history(library_id: String, path: String) -> Result<FileVersio
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let versions = larder_service::file_history(&services.database, &user, id, &path)
@@ -453,7 +489,7 @@ pub async fn file_history(library_id: String, path: String) -> Result<FileVersio
         .map_err(server::files_error)?;
     Ok(FileVersions {
         now: server::now(),
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         path: path.to_string(),
         versions: versions
             .into_iter()
@@ -530,7 +566,7 @@ pub async fn list_changes(
 ) -> Result<LibraryChanges, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let limit = i64::try_from(CHANGES_PER_PAGE + 1).unwrap_or(i64::MAX);
@@ -541,7 +577,7 @@ pub async fn list_changes(
     changes.truncate(CHANGES_PER_PAGE);
     Ok(LibraryChanges {
         now: server::now(),
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         changes: changes.into_iter().map(change_info).collect(),
         more,
     })
@@ -568,7 +604,7 @@ pub async fn list_snapshot(
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let change = larder_service::change(&services.database, &user, id, at)
@@ -579,7 +615,7 @@ pub async fn list_snapshot(
         .map_err(server::files_error)?;
     Ok(SnapshotListing {
         now: server::now(),
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         change: change_info(change),
         path: path.to_string(),
         entries: entries
@@ -647,7 +683,7 @@ pub struct HistorySettings {
 pub async fn library_settings(id: String) -> Result<HistorySettings, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&id)?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let (current_bytes, history_bytes) =
@@ -655,7 +691,7 @@ pub async fn library_settings(id: String) -> Result<HistorySettings, ServerFnErr
             .await
             .map_err(server::files_error)?;
     Ok(HistorySettings {
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         current_bytes,
         history_bytes,
     })
@@ -725,7 +761,7 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
     let (folder, name) = path
         .split_last()
         .ok_or_else(|| server::files_error(larder_service::FilesError::IsAFolder))?;
-    let (library, access) = larder_service::library_access(&services.database, &user, id)
+    let scope = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let entries = larder_service::list_folder(&services.database, &user, id, &folder)
@@ -783,7 +819,7 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
     }
     Ok(FileShown {
         now: server::now(),
-        library: server::library_info(&library, access),
+        library: server::scope_info(id, &scope),
         path: path.to_string(),
         name: name.to_string(),
         size,

@@ -1,18 +1,27 @@
-//! Sharing libraries with users (D-031). Only a library's owner shares it,
+//! Sharing libraries and folders with users and groups (D-031 to D-033). Only a library's owner shares it,
 //! sees its shares or changes them.
 
+use larder_core::EntryName;
+use larder_core::EntryPath;
 use larder_core::LibraryId;
+use larder_core::NodeId;
 use larder_core::Permission;
 use larder_core::UserId;
 use larder_core::Username;
 use larder_db::Database;
+use larder_db::DatabaseError;
+use larder_db::FolderShareRecord;
 use larder_db::GroupShareRecord;
+use larder_db::LibraryRecord;
+use larder_db::Recipient;
 use larder_db::ShareRecord;
+use larder_db::SharedFolder;
 use larder_db::SharedLibrary;
 use larder_db::UserRecord;
 
 use crate::libraries::FilesError;
 use crate::libraries::owned;
+use crate::libraries::path_in;
 
 /// Users offered when choosing whom to share with.
 const FOUND_USERS: i64 = 10;
@@ -124,4 +133,134 @@ pub async fn library_group_shares(
 ) -> Result<Vec<GroupShareRecord>, FilesError> {
     owned(database, user, id).await?;
     Ok(database.library_group_shares(id).await?)
+}
+
+/// Whom to share a folder with, as the owner names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderRecipient {
+    /// A username.
+    User(String),
+    /// A group the owner is in.
+    Group(i64),
+}
+
+/// A folder shared with the user: the share, and the folder's name now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceivedFolder {
+    pub share: SharedFolder,
+    pub name: EntryName,
+}
+
+/// The node of the folder at `path` of the library `id` owned by `user`;
+/// the root can't be shared as a folder (share the library instead).
+async fn own_folder(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<(LibraryRecord, NodeId), FilesError> {
+    if path.is_root() {
+        return Err(FilesError::IsRoot);
+    }
+    let library = owned(database, user, id).await?;
+    let folder = database
+        .resolve_path(library.id, path.names())
+        .await?
+        .ok_or(FilesError::NotFound)?;
+    if !folder.is_folder {
+        return Err(FilesError::NotAFolder);
+    }
+    Ok((library, folder.node_id))
+}
+
+/// Shares the folder at `path` with `recipient` or changes their
+/// permission (D-033). Returns the share's id.
+pub async fn share_folder(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    recipient: FolderRecipient,
+    permission: Permission,
+) -> Result<LibraryId, FilesError> {
+    let (library, node) = own_folder(database, user, id, path).await?;
+    let recipient = match recipient {
+        FolderRecipient::User(username) => {
+            let username: Username = username
+                .trim()
+                .parse()
+                .map_err(|_| FilesError::NoSuchUser)?;
+            let found = database
+                .user_by_username(&username)
+                .await?
+                .ok_or(FilesError::NoSuchUser)?;
+            if found.id == library.owner_id {
+                return Err(FilesError::ShareWithOwner);
+            }
+            Recipient::User(found.id)
+        }
+        FolderRecipient::Group(group) => {
+            if database.member_role(group, user.id).await?.is_none() {
+                return Err(FilesError::NoSuchGroup);
+            }
+            Recipient::Group(group)
+        }
+    };
+    Ok(database
+        .share_folder(library.id, node, recipient, permission)
+        .await?)
+}
+
+/// Ends the folder share `share` of the library `id`.
+pub async fn unshare_folder(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    share: LibraryId,
+) -> Result<(), FilesError> {
+    let library = owned(database, user, id).await?;
+    database.unshare_folder(library.id, share).await?;
+    Ok(())
+}
+
+/// The shares of the folder at `path`.
+pub async fn folder_shares(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<Vec<FolderShareRecord>, FilesError> {
+    let (library, node) = own_folder(database, user, id, path).await?;
+    Ok(database.folder_shares(library.id, node).await?)
+}
+
+/// The folders shared with `user` themselves, leaving out deleted ones.
+pub async fn folders_shared_with_me(
+    database: &Database,
+    user: &UserRecord,
+) -> Result<Vec<ReceivedFolder>, FilesError> {
+    let shares = database.folders_shared_with(user.id).await?;
+    Ok(live_folders(database, shares).await?)
+}
+
+/// `shares` with their folders' names, leaving out deleted folders.
+pub(crate) async fn live_folders(
+    database: &Database,
+    shares: Vec<SharedFolder>,
+) -> Result<Vec<ReceivedFolder>, DatabaseError> {
+    let mut folders = Vec::with_capacity(shares.len());
+    for share in shares {
+        match path_in(database, share.library.id, share.node).await {
+            Ok(path) => {
+                if let Some(name) = path.names().last() {
+                    let name = name.clone();
+                    folders.push(ReceivedFolder { share, name });
+                }
+            }
+            Err(FilesError::Database(error)) => return Err(error),
+            // Deleted (or, impossibly, a stored name no longer valid).
+            Err(_) => {}
+        }
+    }
+    Ok(folders)
 }

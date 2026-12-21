@@ -10,6 +10,7 @@ use std::sync::Arc;
 use futures::Stream;
 use futures::StreamExt;
 use larder_chunk::ChunkId;
+use larder_core::Access;
 use larder_core::EntryName;
 use larder_core::EntryPath;
 use larder_core::LibraryId;
@@ -22,7 +23,8 @@ use larder_store::ChunkStore;
 use tokio::sync::mpsc;
 
 use crate::libraries::FilesError;
-use crate::libraries::library;
+use crate::libraries::Scope;
+use crate::libraries::scope;
 use crate::libraries::snapshot_kept;
 
 /// Largest piece read from the store at once.
@@ -53,8 +55,9 @@ pub async fn file_download(
     version: Option<i64>,
     at: Option<i64>,
 ) -> Result<FileDownload, FilesError> {
-    library(database, user, id).await?;
-    let entry = resolve(database, id, at, path).await?;
+    let scope = scope(database, user, id, Access::Read).await?;
+    let entry = resolve(database, &scope, at, path).await?;
+    let id = scope.id();
     let (false, Some(current)) = (entry.is_folder, entry.file_version_id) else {
         return Err(FilesError::IsAFolder);
     };
@@ -145,13 +148,19 @@ pub struct ZipDownload {
     entries: Vec<SubtreeEntry>,
 }
 
-/// The entry at `path`, live or (with `at`) after that change.
+/// The entry at `path`, live or (with `at`, whole libraries only) after
+/// that change.
 async fn resolve(
     database: &Database,
-    id: LibraryId,
+    scope: &Scope,
     at: Option<i64>,
     path: &EntryPath,
 ) -> Result<EntryRecord, FilesError> {
+    let id = scope.id();
+    if at.is_some() {
+        scope.whole()?;
+    }
+    let path = &scope.real(path);
     match at {
         None => database.resolve_path(id, path.names()).await?,
         Some(seq) => {
@@ -173,8 +182,9 @@ pub async fn zip_download(
     names: &[EntryName],
     at: Option<i64>,
 ) -> Result<ZipDownload, FilesError> {
-    let library = library(database, user, id).await?;
-    let parent = resolve(database, id, at, folder).await?;
+    let scope = scope(database, user, id, Access::Read).await?;
+    let parent = resolve(database, &scope, at, folder).await?;
+    let id = scope.id();
     if !parent.is_folder {
         return Err(FilesError::NotAFolder);
     }
@@ -198,7 +208,9 @@ pub async fn zip_download(
     };
     let base = match names {
         [only] => only.as_str().to_owned(),
-        _ if folder.is_root() => library.name.to_string(),
+        _ if folder.is_root() => scope
+            .folder_name()
+            .map_or_else(|| scope.library.name.to_string(), ToString::to_string),
         _ => parent.name.clone(),
     };
     Ok(ZipDownload {

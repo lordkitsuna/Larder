@@ -127,6 +127,9 @@ pub async fn group_details(id: i64) -> Result<GroupShown, ServerFnError> {
     let libraries = larder_service::group_libraries(database, &user, id)
         .await
         .map_err(server::group_error)?;
+    let folders = larder_service::group_folders(database, &user, id)
+        .await
+        .map_err(server::group_error)?;
     Ok(GroupShown {
         now: files::now(),
         group: GroupInfo {
@@ -149,13 +152,10 @@ pub async fn group_details(id: i64) -> Result<GroupShown, ServerFnError> {
             .into_iter()
             .map(|shared| {
                 let mut info = files::library_info(&shared.library, shared.permission.access());
-                info.owner = Some(if shared.owner.display_name.is_empty() {
-                    shared.owner.username.to_string()
-                } else {
-                    shared.owner.display_name
-                });
+                info.owner = Some(files::owner_name(shared.owner));
                 info
             })
+            .chain(folders.into_iter().map(files::folder_info))
             .collect(),
     })
 }

@@ -109,6 +109,17 @@ pub async fn group_libraries(
     Ok(database.group_libraries(id).await?)
 }
 
+/// The folders shared with the group (D-033).
+pub async fn group_folders(
+    database: &Database,
+    user: &UserRecord,
+    id: i64,
+) -> Result<Vec<crate::sharing::ReceivedFolder>, GroupError> {
+    group(database, user, id).await?;
+    let shares = database.group_folders(id).await?;
+    Ok(crate::sharing::live_folders(database, shares).await?)
+}
+
 /// Adds the user called `username` as a member.
 pub async fn add_group_member(
     database: &Database,
