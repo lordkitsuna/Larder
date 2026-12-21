@@ -1804,6 +1804,7 @@ dependencies = [
  "chromiumoxide",
  "futures",
  "larder-chunk",
+ "reqwest",
  "sqlx",
  "tokio",
  "zip",

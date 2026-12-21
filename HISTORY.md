@@ -789,3 +789,10 @@ followed, trash hides, folder-share stars and unsharing); e2e
 `star_favorites` (stars kept over a reload, the Favorites page, unstarring
 there).
 
+## 12.1 Benchmarks (2026-12-20)
+larder-e2e `tests/bench.rs` (ignored): the release binary over loopback
+HTTP, a 1 GiB upload and download, 10,000 small files, listing, rename and
+move, against a plain file baseline; the shared server and database helpers
+moved to `tests/support/mod.rs`; reqwest (already in the lockfile) as a
+dev-dependency. Results and causes in D-051.
+

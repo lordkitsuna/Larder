@@ -322,13 +322,19 @@ Star files, folders and libraries; a Favorites page in the side nav.
 Benchmarks against targets; security review; static release build; install docs and
 a systemd unit; backup/restore guide (Postgres dump + chunk dir).
 
-### 12.1 Benchmarks against the targets
+### 12.1 Benchmarks against the targets (done, D-051)
 A `larder-bench` tool (not shipped) that starts the server on a throwaway
 database and store and measures, over loopback HTTP: a large upload and
 download (sealed-free, streamed API), 10,000 small files in one batch, listing
 a 10,000-entry folder (server time), renaming and moving a big folder. Results
 against ARCHITECTURE.md's targets in a decision; fix what misses where the
 fix is clear, otherwise record it.
+
+### 12.1b Batch commits
+Commit many uploaded files as one change and one transaction (a batch
+commit route, used by the upload worker for files that finish together),
+so small files aren't limited by one serial commit each (D-051). Measure
+again.
 
 ### 12.2 Security review
 Go through authentication, sessions and CSRF, authorization of every route

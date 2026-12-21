@@ -1249,3 +1249,35 @@ Refines D-007's two columns per entry.
   (`SealedText`); a starred encrypted file links to its folder, which can
   decrypt it.
 
+## D-051 End-to-end benchmarks (2026-12-20)
+`tests/bench.rs` in larder-e2e (ignored; AGENTS.md has the command) runs the
+release binary on a throwaway database, logs in over loopback HTTP and
+measures what the targets name. The store is on `target/bench-work`
+(bcachefs over three SATA SSDs, shared with other work); PostgreSQL runs in
+its container on the same array. First results, and on tmpfs for
+comparison (database still on the array):
+
+| What | Disk | tmpfs | Target |
+|---|---|---|---|
+| plain file write + fsync (baseline) | 586 MiB/s | 4152 MiB/s | |
+| 1 GiB streamed upload | 129 MiB/s (22 %) | 858 MiB/s (21 %) | 80 % of plain: missed |
+| 1 GiB download, cached | 6163 MiB/s (63 % of a cached read) | 4623 MiB/s | 80 % of plain: missed, but far past any network |
+| 10,000 × 16 KiB uploads, 16 at a time | 32 files/s | 68 files/s | one transaction per batch: missed |
+| listing 10,000 entries, request to last byte | 19 ms | 21 ms | under 50 ms: met |
+| rename / move a 10,000-file folder | 12 / 15 ms | 14 / 8 ms | constant: met |
+
+- **Small files.** Each file is its own commit, and every commit of a
+  library updates the library's row (`begin_change`), so commits of one
+  library run one after another, each waiting for the WAL flush
+  (`fdatasync` on the array): the rate is that of serial commits, whatever
+  the concurrency, on disk or tmpfs alike. Fix (step 12.1b): commit many
+  files as one change, through a batch commit the upload worker uses.
+- **Large upload.** A fifth of the disk's rate, on tmpfs too, so not the
+  disk: the server-side pipeline (chunking, one database row per chunk,
+  chunk batches) is the limit. Recorded for now; the browser upload path
+  (chunks hashed in the browser, several in flight) is what people use and
+  is measured separately when 12.1b is done.
+- The 1.3 store benchmarks (D-013) measured the store alone; these include
+  HTTP, the database and the server, so they are the ones the targets
+  should be judged by from now on.
+

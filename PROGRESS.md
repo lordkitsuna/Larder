@@ -56,5 +56,6 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-050.
 
 ## Next
-Phase 12, release hardening (PLAN.md "Phase 12"): plan it in steps first,
-committed to `main`.
+Step 12.1b, batch commits (PLAN.md "12.1b"), committed to `main`. Fixes
+from the 12.2 review are already in the working tree (security headers,
+quota while streaming, link tokens out of logs): commit them with 12.2.

@@ -52,7 +52,7 @@ browser ──HTTP──▶ larder (one binary)
 - **History / snapshot:** the listing query over `entries` and `entry_history`
   with a seq bound.
 
-## Performance targets (owner's machine; baseline numbers in D-013)
+## Performance targets (owner's machine; baseline numbers in D-013, end to end in D-051)
 - Large-file upload and download over loopback: limited by disk, not by CPU.
   BLAKE3 + FastCDC: measured 2.0 GiB/s on one core (target > 1 GB/s, met).
 - Chunk store, large file: at least 80 % of a plain file write + fsync on the same

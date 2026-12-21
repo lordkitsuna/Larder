@@ -72,6 +72,10 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   change that affects pages; don't ask the owner to check what headless Chromium
   can check. Add `LARDER_E2E_SCREENSHOTS=<dir>` (e.g. the session scratchpad) to
   save PNGs of each page and look at them after a styling change.
+- Benchmarks against the performance targets (after the release build; minutes
+  of disk traffic, the store in `target/bench-work` or `LARDER_BENCH_DIR`):
+  `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-e2e --features e2e --release --test bench -- --ignored --nocapture`.
+  Results go in a decision (D-051 has the first ones).
 - Dev server with reload:
   `LARDER_DATABASE_URL="$(scripts/dev-db.sh url)" ~/.cargo/bin/cargo-leptos watch`
   → http://127.0.0.1:3000
