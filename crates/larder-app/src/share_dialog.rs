@@ -1,0 +1,139 @@
+//! The Share dialog of a library (D-031): add people by name with read-only
+//! or read-write access, change it, or remove it.
+
+use leptos::prelude::*;
+
+use crate::auth::error_message;
+use crate::files_api::LibraryInfo;
+use crate::libraries_page::ActionError;
+use crate::modal::Modal;
+use crate::sharing_api::ShareLibrary;
+use crate::sharing_api::UnshareLibrary;
+use crate::sharing_api::find_users;
+use crate::sharing_api::library_shares;
+
+/// The label of a permission.
+pub fn permission_label(permission: &str) -> &'static str {
+    match permission {
+        "rw" => "Read-write",
+        "owner" => "Owner",
+        _ => "Read-only",
+    }
+}
+
+#[component]
+pub fn ShareDialog(library: LibraryInfo, on_close: Callback<()>) -> impl IntoView {
+    let share = ServerAction::<ShareLibrary>::new();
+    let unshare = ServerAction::<UnshareLibrary>::new();
+    let id = StoredValue::new(library.id.clone());
+    let shares = Resource::new(
+        move || (share.version().get(), unshare.version().get()),
+        move |_| library_shares(id.get_value()),
+    );
+    let typed = RwSignal::new(String::new());
+    let found = Resource::new(move || typed.get(), find_users);
+    let name_field = NodeRef::<leptos::html::Input>::new();
+    // A new share empties the name field.
+    Effect::new(move |_| {
+        if share.value().with(|value| matches!(value, Some(Ok(())))) {
+            typed.set(String::new());
+            if let Some(field) = name_field.get() {
+                field.set_value("");
+            }
+        }
+    });
+
+    view! {
+        <Modal title=format!("Share {}", library.name) on_close>
+            <ActionForm action=share attr:class="share-form">
+                <input type="hidden" name="id" value=library.id.clone()/>
+                <label class="field share-name">
+                    <span>"User"</span>
+                    <input type="text" name="username" required autofocus autocomplete="off"
+                        list="share-users" placeholder="Name or username" node_ref=name_field
+                        on:input=move |event| typed.set(event_target_value(&event))/>
+                </label>
+                <datalist id="share-users">
+                    <Transition>
+                        {move || found.get().and_then(Result::ok).map(|users| {
+                            users
+                                .into_iter()
+                                .map(|user| {
+                                    let label = if user.display_name.is_empty() {
+                                        user.username.clone()
+                                    } else {
+                                        format!("{} ({})", user.display_name, user.username)
+                                    };
+                                    view! { <option value=user.username>{label}</option> }
+                                })
+                                .collect_view()
+                        })}
+                    </Transition>
+                </datalist>
+                <label class="field share-permission">
+                    <span>"Permission"</span>
+                    <select name="permission">
+                        <option value="r">"Read-only"</option>
+                        <option value="rw">"Read-write"</option>
+                    </select>
+                </label>
+                <button type="submit" class="button" disabled=move || share.pending().get()>"Share"</button>
+            </ActionForm>
+            <ActionError value=share.value()/>
+            <ActionError value=unshare.value()/>
+            <h3 class="share-heading">"Shared with"</h3>
+            <Transition fallback=|| view! { <p class="muted">"Loading…"</p> }>
+                {move || shares.get().map(|result| match result {
+                    Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                    Ok(list) if list.is_empty() => view! {
+                        <p class="muted share-none">"Only you can see this library."</p>
+                    }
+                    .into_any(),
+                    Ok(list) => view! {
+                        <ul class="share-list">
+                            {list
+                                .into_iter()
+                                .map(|entry| {
+                                    let name = if entry.display_name.is_empty() {
+                                        entry.username.clone()
+                                    } else {
+                                        format!("{} ({})", entry.display_name, entry.username)
+                                    };
+                                    let username = entry.username.clone();
+                                    let user_id = entry.user_id;
+                                    let read_write = entry.permission == "rw";
+                                    view! {
+                                        <li class="share-row">
+                                            <span class="share-user">{name.clone()}</span>
+                                            <select aria-label=format!("Permission of {name}")
+                                                on:change=move |event| {
+                                                    share.dispatch(ShareLibrary {
+                                                        id: id.get_value(),
+                                                        username: username.clone(),
+                                                        permission: event_target_value(&event),
+                                                    });
+                                                }>
+                                                <option value="r" selected=!read_write>"Read-only"</option>
+                                                <option value="rw" selected=read_write>"Read-write"</option>
+                                            </select>
+                                            <button type="button" class="row-action" title=format!("Stop sharing with {name}")
+                                                on:click=move |_| {
+                                                    unshare.dispatch(UnshareLibrary { id: id.get_value(), user_id });
+                                                }>
+                                                "Remove"
+                                            </button>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()}
+                        </ul>
+                    }
+                    .into_any(),
+                })}
+            </Transition>
+            <div class="dialog-buttons">
+                <button type="button" class="button subtle" on:click=move |_| on_close.run(())>"Done"</button>
+            </div>
+        </Modal>
+    }
+}

@@ -801,3 +801,33 @@ Carries out D-022.
   own attributes, so clippy can call a `.clone()` in an attribute redundant
   when a child uses the value afterwards in the source.
 
+## D-031 Access levels and library shares (2026-12-20)
+- **One check**: `larder_core::Access` is `Read < ReadWrite < Owner`.
+  Every service operation on a library starts with `library_with(...,
+  needed)` (through `library`, `writable` or `owned`), which loads the
+  library and the user's access in one query (`Database::library_access`).
+  No access at all is `LibraryNotFound` (404), so ids can't be probed;
+  too little is `ReadOnly` or `OwnerOnly` (403).
+- **What needs what**: reading (listing, downloads, zips, previews,
+  thumbnails, file history, changes, snapshots, the trash, space used) is
+  `Read`. Changing contents (uploads and chunk checks, create, rename,
+  move, copy, delete, restoring trash items, snapshot entries and file
+  versions) is `ReadWrite`. Renaming or deleting the library, history
+  settings, restoring the whole library and sharing are `Owner`.
+- **Storage**: `library_shares (library_id, user_id, permission 'r'|'rw')`.
+  PLAN.md 8.1 imagined one table for every kind of share; groups (8.2) and
+  folders (8.3) get their own tables instead, so each keeps simple keys
+  and foreign keys, and the access query unions them.
+- **Choosing people**: `find_users` matches the start of a username or
+  display name (case-insensitive, `%` and `_` taken literally), at most 10,
+  never the asker; the Share dialog offers them in a `<datalist>` as the
+  owner types. Sharing names the user by username; sharing with yourself
+  or an unknown name is a 400.
+- **Interface**: `LibraryInfo.access` (`"r"`, `"rw"`, `"owner"`) and
+  `owner` (who shared it). Read-only users see no Upload, New, Rename,
+  Move, Copy, Delete or Restore, and dropping files does nothing (the
+  page still takes the drop, so the browser doesn't open the file);
+  "Restore library" is shown to owners only. The server refuses either way.
+  "Shared with me" (`/shared`) lists libraries with who shared them and
+  the permission.
+

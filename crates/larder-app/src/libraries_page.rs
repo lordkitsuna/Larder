@@ -1,4 +1,5 @@
-//! "My Libraries": the user's libraries, with create, rename and delete.
+//! "My Libraries": the user's libraries, with create, share, rename and
+//! delete.
 
 use leptos::prelude::*;
 use leptos_meta::Title;
@@ -17,6 +18,7 @@ use crate::format::relative_time;
 use crate::format::utc_date_time;
 use crate::icons::LibraryIcon;
 use crate::modal::Modal;
+use crate::share_dialog::ShareDialog;
 
 /// Which dialog is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,7 @@ enum Dialog {
     Rename(LibraryInfo),
     Delete(LibraryInfo),
     History(LibraryInfo),
+    Share(LibraryInfo),
 }
 
 /// The start page.
@@ -117,6 +120,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                                 let rename_target = library.clone();
                                                 let delete_target = library.clone();
                                                 let history_target = library.clone();
+                                                let share_target = library.clone();
                                                 view! {
                                                     <tr
                                                         class:selected=is_selected
@@ -129,6 +133,17 @@ pub fn LibrariesPage() -> impl IntoView {
                                                             </a>
                                                         </td>
                                                         <td class="actions-cell">
+                                                            <button
+                                                                type="button"
+                                                                class="row-action"
+                                                                title="Share"
+                                                                on:click=move |event| {
+                                                                    event.stop_propagation();
+                                                                    open(Dialog::Share(share_target.clone()));
+                                                                }
+                                                            >
+                                                                "Share"
+                                                            </button>
                                                             <button
                                                                 type="button"
                                                                 class="row-action"
@@ -178,6 +193,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                     let rename_target = library.clone();
                                     let delete_target = library.clone();
                                     let history_target = library.clone();
+                                    let share_target = library.clone();
                                     Some(view! {
                                         <aside class="details-panel" aria-label="Details">
                                             <div class="details-header">
@@ -191,6 +207,10 @@ pub fn LibrariesPage() -> impl IntoView {
                                                 <dd>{utc_date_time(library.updated_at)}</dd>
                                             </dl>
                                             <div class="details-actions">
+                                                <button type="button" class="button subtle"
+                                                    on:click=move |_| open(Dialog::Share(share_target.clone()))>
+                                                    "Share"
+                                                </button>
                                                 <button type="button" class="button subtle"
                                                     on:click=move |_| open(Dialog::Rename(rename_target.clone()))>
                                                     "Rename"
@@ -259,6 +279,7 @@ pub fn LibrariesPage() -> impl IntoView {
                     <HistoryDialog library action=set_history on_close=close/>
                 }
                 .into_any(),
+                Dialog::Share(library) => view! { <ShareDialog library on_close=close/> }.into_any(),
             }
         })}
     }

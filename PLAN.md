@@ -154,7 +154,7 @@ read-only or read-write; only a library's owner shares it or its folders
 (recipients never re-share); the owner alone renames, deletes, changes
 history settings or restores the whole library.
 
-### 8.1 Access rules and sharing a library with users
+### 8.1 Access rules and sharing a library with users (done, D-031)
 One place decides what a user may do with a library: `larder_core::Access`
 (`Read`, `ReadWrite`, `Owner`) and the rules for each operation, with the
 service's `library()` check replaced by an access lookup that every read

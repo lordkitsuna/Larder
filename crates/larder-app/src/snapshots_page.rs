@@ -203,19 +203,25 @@ fn SnapshotView(
     let rows = entries
         .into_iter()
         .map(|entry| {
-            view! { <SnapshotRow entry now library_id=library.id.clone() at=change.seq folder=path.clone() restore/> }
+            view! {
+                <SnapshotRow entry now library_id=library.id.clone() at=change.seq folder=path.clone()
+                    can_write=library.can_write() restore/>
+            }
         })
         .collect_view();
     let at = change.seq;
+    let is_owner = library.is_owner();
     view! {
         <Title text=format!("Snapshot · {} · Larder", library.name)/>
         <div class="pane-title">
             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
             <div class="toolbar">
                 <a class="button subtle" href=zip download rel="external">"Download all"</a>
-                <button type="button" class="button subtle" on:click=move |_| confirming.set(true)>
-                    "Restore library"
-                </button>
+                {is_owner.then(|| view! {
+                    <button type="button" class="button subtle" on:click=move |_| confirming.set(true)>
+                        "Restore library"
+                    </button>
+                })}
             </div>
         </div>
         <SnapshotNote change now/>
@@ -309,6 +315,8 @@ fn SnapshotRow(
     library_id: String,
     at: i64,
     folder: String,
+    /// Read-only users see no Restore button (D-031).
+    can_write: bool,
     restore: ServerAction<RestoreSnapshotEntry>,
 ) -> impl IntoView {
     let path = join_path(&folder, &entry.name);
@@ -343,10 +351,12 @@ fn SnapshotRow(
                 {relative_time(now, entry.changed_at)}
             </td>
             <td class="actions-cell">
-                <button type="button" class="button subtle" disabled=move || restore.pending().get()
-                    on:click=move |_| { restore.dispatch(request.clone()); }>
-                    "Restore"
-                </button>
+                {can_write.then(|| view! {
+                    <button type="button" class="button subtle" disabled=move || restore.pending().get()
+                        on:click=move |_| { restore.dispatch(request.clone()); }>
+                        "Restore"
+                    </button>
+                })}
             </td>
         </tr>
     }

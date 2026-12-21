@@ -1,6 +1,7 @@
-//! Libraries and their trees, with access checks: for now a user may only see
-//! and change their own libraries (sharing comes in phase 8).
+//! Libraries and their trees, with access checks: every operation first
+//! checks the user's [`Access`] to the library (D-031).
 
+use larder_core::Access;
 use larder_core::EntryName;
 use larder_core::EntryPath;
 use larder_core::InvalidName;
@@ -48,6 +49,14 @@ pub enum FilesError {
     ChunkSize,
     #[error("the chunk's content does not match its id")]
     ChunkMismatch,
+    #[error("you can only read this library")]
+    ReadOnly,
+    #[error("only the library's owner can do this")]
+    OwnerOnly,
+    #[error("no user has this name")]
+    NoSuchUser,
+    #[error("a library is not shared with its owner")]
+    ShareWithOwner,
     #[error("history must be kept for at least 30 days")]
     HistoryTooShort,
     #[error("reading the upload failed: {0}")]
@@ -102,17 +111,61 @@ pub async fn create_library(
     Ok(database.create_library(user.id, &name).await?)
 }
 
-/// The library `id`, if `user` may see it.
+/// The library `id`, if `user` may see it (D-031).
 pub async fn library(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<LibraryRecord, FilesError> {
-    database
-        .library(id)
+    Ok(library_with(database, user, id, Access::Read).await?.0)
+}
+
+/// The library `id` and what `user` may do with it, if they may see it.
+pub async fn library_access(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<(LibraryRecord, Access), FilesError> {
+    library_with(database, user, id, Access::Read).await
+}
+
+/// The library `id`, if `user` may change its contents.
+pub(crate) async fn writable(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<LibraryRecord, FilesError> {
+    Ok(library_with(database, user, id, Access::ReadWrite).await?.0)
+}
+
+/// The library `id`, if `user` owns it.
+pub(crate) async fn owned(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<LibraryRecord, FilesError> {
+    Ok(library_with(database, user, id, Access::Owner).await?.0)
+}
+
+/// The library `id` and `user`'s access, if it allows `needed`. A library
+/// they can't see at all is "not found", so its id can't be probed.
+async fn library_with(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    needed: Access,
+) -> Result<(LibraryRecord, Access), FilesError> {
+    let (library, access) = database
+        .library_access(id, user.id)
         .await?
-        .filter(|library| library.owner_id == user.id)
-        .ok_or(FilesError::LibraryNotFound)
+        .ok_or(FilesError::LibraryNotFound)?;
+    if access.allows(needed) {
+        Ok((library, access))
+    } else if needed == Access::Owner {
+        Err(FilesError::OwnerOnly)
+    } else {
+        Err(FilesError::ReadOnly)
+    }
 }
 
 /// Renames a library of `user`.
@@ -123,7 +176,7 @@ pub async fn rename_library(
     name: &str,
 ) -> Result<(), FilesError> {
     let name: EntryName = name.parse()?;
-    library(database, user, id).await?;
+    owned(database, user, id).await?;
     Ok(database.rename_library(id, &name).await?)
 }
 
@@ -133,7 +186,7 @@ pub async fn delete_library(
     user: &UserRecord,
     id: LibraryId,
 ) -> Result<(), FilesError> {
-    library(database, user, id).await?;
+    owned(database, user, id).await?;
     Ok(database.delete_library(id).await?)
 }
 
@@ -163,7 +216,7 @@ pub async fn create_folder(
     path: &EntryPath,
 ) -> Result<(), FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::NameTaken)?;
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     let parent = database
         .resolve_path(id, parent_path.names())
         .await?
@@ -271,7 +324,7 @@ pub async fn create_file(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<(), FilesError> {
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     if database.resolve_path(id, path.names()).await?.is_some() {
         return Err(FilesError::NameTaken);
     }
@@ -288,7 +341,7 @@ async fn children_named(
     folder: &EntryPath,
     names: &[EntryName],
 ) -> Result<Vec<NodeId>, FilesError> {
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     let parent = folder_node(database, id, folder).await?;
     let children = database.list_folder(id, parent).await?;
     names
@@ -311,7 +364,7 @@ async fn entry_and_parent(
     path: &EntryPath,
 ) -> Result<(NodeId, NodeId), FilesError> {
     let (parent_path, _) = path.split_last().ok_or(FilesError::IsRoot)?;
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     let entry = database
         .resolve_path(id, path.names())
         .await?
@@ -343,7 +396,7 @@ pub async fn ensure_folder(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<(), FilesError> {
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     let names = path.names();
     let mut parent = database
         .resolve_path(id, &[])
@@ -386,7 +439,7 @@ pub async fn delete_path(
     if path.is_root() {
         return Err(FilesError::IsRoot);
     }
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     let entry = database
         .resolve_path(id, path.names())
         .await?
@@ -413,7 +466,7 @@ pub async fn restore_from_trash(
     node: NodeId,
     deleted_seq: i64,
 ) -> Result<EntryPath, FilesError> {
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     let (folder, name) = database
         .restore_from_trash(id, node, deleted_seq, user.id)
         .await?;
@@ -491,7 +544,7 @@ pub async fn restore_from_snapshot(
     if path.is_root() {
         return Err(FilesError::IsRoot);
     }
-    library(database, user, id).await?;
+    writable(database, user, id).await?;
     snapshot_kept(database, id, seq).await?;
     let entry = database
         .resolve_path_at(id, seq, path.names())
@@ -511,7 +564,7 @@ pub async fn restore_library(
     id: LibraryId,
     seq: i64,
 ) -> Result<bool, FilesError> {
-    library(database, user, id).await?;
+    owned(database, user, id).await?;
     snapshot_kept(database, id, seq).await?;
     Ok(database.restore_library(id, seq, user.id).await?)
 }
@@ -535,7 +588,7 @@ pub async fn set_history_days(
     id: LibraryId,
     days: Option<i32>,
 ) -> Result<(), FilesError> {
-    library(database, user, id).await?;
+    owned(database, user, id).await?;
     if days.is_some_and(|days| days < TRASH_DAYS) {
         return Err(FilesError::HistoryTooShort);
     }
@@ -570,7 +623,7 @@ pub async fn file_history(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<Vec<VersionRecord>, FilesError> {
-    let node = live_file(database, user, id, path).await?;
+    let node = live_file(database, user, id, path, Access::Read).await?;
     Ok(database.file_history(id, node).await?)
 }
 
@@ -582,20 +635,21 @@ pub async fn restore_file_version(
     path: &EntryPath,
     file_version_id: i64,
 ) -> Result<(), FilesError> {
-    let node = live_file(database, user, id, path).await?;
+    let node = live_file(database, user, id, path, Access::ReadWrite).await?;
     Ok(database
         .restore_version(id, node, file_version_id, user.id)
         .await?)
 }
 
-/// The node of the file at `path`, after the access check.
+/// The node of the file at `path`, after checking `user` has `needed`.
 async fn live_file(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
+    needed: Access,
 ) -> Result<NodeId, FilesError> {
-    library(database, user, id).await?;
+    library_with(database, user, id, needed).await?;
     let entry = database
         .resolve_path(id, path.names())
         .await?

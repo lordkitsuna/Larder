@@ -46,6 +46,7 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
     } = trash;
     let library_id = StoredValue::new(library.id.clone());
     let keep_all = library.history_days.is_none();
+    let can_write = library.can_write();
     let outcome = move || {
         restore.value().get().map(|result| match result {
             Ok(path) => {
@@ -102,7 +103,7 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
                     </thead>
                     <tbody>
                         {items.into_iter().map(|item| view! {
-                            <TrashRow item now library_id=library_id.get_value() restore/>
+                            <TrashRow item now library_id=library_id.get_value() can_write restore/>
                         }).collect_view()}
                     </tbody>
                 </table>
@@ -118,6 +119,8 @@ fn TrashRow(
     item: TrashInfo,
     now: i64,
     library_id: String,
+    /// Read-only users see no Restore button (D-031).
+    can_write: bool,
     restore: ServerAction<RestoreTrashItem>,
 ) -> impl IntoView {
     let by = item
@@ -142,10 +145,12 @@ fn TrashRow(
                 {by}
             </td>
             <td class="actions-cell">
-                <button type="button" class="button subtle" disabled=move || restore.pending().get()
-                    on:click=move |_| { restore.dispatch(request.clone()); }>
-                    "Restore"
-                </button>
+                {can_write.then(|| view! {
+                    <button type="button" class="button subtle" disabled=move || restore.pending().get()
+                        on:click=move |_| { restore.dispatch(request.clone()); }>
+                        "Restore"
+                    </button>
+                })}
             </td>
         </tr>
     }

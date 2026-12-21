@@ -1,0 +1,143 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,\n                      extract(epoch FROM l.updated_at)::bigint AS \"updated_at!\",\n                      s.permission, u.username, u.display_name, u.is_admin\n               FROM library_shares s\n               JOIN libraries l ON l.id = s.library_id\n               JOIN users u ON u.id = l.owner_id\n               WHERE s.user_id = $1 AND l.deleted_at IS NULL\n               ORDER BY l.name, u.username",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "head_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "head_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "root_node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "root_node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "history_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "history_days"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "permission",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "library_shares",
+            "name": "permission"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "is_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "is_admin"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "33e3f895d84f2311872eb98a48d2b7355c5b884e7ba449add932eecb8d991a88"
+}

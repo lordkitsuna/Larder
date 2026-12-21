@@ -17,6 +17,7 @@ use crate::libraries_page::LibrariesPage;
 use crate::library_page::LibraryPage;
 use crate::login_page::LoginPage;
 use crate::settings_page::SettingsPage;
+use crate::shared_page::SharedPage;
 use crate::snapshots_page::ChangesPage;
 use crate::snapshots_page::SnapshotPage;
 use crate::trash_page::TrashPage;
@@ -41,6 +42,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("library/:id/file") view=FilePage/>
                     <Route path=path!("library/:id/changes") view=ChangesPage/>
                     <Route path=path!("library/:id/snapshot") view=SnapshotPage/>
+                    <Route path=path!("shared") view=SharedPage/>
                     <Route path=path!("settings") view=SettingsPage/>
                 </ParentRoute>
             </Routes>

@@ -846,3 +846,224 @@ async fn deleted_entries_are_restored_from_the_trash(pool: PgPool) {
     );
     assert_eq!(orphans(&pool).await, 0);
 }
+
+/// Whether `result` failed with the error `expected` names.
+fn refused<T: std::fmt::Debug>(result: Result<T, FilesError>, expected: &str) {
+    match result {
+        Err(error) => assert_eq!(format!("{error:?}"), expected, "the wrong refusal"),
+        Ok(value) => panic!("expected {expected}, got Ok({value:?})"),
+    }
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn shares_grant_read_or_write_access(pool: PgPool) {
+    use larder_core::Permission;
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let _carol = user(&database, "carol").await;
+    let id = larder_service::create_library(&database, &alice, "Team")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/docs"))
+        .await
+        .expect("the folder can be made");
+    for _ in 0..2 {
+        // Twice, so the file has an earlier version.
+        larder_service::commit_file(&database, &alice, id, &path("/docs/a.txt"), &[])
+            .await
+            .expect("the file can be committed");
+    }
+    larder_service::create_file(&database, &alice, id, &path("/gone.txt"))
+        .await
+        .expect("the file can be made");
+    larder_service::delete_path(&database, &alice, id, &path("/gone.txt"))
+        .await
+        .expect("the file can be deleted");
+
+    // Not shared: bob can't even tell the library exists.
+    refused(
+        larder_service::list_folder(&database, &bob, id, &path("/")).await,
+        "LibraryNotFound",
+    );
+    assert!(
+        larder_service::shared_with_me(&database, &bob)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+
+    // Whom to share with: others only, by prefix, wildcards taken literally.
+    let found = larder_service::find_users(&database, &alice, "B")
+        .await
+        .expect("the search works");
+    assert_eq!(
+        found
+            .iter()
+            .map(|user| user.username.as_str())
+            .collect::<Vec<_>>(),
+        ["bob"]
+    );
+    assert!(
+        larder_service::find_users(&database, &alice, "%")
+            .await
+            .expect("searched")
+            .is_empty()
+    );
+    assert!(
+        larder_service::find_users(&database, &alice, "ali")
+            .await
+            .expect("searched")
+            .is_empty()
+    );
+    refused(
+        larder_service::share_library(&database, &alice, id, "alice", Permission::Read).await,
+        "ShareWithOwner",
+    );
+    refused(
+        larder_service::share_library(&database, &alice, id, "nobody", Permission::Read).await,
+        "NoSuchUser",
+    );
+
+    // Read-only: everything that reads works, nothing that writes does.
+    larder_service::share_library(&database, &alice, id, "bob", Permission::Read)
+        .await
+        .expect("the library can be shared");
+    let shared = larder_service::shared_with_me(&database, &bob)
+        .await
+        .expect("listed");
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].library.id, id);
+    assert_eq!(shared[0].owner.username.as_str(), "alice");
+    assert_eq!(shared[0].permission, Permission::Read);
+    assert_eq!(names(&database, &bob, id, "/docs").await, ["a.txt"]);
+    let versions = larder_service::file_history(&database, &bob, id, &path("/docs/a.txt"))
+        .await
+        .expect("bob can see the history");
+    let trash = larder_service::list_trash(&database, &bob, id)
+        .await
+        .expect("bob sees the trash");
+    larder_service::list_changes(&database, &bob, id, None, 10)
+        .await
+        .expect("bob sees the changes");
+    let name: larder_core::EntryName = "b.txt".parse().expect("a valid name");
+    refused(
+        larder_service::create_folder(&database, &bob, id, &path("/x")).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::create_file(&database, &bob, id, &path("/x.txt")).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::commit_file(&database, &bob, id, &path("/docs/a.txt"), &[]).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::rename_path(&database, &bob, id, &path("/docs/a.txt"), &name).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::copy_path(&database, &bob, id, &path("/docs/a.txt"), &path("/")).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::delete_path(&database, &bob, id, &path("/docs")).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::restore_from_trash(
+            &database,
+            &bob,
+            id,
+            trash[0].node_id,
+            trash[0].deleted_seq,
+        )
+        .await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::restore_file_version(
+            &database,
+            &bob,
+            id,
+            &path("/docs/a.txt"),
+            versions[1].file_version_id,
+        )
+        .await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::ensure_folder(&database, &bob, id, &path("/y/z")).await,
+        "ReadOnly",
+    );
+
+    // Read-write: contents can change, the library itself can't.
+    larder_service::share_library(&database, &alice, id, "bob", Permission::ReadWrite)
+        .await
+        .expect("the permission can change");
+    larder_service::create_folder(&database, &bob, id, &path("/bobs"))
+        .await
+        .expect("bob can now write");
+    larder_service::restore_file_version(
+        &database,
+        &bob,
+        id,
+        &path("/docs/a.txt"),
+        versions[1].file_version_id,
+    )
+    .await
+    .expect("bob can restore a version");
+    refused(
+        larder_service::rename_library(&database, &bob, id, "Mine").await,
+        "OwnerOnly",
+    );
+    refused(
+        larder_service::delete_library(&database, &bob, id).await,
+        "OwnerOnly",
+    );
+    refused(
+        larder_service::set_history_days(&database, &bob, id, None).await,
+        "OwnerOnly",
+    );
+    refused(
+        larder_service::restore_library(&database, &bob, id, 1).await,
+        "OwnerOnly",
+    );
+    refused(
+        larder_service::library_shares(&database, &bob, id).await,
+        "OwnerOnly",
+    );
+    refused(
+        larder_service::share_library(&database, &bob, id, "carol", Permission::Read).await,
+        "OwnerOnly",
+    );
+    let shares = larder_service::library_shares(&database, &alice, id)
+        .await
+        .expect("listed");
+    assert_eq!(shares.len(), 1);
+    assert_eq!(shares[0].user.id, bob.id);
+    assert_eq!(shares[0].permission, Permission::ReadWrite);
+
+    // Unshared, and deleted libraries are not listed.
+    larder_service::unshare_library(&database, &alice, id, bob.id)
+        .await
+        .expect("the share can end");
+    refused(
+        larder_service::list_folder(&database, &bob, id, &path("/")).await,
+        "LibraryNotFound",
+    );
+    larder_service::share_library(&database, &alice, id, "bob", Permission::Read)
+        .await
+        .expect("shared again");
+    larder_service::delete_library(&database, &alice, id)
+        .await
+        .expect("alice can delete it");
+    assert!(
+        larder_service::shared_with_me(&database, &bob)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+}

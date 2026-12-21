@@ -100,6 +100,12 @@ pub fn LibraryPage() -> impl IntoView {
             .data_transfer()
             .is_some_and(|transfer| transfer.types().includes(&"Files".into(), 0))
     };
+    // Whether files may be dropped here: not into read-only libraries.
+    let writable = move || {
+        listing.with_untracked(
+            |result| matches!(result, Some(Ok(folder)) if folder.library.can_write()),
+        )
+    };
     let dialog = RwSignal::new(None::<Dialog>);
     let selected = RwSignal::new(None::<String>);
     // Names of the checked entries, in the order they were checked.
@@ -141,18 +147,28 @@ pub fn LibraryPage() -> impl IntoView {
 
     view! {
         <div class="drop-zone" class:dragging=move || { drag_depth.get() > 0 }
-            on:dragenter=move |event: leptos::ev::DragEvent| if carries_files(&event) {
+            on:dragenter=move |event: leptos::ev::DragEvent| if writable() && carries_files(&event) {
                 event.prevent_default();
                 drag_depth.update(|depth| *depth += 1);
             }
             on:dragover=move |event: leptos::ev::DragEvent| if carries_files(&event) {
+                // Always taken, so the browser never opens a dropped file
+                // instead; a read-only library shows "not allowed".
                 event.prevent_default();
+                if !writable()
+                    && let Some(transfer) = event.data_transfer()
+                {
+                    transfer.set_drop_effect("none");
+                }
             }
             on:dragleave=move |_| drag_depth.update(|depth| *depth = (*depth - 1).max(0))
             on:drop=move |event: leptos::ev::DragEvent| {
                 drag_depth.set(0);
                 let Some(transfer) = event.data_transfer() else { return };
                 event.prevent_default();
+                if !writable() {
+                    return;
+                }
                 let entries = dropped_entries(&transfer);
                 let (library, folder) = (library_id(), path());
                 leptos::task::spawn_local(async move {
@@ -297,6 +313,8 @@ fn FolderView(
         )
     };
     let crumbs = breadcrumbs(&library.id, &library.name, &path);
+    // Read-only users see no actions that change the library (D-031).
+    let can_write = library.can_write();
     let is_empty = entries.is_empty();
     let entries = StoredValue::new(entries);
     let sorted = Memo::new(move |_| {
@@ -350,9 +368,11 @@ fn FolderView(
                     let changes = changes_href(&library_id, None);
                     view! {
                         <div class="toolbar">
-                            <UploadMenu library_id path=folder/>
-                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
-                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
+                            {can_write.then(|| view! {
+                                <UploadMenu library_id path=folder/>
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
+                            })}
                             <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
                             <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
                             <ViewToggle grid/>
@@ -369,9 +389,11 @@ fn FolderView(
                                 {move || match checked_size() { 0 => String::new(), size => format!(" · {}", format_size(size)) }}
                             </span>
                             <a class="button subtle" href=zip download rel="external">"Download"</a>
-                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::Move(for_move.clone()))>"Move"</button>
-                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::Copy(for_copy.clone()))>"Copy"</button>
-                            <button type="button" class="button subtle" on:click=move |_| open(Dialog::DeleteMany(for_delete.clone()))>"Delete"</button>
+                            {can_write.then(|| view! {
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::Move(for_move.clone()))>"Move"</button>
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::Copy(for_copy.clone()))>"Copy"</button>
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::DeleteMany(for_delete.clone()))>"Delete"</button>
+                            })}
                             <button type="button" class="upload-header-button" aria-label="Clear the selection"
                                 on:click=move |_| checked.set(Vec::new())>"×"</button>
                         </div>
@@ -396,7 +418,7 @@ fn FolderView(
                         if grid.get() {
                             view! { <ItemGrid entries=sorted library_id row_path selected checked/> }.into_any()
                         } else {
-                            view! { <ItemTable entries=sorted library_id row_path now selected checked sort all_checked all_names open/> }.into_any()
+                            view! { <ItemTable entries=sorted library_id row_path now selected checked sort all_checked all_names can_write open/> }.into_any()
                         }
                     }}
                     {move || {
@@ -430,13 +452,15 @@ fn FolderView(
                                     {(!entry.is_folder).then(|| view! {
                                         <a class="button subtle" href=history_href(&panel_library, &join_path(&panel_path, &entry.name))>"History"</a>
                                     })}
-                                    {[
-                                        ("Rename", Dialog::Rename(entry.clone())),
-                                        ("Move", Dialog::Move(vec![entry.name.clone()])),
-                                        ("Copy", Dialog::Copy(vec![entry.name.clone()])),
-                                        ("Delete", Dialog::Delete(entry)),
-                                    ]
+                                    {can_write
+                                        .then(|| [
+                                            ("Rename", Dialog::Rename(entry.clone())),
+                                            ("Move", Dialog::Move(vec![entry.name.clone()])),
+                                            ("Copy", Dialog::Copy(vec![entry.name.clone()])),
+                                            ("Delete", Dialog::Delete(entry)),
+                                        ])
                                     .into_iter()
+                                    .flatten()
                                     .map(|(label, next)| view! {
                                         <button type="button" class="button subtle"
                                             on:click=move |_| open(next.clone())>
@@ -468,6 +492,7 @@ fn ItemTable(
     sort: RwSignal<(SortKey, bool)>,
     all_checked: impl Fn() -> bool + Copy + Send + Sync + 'static,
     all_names: impl Fn() -> Vec<String> + Copy + Send + Sync + 'static,
+    can_write: bool,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let header = move |key: SortKey, label: &'static str| {
@@ -579,17 +604,19 @@ fn ItemTable(
                                         on:click=|event| event.stop_propagation()>
                                         "Download"
                                     </a>
-                                    <button type="button" class="row-action" title="Delete"
-                                        on:click={
-                                            let target = target.clone();
-                                            move |event| {
-                                                event.stop_propagation();
-                                                open(Dialog::Delete(target.clone()));
-                                            }
-                                        }>
-                                        "Delete"
-                                    </button>
-                                    <RowMenu entry=target history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path)) open/>
+                                    {can_write.then(|| view! {
+                                        <button type="button" class="row-action" title="Delete"
+                                            on:click={
+                                                let target = target.clone();
+                                                move |event| {
+                                                    event.stop_propagation();
+                                                    open(Dialog::Delete(target.clone()));
+                                                }
+                                            }>
+                                            "Delete"
+                                        </button>
+                                    })}
+                                    <RowMenu entry=target history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path)) can_write open/>
                                 </td>
                                 <td class="size-cell">{entry.size.map(format_size)}</td>
                                 <td class="time-cell" title=utc_date_time(entry.changed_at)>
@@ -709,20 +736,25 @@ fn RowMenu(
     entry: EntryInfo,
     /// Files only: the link to the file's history.
     history: Option<String>,
+    /// Without it, only History is offered (D-031).
+    can_write: bool,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let menu = NodeRef::<leptos::html::Details>::new();
-    let items = [
-        ("Rename", Dialog::Rename(entry.clone())),
-        ("Move", Dialog::Move(vec![entry.name.clone()])),
-        ("Copy", Dialog::Copy(vec![entry.name])),
-    ];
+    let items = can_write.then(|| {
+        [
+            ("Rename", Dialog::Rename(entry.clone())),
+            ("Move", Dialog::Move(vec![entry.name.clone()])),
+            ("Copy", Dialog::Copy(vec![entry.name])),
+        ]
+    });
     view! {
         <details class="row-menu" node_ref=menu on:click=|event| event.stop_propagation()>
             <summary class="row-action" title="More">"More"</summary>
             <div class="menu" role="menu">
                 {items
                     .into_iter()
+                    .flatten()
                     .map(|(label, next)| view! {
                         <button type="button" class="menu-item" role="menuitem"
                             on:click=move |_| {

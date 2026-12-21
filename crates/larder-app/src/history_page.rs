@@ -61,7 +61,12 @@ fn HistoryView(history: FileVersions, restore: ServerAction<RestoreFileVersion>)
     };
     let rows = versions
         .into_iter()
-        .map(|version| view! { <VersionRow version now library_id=library.id.clone() path=path.clone() restore/> })
+        .map(|version| {
+            view! {
+                <VersionRow version now library_id=library.id.clone() path=path.clone()
+                    can_write=library.can_write() restore/>
+            }
+        })
         .collect_view();
     view! {
         <Title text=format!("History · {name} · Larder")/>
@@ -98,6 +103,8 @@ fn VersionRow(
     now: i64,
     library_id: String,
     path: String,
+    /// Read-only users see no Restore button (D-031).
+    can_write: bool,
     restore: ServerAction<RestoreFileVersion>,
 ) -> impl IntoView {
     let href = if version.current {
@@ -112,6 +119,8 @@ fn VersionRow(
     };
     let action = if version.current {
         view! { <span class="current-version">"Current version"</span> }.into_any()
+    } else if !can_write {
+        ().into_any()
     } else {
         view! {
             <button type="button" class="button subtle" disabled=move || restore.pending().get()

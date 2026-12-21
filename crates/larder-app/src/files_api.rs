@@ -13,6 +13,22 @@ pub struct LibraryInfo {
     pub updated_at: i64,
     /// Days history is kept; `None` keeps everything.
     pub history_days: Option<i32>,
+    /// The user's access: `"r"`, `"rw"` or `"owner"` (D-031).
+    pub access: String,
+    /// Who shared it, for libraries shared with the user.
+    pub owner: Option<String>,
+}
+
+impl LibraryInfo {
+    /// Whether the user may change the library's contents.
+    pub fn can_write(&self) -> bool {
+        self.access != "r"
+    }
+
+    /// Whether the user owns the library.
+    pub fn is_owner(&self) -> bool {
+        self.access == "owner"
+    }
 }
 
 /// A file or folder in a listing.
@@ -46,7 +62,7 @@ pub struct FolderListing {
 }
 
 #[cfg(feature = "ssr")]
-mod server {
+pub(crate) mod server {
     use larder_service::FilesError;
     use larder_service::LibraryRecord;
     use leptos::prelude::ServerFnError;
@@ -61,12 +77,14 @@ mod server {
             })
     }
 
-    pub fn library_info(library: &LibraryRecord) -> LibraryInfo {
+    pub fn library_info(library: &LibraryRecord, access: larder_core::Access) -> LibraryInfo {
         LibraryInfo {
             id: library.id.to_string(),
             name: library.name.to_string(),
             updated_at: library.updated_at,
             history_days: library.history_days,
+            access: access.as_str().to_owned(),
+            owner: None,
         }
     }
 
@@ -117,7 +135,10 @@ pub async fn list_libraries() -> Result<LibraryList, ServerFnError> {
         .map_err(server::files_error)?;
     Ok(LibraryList {
         now: server::now(),
-        libraries: libraries.iter().map(server::library_info).collect(),
+        libraries: libraries
+            .iter()
+            .map(|library| server::library_info(library, larder_core::Access::Owner))
+            .collect(),
     })
 }
 
@@ -128,7 +149,7 @@ pub async fn create_library(name: String) -> Result<LibraryInfo, ServerFnError> 
     let library = larder_service::create_library(&services.database, &user, &name)
         .await
         .map_err(server::files_error)?;
-    Ok(server::library_info(&library))
+    Ok(server::library_info(&library, larder_core::Access::Owner))
 }
 
 /// Renames one of the signed-in user's libraries.
@@ -155,7 +176,7 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let entries = larder_service::list_folder(&services.database, &user, id, &path)
@@ -163,7 +184,7 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
         .map_err(server::files_error)?;
     Ok(FolderListing {
         now: server::now(),
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         path: path.to_string(),
         entries: entries
             .into_iter()
@@ -350,7 +371,7 @@ pub struct TrashListing {
 pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let items = larder_service::list_trash(&services.database, &user, id)
@@ -358,7 +379,7 @@ pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnErro
         .map_err(server::files_error)?;
     Ok(TrashListing {
         now: server::now(),
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         items: items
             .into_iter()
             .map(|item| TrashInfo {
@@ -424,7 +445,7 @@ pub async fn file_history(library_id: String, path: String) -> Result<FileVersio
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let versions = larder_service::file_history(&services.database, &user, id, &path)
@@ -432,7 +453,7 @@ pub async fn file_history(library_id: String, path: String) -> Result<FileVersio
         .map_err(server::files_error)?;
     Ok(FileVersions {
         now: server::now(),
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         path: path.to_string(),
         versions: versions
             .into_iter()
@@ -509,7 +530,7 @@ pub async fn list_changes(
 ) -> Result<LibraryChanges, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let limit = i64::try_from(CHANGES_PER_PAGE + 1).unwrap_or(i64::MAX);
@@ -520,7 +541,7 @@ pub async fn list_changes(
     changes.truncate(CHANGES_PER_PAGE);
     Ok(LibraryChanges {
         now: server::now(),
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         changes: changes.into_iter().map(change_info).collect(),
         more,
     })
@@ -547,7 +568,7 @@ pub async fn list_snapshot(
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let change = larder_service::change(&services.database, &user, id, at)
@@ -558,7 +579,7 @@ pub async fn list_snapshot(
         .map_err(server::files_error)?;
     Ok(SnapshotListing {
         now: server::now(),
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         change: change_info(change),
         path: path.to_string(),
         entries: entries
@@ -626,7 +647,7 @@ pub struct HistorySettings {
 pub async fn library_settings(id: String) -> Result<HistorySettings, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&id)?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let (current_bytes, history_bytes) =
@@ -634,7 +655,7 @@ pub async fn library_settings(id: String) -> Result<HistorySettings, ServerFnErr
             .await
             .map_err(server::files_error)?;
     Ok(HistorySettings {
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         current_bytes,
         history_bytes,
     })
@@ -704,7 +725,7 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
     let (folder, name) = path
         .split_last()
         .ok_or_else(|| server::files_error(larder_service::FilesError::IsAFolder))?;
-    let library = larder_service::library(&services.database, &user, id)
+    let (library, access) = larder_service::library_access(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
     let entries = larder_service::list_folder(&services.database, &user, id, &folder)
@@ -762,7 +783,7 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
     }
     Ok(FileShown {
         now: server::now(),
-        library: server::library_info(&library),
+        library: server::library_info(&library, access),
         path: path.to_string(),
         name: name.to_string(),
         size,

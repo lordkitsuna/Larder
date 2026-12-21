@@ -53,6 +53,20 @@ impl Database {
         }
     }
 
+    /// The user called `username`.
+    pub async fn user_by_username(
+        &self,
+        username: &Username,
+    ) -> Result<Option<UserRecord>, DatabaseError> {
+        let row = sqlx::query!(
+            "SELECT id, username, display_name, is_admin FROM users WHERE username = $1",
+            username.as_str(),
+        )
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.map(|row| user_record(row.id, &row.username, row.display_name, row.is_admin)))
+    }
+
     /// The user and their password hash, for checking a login.
     pub async fn user_with_password_hash(
         &self,

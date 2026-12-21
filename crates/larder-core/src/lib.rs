@@ -1,6 +1,7 @@
 //! Domain types and rules shared by the server and the browser: ids, names,
 //! permissions. No I/O.
 
+mod access;
 mod entry_name;
 mod entry_path;
 mod library_id;
@@ -10,6 +11,8 @@ mod role;
 mod user_id;
 mod username;
 
+pub use access::Access;
+pub use access::Permission;
 pub use entry_name::EntryName;
 pub use entry_name::InvalidName;
 pub use entry_name::MAX_NAME_BYTES;

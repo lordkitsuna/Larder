@@ -46,7 +46,7 @@ impl From<sqlx::Error> for LibraryError {
 }
 
 /// Builds a [`LibraryRecord`] from column values.
-fn library_record(
+pub(crate) fn library_record(
     id: uuid::Uuid,
     owner_id: i64,
     name: &str,

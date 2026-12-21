@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-7 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-7 and step 8.1 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -30,9 +30,10 @@ startup, and opens the chunk store in `data_dir`. What works:
 - Image thumbnails, made on demand, cached by content and swept when
   unused, in the folder table, the details panel and a grid view
   remembered in a cookie (D-030).
+- Libraries can be shared with users, read-only or read-write; one access
+  check guards every operation; "Shared with me" (D-031).
 
-Decisions: docs/DECISIONS.md D-001 to D-030.
+Decisions: docs/DECISIONS.md D-001 to D-031.
 
 ## Next
-Step 8.1, access rules and sharing a library with users (PLAN.md "8.1"),
-committed to `main`.
+Step 8.2, groups (PLAN.md "8.2"), committed to `main`.

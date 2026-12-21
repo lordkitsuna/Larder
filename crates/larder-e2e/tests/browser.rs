@@ -1189,12 +1189,15 @@ async fn image_thumbnails() {
             return img && img.complete && img.naturalWidth === 256; })()",
     )
     .await;
-    page.evaluate("location.reload()")
+    // The mark goes with the old document, so the wait below can't pass on
+    // it before the reload replaces it.
+    page.evaluate("window.beforeReload = true; location.reload()")
         .await
         .expect("the page reloads");
     wait_until(
         page,
-        "document.body.hasAttribute('data-hydrated')
+        "window.beforeReload === undefined
+         && document.body.hasAttribute('data-hydrated')
          && document.querySelectorAll('.item-grid .tile').length === 3",
     )
     .await;
@@ -1236,6 +1239,99 @@ async fn image_thumbnails() {
         "document.querySelectorAll('.item-table tbody tr').length === 3",
     )
     .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn share_a_library_read_only() {
+    let harness = Harness::start("share").await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Team").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Team").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate("pick('.upload-menu input[multiple]', [new File(['team notes'], 'notes.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(page, "a.item-name", "notes.txt").await;
+
+    // Alice shares the library with Bob, read-only, choosing him by name.
+    click(page, ".side-nav a[href='/']").await;
+    wait_for_text(page, "a.item-name", "Team").await;
+    click(page, ".item-table .row-action[title=Share]").await;
+    wait_for_text(page, ".share-none", "Only you can see this library.").await;
+    type_into(page, ".modal input[name=username]", "Bo").await;
+    wait_until(
+        page,
+        "document.querySelector('#share-users option[value=bob]')?.textContent === 'Bob (bob)'",
+    )
+    .await;
+    type_into(page, ".modal input[name=username]", "b").await;
+    click(page, ".modal .share-form button[type=submit]").await;
+    wait_for_text(page, ".share-row .share-user", "Bob (bob)").await;
+    let field: String = page
+        .evaluate("document.querySelector('.modal input[name=username]').value")
+        .await
+        .expect("the field can be read")
+        .into_value()
+        .expect("a string");
+    assert_eq!(field, "", "the name field is emptied after sharing");
+    screenshot(page, "share-dialog").await;
+    click_text(page, ".modal .dialog-buttons button", "Done").await;
+    log_out(page).await;
+
+    // Bob finds it under "Shared with me" and can read but not change it.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "bob", "bob's password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_for_text(page, ".empty-state p", "You have no libraries yet.").await;
+    click(page, ".side-nav a[href='/shared']").await;
+    wait_for_text(page, "a.item-name", "Team").await;
+    let row: Vec<String> = texts(page, ".item-table tbody td").await;
+    assert_eq!(row[2..4], ["Alice".to_owned(), "Read-only".to_owned()]);
+    screenshot(page, "shared-with-me").await;
+    click_text(page, "a.item-name", "Team").await;
+    wait_for_text(page, "a.item-name", "notes.txt").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let read_only: bool = page
+        .evaluate(
+            "document.querySelector('.upload-menu') === null
+             && ![...document.querySelectorAll('.toolbar button')]
+                 .some(button => button.textContent.includes('New Folder'))
+             && document.querySelector('.row-action[title=Delete]') === null
+             && ![...document.querySelectorAll('.menu-item')]
+                 .some(item => item.textContent === 'Rename')
+             && document.querySelector('.row-action[title=Download]') !== null",
+        )
+        .await
+        .expect("the page can be checked")
+        .into_value()
+        .expect("a bool");
+    assert!(read_only, "only reading actions are offered");
+    let content: String = page
+        .evaluate(format!(
+            "(async () => await (await fetch({}.href)).text())()",
+            download_link("notes.txt")
+        ))
+        .await
+        .expect("the download works")
+        .into_value()
+        .expect("a string");
+    assert_eq!(content, "team notes");
     harness.finish().await;
 }
 

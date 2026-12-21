@@ -406,3 +406,25 @@ grid rendered and the toggle pressed, checks a tile's checkbox (selection
 toolbar "1 selected · 5 B"), opens the photo from its name (the file page
 shows it at 480 px), goes back and returns to the table.
 
+## 8.1 Access rules and library shares (2026-12-20)
+`larder_core::Access`/`Permission`; migration 0007 (`library_shares`);
+`larder_db::shares` (`library_access`, share/unshare, lists, `find_users`)
+and `user_by_username`; the service's `library_with` and `writable`/`owned`
+at every call site, `sharing.rs`, 403 for `ReadOnly`/`OwnerOnly`. The app:
+`LibraryInfo.access`/`owner`, `sharing_api.rs`, the Share dialog, the
+"Shared with me" page and sidebar link, and write actions hidden for
+read-only users on the folder, trash, history and snapshot pages.
+
+Tests:
+- core: access levels include lower ones; names round-trip;
+- service (DB): unshared is not found; user search; sharing with yourself
+  or nobody refused; read-only can list, see history, the trash and
+  changes but every write is `ReadOnly`; read-write can write and restore
+  a version but owner actions are `OwnerOnly`; listing shares; unsharing;
+  deleted libraries leave "Shared with me";
+- server (DB): a read-only user downloads (200) but uploading is 403;
+- e2e: Alice shares through the dialog, picking Bob from the suggestions;
+  Bob sees it under "Shared with me" (Alice, Read-only), finds no write
+  actions in it and downloads the file. The grid test's reload wait now
+  can't pass on the old document.
+

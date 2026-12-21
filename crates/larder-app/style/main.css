@@ -237,15 +237,24 @@ body {
   color: var(--text-muted);
 }
 
-.field input {
+.field input,
+.field select,
+.share-row select {
   width: 100%;
   padding: 8px;
   border: 1px solid #ccc;
   border-radius: 4px;
+  background: #fff;
   font: inherit;
 }
 
-.field input:focus {
+.share-row select {
+  width: auto;
+  padding: 4px 6px;
+}
+
+.field input:focus,
+.field select:focus {
   border-color: var(--accent);
   outline: none;
 }
@@ -1153,4 +1162,55 @@ tr.checked {
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* The Share dialog (D-031). */
+.share-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.share-form .field {
+  margin: 0;
+}
+
+.share-name {
+  flex: 1;
+}
+
+.share-form .button {
+  padding: 9px 14px;
+}
+
+.share-heading {
+  margin: 20px 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.share-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.share-user {
+  flex: 1;
+}
+
+.share-row .row-action {
+  visibility: visible;
+}
+
+.share-none {
+  margin: 0;
 }

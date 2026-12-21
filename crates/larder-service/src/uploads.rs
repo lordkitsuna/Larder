@@ -17,7 +17,7 @@ use larder_db::UserRecord;
 use crate::chunk_writer::ChunkWriter;
 use crate::chunk_writer::Stored;
 use crate::libraries::FilesError;
-use crate::libraries::library;
+use crate::libraries::writable;
 
 /// Chunks of one streamed upload stored at the same time (at most 16 MiB
 /// each); enough for the writer thread to batch them.
@@ -36,7 +36,7 @@ pub async fn needed_chunks(
     library_id: LibraryId,
     ids: &[ChunkId],
 ) -> Result<Vec<ChunkId>, FilesError> {
-    library(database, user, library_id).await?;
+    writable(database, user, library_id).await?;
     let raw: Vec<[u8; 32]> = ids.iter().map(|id| *id.as_bytes()).collect();
     let present: HashSet<[u8; 32]> = database
         .chunks_in_library(library_id, &raw)
@@ -61,7 +61,7 @@ pub async fn upload_chunk(
     claimed: ChunkId,
     data: Vec<u8>,
 ) -> Result<(), FilesError> {
-    library(database, user, library_id).await?;
+    writable(database, user, library_id).await?;
     if data.is_empty() || data.len() > max_chunk_size() {
         return Err(FilesError::ChunkSize);
     }
@@ -140,7 +140,7 @@ pub async fn commit_file(
     chunks: &[ChunkId],
 ) -> Result<CommittedFile, FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
-    library(database, user, library_id).await?;
+    writable(database, user, library_id).await?;
     let parent = database
         .resolve_path(library_id, parent_path.names())
         .await?
@@ -183,7 +183,7 @@ where
     if path.is_root() {
         return Err(FilesError::IsAFolder);
     }
-    library(database, user, library_id).await?;
+    writable(database, user, library_id).await?;
     let mut chunker = Chunker::new(ChunkParams::default());
     let mut ids = Vec::new();
     let mut ready: Vec<(ChunkId, Vec<u8>)> = Vec::new();

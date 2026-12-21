@@ -804,3 +804,60 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     files
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn read_only_shares_refuse_writes_with_403(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let (app, alice_cookie, library, _store) = setup(pool).await;
+    let username = "bob".parse().expect("valid username");
+    larder_service::create_user(&database, &username, "", "battery staple", Role::Member)
+        .await
+        .expect("bob can be created");
+    let (token, _) = larder_service::log_in(&database, "bob", "battery staple")
+        .await
+        .expect("bob can log in");
+    let bob_cookie = format!("larder_session={}", token.to_cookie_value());
+    let upload = format!("/api/v1/libraries/{library}/upload?path=/a.txt");
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &upload,
+        &alice_cookie,
+        "application/octet-stream",
+        b"hello".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let download = format!("/api/v1/libraries/{library}/download?path=/a.txt");
+    let (status, _, _) = fetch(&app, Method::GET, &download, &bob_cookie, &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not shared yet");
+
+    let owner = database
+        .user_by_username(&"alice".parse().expect("valid username"))
+        .await
+        .expect("the lookup works")
+        .expect("alice exists");
+    larder_service::share_library(
+        &database,
+        &owner,
+        library.parse().expect("a library id"),
+        "bob",
+        larder_core::Permission::Read,
+    )
+    .await
+    .expect("the library can be shared");
+    let (status, _, body) = fetch(&app, Method::GET, &download, &bob_cookie, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"hello");
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &upload,
+        &bob_cookie,
+        "application/octet-stream",
+        b"changed".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("you can only read this library"), "{body}");
+}
