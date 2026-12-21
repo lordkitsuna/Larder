@@ -818,3 +818,7 @@ Tests: router `responses_carry_security_headers`; origin_check
 `link_tokens_stay_out_of_logs`; service (DB) `quotas_limit_what_owners_store`
 extended (a streamed upload past the quota stops after one piece).
 
+## 12.4 Install and operations docs (2026-12-21)
+`docs/INSTALL.md`, `docs/BACKUP.md`, `dist/larder.service`; a backup and
+restore tried end to end (D-055).
+

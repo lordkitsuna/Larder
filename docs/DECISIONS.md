@@ -1345,3 +1345,23 @@ Dependencies: `cargo audit` (cargo-audit 0.23, 1,667 advisories) finds no
 vulnerability; one warning, `paste` unmaintained (RUSTSEC-2024-0436), a
 compile-time macro Leptos uses: accepted.
 
+## D-055 Install and operations docs (2026-12-21)
+- `docs/INSTALL.md`: database and role, system user and directories,
+  configuration (secrets in a root-only environment file or a 0640 config),
+  the first administrator (`admin create-user --admin`, with `systemd-run`
+  when the URL is in the environment file), the service, reverse proxy
+  (Caddy, nginx with unbuffered unlimited bodies and long timeouts),
+  upgrades (migrations at start; no downgrade but from a backup).
+- `dist/larder.service`: runs as `larder` in `/var/lib/larder`, hardened
+  (`ProtectSystem=strict` with only the data directory writable, no
+  capabilities, `MemoryDenyWriteExecute`, address families limited).
+- `docs/BACKUP.md`: the database dump first, then the chunk directory, so a
+  live backup has every chunk its dump names (chunks are written before
+  their rows and never change; maintenance removes only chunks nothing
+  uses, so at worst a version being pruned that hour). Thumbnails and
+  `tmp` are left out.
+- Tried end to end on the dev database: a live installation with a 20 MiB
+  file was dumped (`pg_dump -Fc`) and its chunks copied with rsync, then
+  restored into a new database and data directory (`pg_restore
+  --no-owner`); the file downloaded identical.
+

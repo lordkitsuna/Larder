@@ -349,7 +349,7 @@ Release profile (LTO, one codegen unit, stripped); a static binary if
 the owner wants one (musl, with a fast allocator); `larder --version`;
 check that the binary alone serves the site.
 
-### 12.4 Install and operations docs
+### 12.4 Install and operations docs (done, D-055)
 `docs/INSTALL.md`: requirements, configuration (`larder.example.toml`),
 first admin, reverse proxy, a systemd unit in `dist/`; upgrades (migrations
 run at start); `docs/BACKUP.md`: Postgres dump plus chunk directory, in

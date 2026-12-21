@@ -56,5 +56,9 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-050.
 
 ## Next
-Step 12.3, release build (PLAN.md "12.3"): ask the owner whether to make a
-static (musl) binary and whether to publish a release first.
+Finish step 12.3, release build (PLAN.md "12.3"; owner chose a static musl
+binary, nothing published yet). In the working tree: mimalloc for musl
+targets, `#[global_allocator]` in main.rs, `scripts/release.sh`. Waiting for
+the owner to install `rust-musl` and `musl` (sudo); then run the script,
+run the e2e suite with `LARDER_BIN` set to the musl binary, write D-054,
+commit. After that, phase 12 is done.

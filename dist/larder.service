@@ -1,0 +1,47 @@
+# systemd unit for Larder (docs/INSTALL.md). Copy to
+# /etc/systemd/system/larder.service, then `systemctl enable --now larder`.
+[Unit]
+Description=Larder file sync and share
+Documentation=https://github.com/lordkitsuna/Larder
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=larder
+Group=larder
+WorkingDirectory=/var/lib/larder
+# Settings in the file; secrets such as LARDER_DATABASE_URL may go in an
+# environment file instead (readable by root only).
+EnvironmentFile=-/etc/larder/environment
+ExecStart=/usr/local/bin/larder --config /etc/larder/larder.toml serve
+Restart=on-failure
+RestartSec=5s
+# SIGTERM ends the server gracefully; uploads in progress get this long.
+TimeoutStopSec=30s
+
+# Hardening: Larder only needs its data directory and the network.
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/larder
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
