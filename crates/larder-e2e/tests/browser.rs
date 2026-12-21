@@ -2035,6 +2035,18 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     click(page, ".modal button[type=submit]").await;
     wait_for_text(page, ".empty-state p", "This folder is empty.").await;
 
+    // A file goes in sealed: chunks and name encrypted in the browser.
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File(['top secret plans'], 'secret.txt')])",
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, ".sealed-table .item-name", "secret.txt").await;
+    screenshot(page, "encrypted-upload").await;
+
     // Locked again: a wrong password, then the right one, remembered.
     click_text(page, ".pane-title .toolbar button", "Lock").await;
     wait_until(

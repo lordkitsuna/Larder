@@ -46,7 +46,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 | `crates/larder-app` | Leptos components and server functions; features `ssr` and `hydrate`. `public/` is served at the site root, including the upload worker `upload-worker.js` (D-018). |
 | `crates/larder-server` | The `larder` binary: Axum router, the `/api/v1` upload API, session and Origin middleware, config, CLI (`serve`, `admin create-user`), embedded assets (`build.rs` prepares `target/site`). |
 | `crates/larder-e2e` | Headless-Chromium tests against the release binary (feature `e2e`). |
-| `crates/larder-wasm` | Browser entry point: hydration, and the `UploadChunker` export the upload worker uses (later: encryption). |
+| `crates/larder-wasm` | Browser entry point: hydration, and the `UploadChunker` and `SealingChunker` (encrypted libraries, D-041) exports the upload worker uses. |
 | `crates/larder-app/style/main.css`, `crates/larder-app/public/` | Stylesheet (served as `/pkg/larder.css`) and static files copied to the site root. |
 | `scripts/` | Dev helpers, e.g. `dev-db.sh` (podman Postgres 19, from step 1.2). |
 | `scratch/` | Git-ignored. Reference clones (`scratch/ref/`), experiments. |
@@ -111,9 +111,9 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
 ### Baseline
 98 tests in `cargo test --workspace` (larder-app 9, larder-chunk 11, larder-core 16,
 larder-crypto 4, larder-db 4, larder-server 20 unit + 7 router, larder-service 20,
-larder-store 7); database suite 45 (larder-db 2, larder-server 1 healthz + 5 login
-+ 9 upload_api, larder-service 5 auth + 16 libraries + 7 uploads; the command runs
-96 including those crates' other tests); e2e 19
+larder-store 7); database suite 46 (larder-db 2, larder-server 1 healthz + 5 login
++ 10 upload_api, larder-service 5 auth + 16 libraries + 7 uploads; the command runs
+97 including those crates' other tests); e2e 19
 (`tests/browser.rs`: login flow, libraries and folders). Update when the
 counts change.
 

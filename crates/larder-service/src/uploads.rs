@@ -154,8 +154,6 @@ pub(crate) async fn commit_file_as(
 ) -> Result<CommittedFile, FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
     let scope = writable(database, user, library_id).await?;
-    // Encrypted uploads seal their chunks in the browser (step 10.3).
-    scope.plain()?;
     scope.real(path)?;
     let (library_id, parent_path) = (scope.id(), scope.real(&parent_path)?);
     let parent = database
@@ -227,7 +225,11 @@ where
     if path.is_root() {
         return Err(FilesError::IsAFolder);
     }
-    let real_id = writable(database, user, library_id).await?.id();
+    let scope = writable(database, user, library_id).await?;
+    // Chunking here would store plaintext: encrypted libraries take sealed
+    // chunks from the browser only (D-041).
+    scope.plain()?;
+    let real_id = scope.id();
     let mut chunker = Chunker::new(ChunkParams::default());
     let mut ids = Vec::new();
     let mut ready: Vec<(ChunkId, Vec<u8>)> = Vec::new();

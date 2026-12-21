@@ -36,6 +36,7 @@ blake3.workspace = true
 futures.workspace = true
 image.workspace = true
 larder-chunk.workspace = true
+larder-crypto.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 zip.workspace = true

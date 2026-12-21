@@ -119,10 +119,90 @@ impl Uploads {
     /// Queues `items` for the folder `folder` of `library`. Missing folders
     /// on the way are created by the first job that needs them.
     pub fn add(&self, library: &str, folder: &str, items: Vec<UploadItem>) {
+        let items = items
+            .into_iter()
+            .map(|item| {
+                let relative = item.relative.clone();
+                (item, relative)
+            })
+            .collect();
+        self.enqueue(library, folder, items, None);
+    }
+
+    /// Queues `items` for a folder of an encrypted library (D-041): each
+    /// name on their paths is replaced by its hash, the sealed names are
+    /// stored first, and the worker seals the chunks with `key`.
+    pub async fn add_sealed(
+        &self,
+        library: &str,
+        folder: &str,
+        items: Vec<UploadItem>,
+        key: &larder_crypto::Key,
+    ) {
+        let keys = larder_crypto::LibraryKeys::new(key);
+        let mut known = HashSet::new();
+        let mut names = String::new();
+        let items: Vec<(UploadItem, String)> = items
+            .into_iter()
+            .map(|item| {
+                let hashed = item
+                    .relative
+                    .split('/')
+                    .filter(|name| !name.is_empty())
+                    .map(|name| {
+                        let (hash, sealed) = crate::encryption::seal_new_name(&keys, name);
+                        if known.insert(hash.clone()) {
+                            names.push_str(&format!("{hash}:{sealed}\n"));
+                        }
+                        hash
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                (item, hashed)
+            })
+            .collect();
+        if let Err(error) = crate::encryption::keep_sealed_names(library.to_owned(), names).await {
+            let problem = crate::auth::error_message(&error);
+            let items = items.into_iter().map(|(item, _)| item).collect();
+            self.add_sealed_failed(library, folder, items, &problem);
+            return;
+        }
+        let key = crate::encryption::to_hex(&key.to_bytes());
+        self.enqueue(library, folder, items, Some(&key));
+    }
+
+    /// Lists `items` as failed with `problem`, sending nothing.
+    pub fn add_sealed_failed(
+        &self,
+        library: &str,
+        folder: &str,
+        items: Vec<UploadItem>,
+        problem: &str,
+    ) {
+        let items = items
+            .into_iter()
+            .map(|mut item| {
+                item.problem = Some(problem.to_owned());
+                let relative = item.relative.clone();
+                (item, relative)
+            })
+            .collect();
+        self.enqueue(library, folder, items, None);
+    }
+
+    /// Queues items, each with its path below `folder` as the server names
+    /// it; `key` seals the chunks (encrypted libraries).
+    fn enqueue(
+        &self,
+        library: &str,
+        folder: &str,
+        items: Vec<(UploadItem, String)>,
+        key: Option<&str>,
+    ) {
         let mut folders_asked = HashSet::new();
         let mut jobs = Vec::new();
-        for item in items {
-            let path = join_path(folder, &item.relative);
+        for (item, relative) in items {
+            let path = join_path(folder, &relative);
             let id = browser(|browser| browser.next_id);
             browser(|browser| browser.next_id += 1);
             let size = item.file.as_ref().map_or(0, |file| file.size() as u64);
@@ -151,6 +231,7 @@ impl Uploads {
                 make_folder.as_deref(),
                 item.file.as_ref().map(|_| path.as_str()),
                 item.file.as_ref(),
+                key,
             );
             browser(|browser| _ = browser.messages.insert(id, message));
             jobs.push(job);
@@ -320,6 +401,7 @@ fn message(
     folder: Option<&str>,
     path: Option<&str>,
     file: Option<&web_sys::File>,
+    key: Option<&str>,
 ) -> JsValue {
     let object = js_sys::Object::new();
     let set = |name: &str, value: JsValue| {
@@ -335,6 +417,7 @@ fn message(
         "file",
         file.map_or(JsValue::NULL, |file| file.clone().into()),
     );
+    set("key", text(key));
     object.into()
 }
 

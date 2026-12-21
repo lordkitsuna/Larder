@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 console_error_panic_hook.workspace = true
 larder-app = { workspace = true, features = ["hydrate"] }
 larder-chunk.workspace = true
+larder-crypto.workspace = true
 leptos = { workspace = true, features = ["hydrate"] }
 wasm-bindgen.workspace = true
 

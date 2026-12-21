@@ -94,6 +94,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
     let create = ServerAction::<CreateSealedFolder>::new();
     let rename = ServerAction::<RenameSealed>::new();
     let delete = ServerAction::<DeleteEntry>::new();
+    let uploads = expect_context::<crate::uploads::Uploads>();
     let folder = Resource::new(
         move || {
             (
@@ -101,6 +102,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                 create.version().get(),
                 rename.version().get(),
                 delete.version().get(),
+                uploads.landed.get(),
             )
         },
         move |(path, ..)| sealed_folder(id.get_value(), path),
@@ -152,9 +154,12 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                         <div class="encrypted-bar">
                             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
                             {writable.then(|| view! {
-                                <button type="button" class="button subtle" on:click=move |_| open(FolderDialog::NewFolder)>
-                                    "+ New Folder"
-                                </button>
+                                <div class="toolbar">
+                                    <crate::library_page::UploadMenu library_id=id.get_value() path=here.clone() sealed=true/>
+                                    <button type="button" class="button subtle" on:click=move |_| open(FolderDialog::NewFolder)>
+                                        "+ New Folder"
+                                    </button>
+                                </div>
                             })}
                         </div>
                         {if empty {

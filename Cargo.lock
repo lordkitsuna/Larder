@@ -1820,6 +1820,7 @@ dependencies = [
  "larder-app",
  "larder-chunk",
  "larder-core",
+ "larder-crypto",
  "larder-db",
  "larder-service",
  "larder-store",
@@ -1877,6 +1878,7 @@ dependencies = [
  "console_error_panic_hook",
  "larder-app",
  "larder-chunk",
+ "larder-crypto",
  "leptos",
  "wasm-bindgen",
 ]

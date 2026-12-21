@@ -3,14 +3,16 @@
 // in memory), then commits the file. Files are handled one at a time in the
 // order they arrive.
 //
-// Messages in:  {id, library, folder, path, file}
+// Messages in:  {id, library, folder, path, file, key}
 //   folder: path of a folder to create first (with its parents), or null
 //   path:   path of the file in the library; null for a folder-only job
+//   key:    an encrypted library's key (64 hex digits), or null: then each
+//           chunk is sealed here and the sealed bytes are sent (D-041)
 // Messages out: {id, kind: "progress", done, total}
 //               {id, kind: "done", size, sent}   (sent: bytes PUT)
 //               {id, kind: "error", message}
 
-import init, { UploadChunker } from "/pkg/larder.js";
+import init, { SealingChunker, UploadChunker } from "/pkg/larder.js";
 
 const ready = init({ module_or_path: "/pkg/larder.wasm" });
 
@@ -67,9 +69,10 @@ async function upload(job) {
   };
   progress(0);
 
-  const chunker = new UploadChunker();
+  const chunker = job.key ? new SealingChunker(hexBytes(job.key)) : new UploadChunker();
   const ids = [];
-  // Chunks found but not yet asked about: {id, offset, length}.
+  // Chunks found but not yet asked about: {id, offset, length, sealed}
+  // (`sealed`: the bytes to send, for encrypted libraries).
   let pending = [];
   // Chunks of this file already sent or being sent, to send repeats once.
   const scheduled = new Set();
@@ -82,12 +85,13 @@ async function upload(job) {
     const lengths = chunker.take_lengths();
     for (let i = 0; i < found.length; i++) {
       ids.push(found[i]);
-      pending.push({ id: found[i], offset, length: lengths[i] });
+      const sealed = job.key ? chunker.take_sealed() : null;
+      pending.push({ id: found[i], offset, length: lengths[i], sealed });
       offset += lengths[i];
     }
   };
   const put = (chunk) => {
-    const body = file.slice(chunk.offset, chunk.offset + chunk.length);
+    const body = chunk.sealed ?? file.slice(chunk.offset, chunk.offset + chunk.length);
     const task = request("PUT", `${base}/chunks/${chunk.id}`, {
       body,
       headers: { "Content-Type": "application/octet-stream" },
@@ -149,6 +153,14 @@ async function upload(job) {
 
   const answer = await request("POST", `${base}/files`, json({ path: job.path, chunks: ids }));
   return { size: (await answer.json()).size, sent };
+}
+
+function hexBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+  }
+  return bytes;
 }
 
 function json(value) {

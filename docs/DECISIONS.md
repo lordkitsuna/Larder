@@ -1049,3 +1049,23 @@ Refines D-007's two columns per entry.
   library is known to be encrypted; the encrypted view loads its folders
   itself (otherwise every folder change rebuilt it, closing dialogs).
 
+## D-041 Encrypted upload (2026-12-20)
+- The upload worker gets the library key (hex) in each job of an
+  encrypted library and uses `SealingChunker` (larder-wasm): the same
+  FastCDC chunks of the plaintext, each sealed deterministically (D-039);
+  a chunk's id is the plain BLAKE3 of its sealed bytes, so the chunk API,
+  its id check, `chunks/needed` and dedup work unchanged. The sealed bytes
+  come from WASM memory instead of file slices.
+- Before queueing, the page hashes every name on the items' paths, stores
+  the sealed names in one request (`keep_sealed_names`), and queues the
+  jobs on hash paths; the panel shows the real names. If the names can't
+  be stored, every item is listed as failed and nothing is sent.
+- The server can't tell sealed bytes from plaintext, so it relies on the
+  browser here; it does refuse what would make it handle plaintext: the
+  streamed upload (`PUT .../upload`, server-side chunking) and plaintext
+  names (409).
+- Chunk boundaries (plaintext chunk sizes plus 40 bytes) are visible to
+  the server, as sizes are (D-007).
+- For now file sizes are the stored ones (each chunk adds 40 bytes);
+  step 10.4 shows the plaintext size when it lists the chunks to decrypt.
+

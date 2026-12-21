@@ -629,3 +629,19 @@ Tests:
   folders (only hashes in the URL, names decrypted in the breadcrumbs),
   and waits for dialog fields before typing.
 
+## 10.3 Encrypted upload (2026-12-20)
+`SealingChunker` in larder-wasm (larder-crypto added there); the upload
+worker takes a `key` and sends sealed chunks; `Uploads::add_sealed` (names
+hashed and stored first, jobs on hash paths) and `add_sealed_failed`,
+`enqueue` shared with `add`; the `keep_sealed_names` server fn;
+`UploadMenu` (now `pub(crate)`, prop `sealed`) in the encrypted folder
+view, whose listing follows `uploads.landed`. The service refuses streamed
+uploads to encrypted libraries and lets sealed commits through.
+
+Tests:
+- server (DB): a sealed chunk goes in by the hash of its sealed bytes and
+  commits to a hash path; plaintext names, the streamed upload and plain
+  downloads answer 409;
+- e2e: the encrypted-library test uploads a file and finds its name
+  decrypted in the listing.
+

@@ -1214,3 +1214,100 @@ async fn refused_upload_link_on_a_file(
         "upload links are for folders: {result:?}"
     );
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let (app, cookie, _, _store) = setup(pool).await;
+    let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
+        .await
+        .expect("alice can log in");
+    let key = larder_crypto::Key::from_bytes([5; 32]);
+    let keys = larder_crypto::LibraryKeys::new(&key);
+    let kek = larder_crypto::Key::from_bytes([6; 32]);
+    let record = larder_service::LibraryKeyRecord {
+        salt: vec![1; 16],
+        kdf_memory_kib: 65536,
+        kdf_iterations: 3,
+        kdf_parallelism: 1,
+        wrapped_key: larder_crypto::wrap_key(&kek, &key, &[2; 24]),
+        key_check: larder_crypto::key_check(&key).to_vec(),
+    };
+    let vault = larder_service::create_encrypted_library(&database, &alice, "Vault", record)
+        .await
+        .expect("created")
+        .id;
+    let hex = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let name = hex(&keys.name_hash("secret.txt"));
+
+    // A sealed chunk goes in by the hash of its sealed bytes, and commits
+    // to a hash path.
+    let sealed = keys.seal_chunk(b"the plans");
+    let id = blake3::hash(&sealed).to_hex();
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{vault}/chunks/{id}"),
+        &cookie,
+        "application/octet-stream",
+        sealed.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/libraries/{vault}/files"),
+        &cookie,
+        "application/json",
+        format!(r#"{{"path":"/{name}","chunks":["{id}"]}}"#).into_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed = larder_service::list_folder(&database, &alice, vault, &"/".parse().expect("root"))
+        .await
+        .expect("listed");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, name);
+
+    // Plaintext names, server-side chunking and plain downloads are refused.
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/v1/libraries/{vault}/files"),
+        &cookie,
+        "application/json",
+        format!(r#"{{"path":"/secret.txt","chunks":["{id}"]}}"#).into_bytes(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let other = hex(&keys.name_hash("other.txt"));
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{vault}/upload?path=/{other}"),
+        &cookie,
+        "application/octet-stream",
+        b"plaintext".to_vec(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "the server never chunks plaintext here"
+    );
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{vault}/download?path=/{name}"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}

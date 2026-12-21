@@ -233,6 +233,31 @@ pub async fn rename_sealed(
     .map_err(files::files_error)
 }
 
+/// Stores sealed names before entries take them: `names` has one
+/// `hash:sealed` line (both hex) per name.
+#[server(endpoint = "keep_sealed_names")]
+pub async fn keep_sealed_names(library_id: String, names: String) -> Result<(), ServerFnError> {
+    use crate::files_api::server as files;
+    let (services, user) = crate::auth::signed_in()?;
+    let names = names
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (hash, sealed) = line.split_once(':')?;
+            Some((hash.to_owned(), from_hex(sealed)?))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| ServerFnError::new("The names are not valid."))?;
+    larder_service::add_sealed_names(
+        &services.database,
+        &user,
+        files::library_id(&library_id)?,
+        names,
+    )
+    .await
+    .map_err(files::files_error)
+}
+
 /// Lowercase hex of `bytes`.
 pub fn to_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;

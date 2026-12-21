@@ -254,7 +254,7 @@ hashes, so plaintext names never reach the server (nor its logs through
 URLs). Create, rename and delete in the browser; moves, trash and history
 work on hashes on the server (their dialogs and pages come in 10.5).
 
-### 10.3 Encrypted upload
+### 10.3 Encrypted upload (done, D-041)
 The upload worker seals chunks in WASM with keyed-BLAKE3 ids (dedup only
 inside the library), sends them through the chunk API as opaque blobs and
 commits with the sealed name.
@@ -263,7 +263,8 @@ commits with the sealed name.
 Files are fetched and decrypted in the browser, streamed to disk (File
 System Access API, else an in-memory `Blob` up to a size limit); images,
 text, Markdown, audio, video and PDF preview from decrypted data. Folder
-downloads are zipped in WASM and streamed the same way.
+downloads are zipped in WASM and streamed the same way. Listings show
+plaintext sizes (stored size less 40 bytes per chunk).
 
 ### 10.5 Sharing and the rest
 Shares of encrypted libraries (recipients unlock with the password),

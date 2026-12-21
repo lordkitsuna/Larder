@@ -974,9 +974,14 @@ fn download_link(library_id: &str, parent: &str, entry: &EntryInfo) -> String {
 }
 
 /// The Upload button: a menu with "Upload Files" and "Upload Folder", each a
-/// label around a hidden file input.
+/// label around a hidden file input. `sealed`: an encrypted library, whose
+/// files are sealed in the browser with its unlocked key (D-041).
 #[component]
-fn UploadMenu(library_id: String, path: String) -> impl IntoView {
+pub(crate) fn UploadMenu(
+    library_id: String,
+    path: String,
+    #[prop(optional)] sealed: bool,
+) -> impl IntoView {
     let uploads = expect_context::<Uploads>();
     let menu = NodeRef::<leptos::html::Details>::new();
     let target = StoredValue::new((library_id, path));
@@ -988,7 +993,19 @@ fn UploadMenu(library_id: String, path: String) -> impl IntoView {
         if let Some(menu) = menu.get() {
             menu.set_open(false);
         }
-        target.with_value(|(library, folder)| uploads.add(library, folder, items));
+        let (library, folder) = target.get_value();
+        if !sealed {
+            uploads.add(&library, &folder, items);
+            return;
+        }
+        leptos::task::spawn_local(async move {
+            match crate::encryption::stored_key(&library) {
+                Some(key) => uploads.add_sealed(&library, &folder, items, &key).await,
+                None => {
+                    uploads.add_sealed_failed(&library, &folder, items, "The library is locked.")
+                }
+            }
+        });
     };
     view! {
         <details class="upload-menu" node_ref=menu>
