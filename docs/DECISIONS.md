@@ -1092,3 +1092,23 @@ Refines D-007's two columns per entry.
 - Listings show the plaintext size: stored size less 40 bytes per chunk
   (`plain_sizes`, one count query per listing).
 
+## D-043 Encrypted folder downloads (2026-12-20)
+- A folder of an encrypted library downloads as a zip built in the
+  browser: the server fn `sealed_tree` gives every entry under the folder
+  (name-hash paths, plaintext sizes) and their sealed names; the page
+  opens the names, then fetches and decrypts the files one after another
+  (D-042) and writes the zip as it goes, to a picked file over 256 MiB
+  where the browser offers one, else to memory.
+- The zip writer (larder-app `zip_stream`) is a small format-only module
+  of our own: entries stored, not compressed (most large files are
+  compressed already, and it keeps memory flat), CRC and sizes in data
+  descriptors after each file, zip64 sizes in every file header and zip64
+  end records when there are 65535 or more entries or offsets pass 4 GiB;
+  UTF-8 names, Unix modes, DOS times in UTC. The `zip` crate reads its
+  output back in tests.
+- Names in the zip: a name that doesn't open (or verify) is written as its
+  hash; `/`, `\`, `.` and `..` can't appear as path parts, so nothing
+  unpacks outside the folder.
+- The library root has no zip yet (no row to click); one file failing
+  fails the whole zip.
+

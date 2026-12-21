@@ -265,7 +265,7 @@ System Access API, else an in-memory `Blob`); images, text (Markdown as
 text), audio, video and PDF preview from decrypted data. Listings show
 plaintext sizes (stored size less 40 bytes per chunk).
 
-### 10.4b Encrypted folder downloads
+### 10.4b Encrypted folder downloads (done, D-043)
 Folder downloads are zipped in the browser (names opened, files decrypted
 one after another) and streamed the same way.
 

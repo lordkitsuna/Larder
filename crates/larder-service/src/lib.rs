@@ -44,6 +44,7 @@ pub use downloads::ZipDownload;
 pub use downloads::file_download;
 pub use downloads::plain_sizes;
 pub use downloads::sealed_download;
+pub use downloads::sealed_subtree;
 pub use downloads::zip_download;
 pub use encryption::add_sealed_names;
 pub use encryption::change_library_password;

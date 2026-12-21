@@ -1305,7 +1305,8 @@ async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, sealed);
     assert_eq!(keys.open_chunk(&body).expect("it opens"), b"the plans");
-    let sizes = larder_service::plain_sizes(&database, &listed)
+    let stored = i64::try_from(sealed.len()).expect("small");
+    let sizes = larder_service::plain_sizes(&database, &[(version, stored)])
         .await
         .expect("sizes");
     assert_eq!(sizes.get(&version), Some(&9));

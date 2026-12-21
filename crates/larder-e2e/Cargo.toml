@@ -18,6 +18,7 @@ futures.workspace = true
 larder-chunk.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "time"] }
+zip.workspace = true
 
 [lints]
 workspace = true

@@ -112,15 +112,20 @@ fn EncryptedFolder(id: String) -> impl IntoView {
     let dialog = RwSignal::new(None::<FolderDialog>);
     // A download that failed, shown above the listing.
     let problem = RwSignal::new(None::<String>);
-    let download = move |path: String, name: String, size: i64| {
+    // `size`: a file's; `None` for a folder, which comes as a zip.
+    let download = move |path: String, name: String, size: Option<i64>| {
         problem.set(None);
         leptos::task::spawn_local(async move {
             let Some(keys) = library_keys(&id.get_value()) else {
                 problem.set(Some("The library is locked.".to_owned()));
                 return;
             };
-            if let Err(message) =
-                crate::sealed_files::save(&id.get_value(), &path, &name, size, &keys).await
+            let library = id.get_value();
+            let result = match size {
+                Some(size) => crate::sealed_files::save(&library, &path, &name, size, &keys).await,
+                None => crate::sealed_files::save_zip(&library, &path, &name, &keys).await,
+            };
+            if let Err(message) = result
                 && !message.is_empty()
             {
                 problem.set(Some(message));
@@ -282,11 +287,12 @@ fn SealedRow(
     id: String,
     writable: bool,
     open: impl Fn(FolderDialog) + Copy + Send + Sync + 'static,
-    download: impl Fn(String, String, i64) + Copy + Send + Sync + 'static,
+    download: impl Fn(String, String, Option<i64>) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let target = StoredValue::new((entry_path.clone(), name.clone()));
     let link = entry.is_folder.then(|| folder_href(&id, &entry_path));
     let size = entry.size.unwrap_or_default();
+    let is_folder = entry.is_folder;
     let previewable = !entry.is_folder
         && size <= crate::sealed_files::PREVIEW_LIMIT
         && crate::sealed_files::preview_kind(&name).is_some();
@@ -309,12 +315,10 @@ fn SealedRow(
                 }}
             </td>
             <td class="actions-cell">
-                {(!entry.is_folder).then(|| view! {
-                    <button type="button" class="row-action" on:click=move |_| {
-                        let (path, name) = target.get_value();
-                        download(path, name, size);
-                    }>"Download"</button>
-                })}
+                <button type="button" class="row-action" on:click=move |_| {
+                    let (path, name) = target.get_value();
+                    download(path, name, (!is_folder).then_some(size));
+                }>"Download"</button>
                 {writable.then(|| view! {
                     <button type="button" class="row-action" on:click=move |_| {
                         let (path, name) = target.get_value();
@@ -341,7 +345,7 @@ fn SealedPreview(
     name: String,
     size: i64,
     on_close: Callback<()>,
-    download: impl Fn(String, String, i64) + Copy + Send + Sync + 'static,
+    download: impl Fn(String, String, Option<i64>) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     use crate::sealed_files::PreviewKind;
 
@@ -394,7 +398,7 @@ fn SealedPreview(
             <div class="dialog-buttons">
                 <button type="button" class="button subtle" on:click=move |_| {
                     let (_, path, name) = target.get_value();
-                    download(path, name, size);
+                    download(path, name, Some(size));
                 }>"Download"</button>
                 <button type="button" class="button" on:click=move |_| on_close.run(())>"Close"</button>
             </div>

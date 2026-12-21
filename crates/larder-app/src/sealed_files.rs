@@ -72,13 +72,13 @@ impl Sink {
 }
 
 /// Fetches the file at `path` (name hashes) of encrypted library `library`,
-/// opens it with `keys` and writes it to `sink`; its plaintext size.
-async fn open_into(
+/// opens it with `keys` and hands each opened chunk to `each`.
+async fn open_each(
     library: &str,
     path: &str,
     keys: &larder_crypto::LibraryKeys,
-    sink: &Sink,
-) -> Result<u64, String> {
+    mut each: impl AsyncFnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
     let info = JsFuture::from(
         fetch(&api(library, "sealed/chunks", path))
             .await?
@@ -115,7 +115,6 @@ async fn open_into(
         .get_reader()
         .unchecked_into::<web_sys::ReadableStreamDefaultReader>();
     let mut buffer: Vec<u8> = Vec::new();
-    let mut written = 0_u64;
     loop {
         while let Some(&length) = lengths.front()
             && buffer.len() >= length
@@ -124,8 +123,7 @@ async fn open_into(
             let plain = keys.open_chunk(&buffer).map_err(|_| {
                 "The file is damaged or was changed: it doesn't decrypt.".to_owned()
             })?;
-            sink.write(&plain).await?;
-            written += plain.len() as u64;
+            each(&plain).await?;
             buffer = rest;
             lengths.pop_front();
         }
@@ -141,7 +139,7 @@ async fn open_into(
         piece.copy_to(&mut buffer[at..]);
     }
     if lengths.is_empty() && buffer.is_empty() {
-        Ok(written)
+        Ok(())
     } else {
         Err("The file arrived incomplete. Please try again.".to_owned())
     }
@@ -154,55 +152,72 @@ pub async fn open_blob(
     keys: &larder_crypto::LibraryKeys,
     media_type: &str,
 ) -> Result<web_sys::Blob, String> {
-    let sink = Sink::Memory(js_sys::Array::new());
-    open_into(library, path, keys, &sink).await?;
-    let Sink::Memory(parts) = sink else {
-        unreachable!("made as memory above")
-    };
+    let parts = js_sys::Array::new();
+    open_each(library, path, keys, async |plain: &[u8]| {
+        parts.push(&js_sys::Uint8Array::from(plain));
+        Ok(())
+    })
+    .await?;
+    blob(&parts, media_type)
+}
+
+fn blob(parts: &js_sys::Array, media_type: &str) -> Result<web_sys::Blob, String> {
     let options = web_sys::BlobPropertyBag::new();
     options.set_type(media_type);
-    web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+    web_sys::Blob::new_with_u8_array_sequence_and_options(parts, &options)
         .map_err(|_| failed("opened"))
 }
 
-/// Saves the file under `name`: through the browser's save dialog for
-/// large files where it has one, else from memory as a download.
-pub async fn save(
-    library: &str,
-    path: &str,
-    name: &str,
-    size: i64,
-    keys: &larder_crypto::LibraryKeys,
-) -> Result<(), String> {
+/// Where a download goes, for `size` bytes saved as `name`: a file picked
+/// in the browser's save dialog for large downloads where it has one, else
+/// memory. `Err("")`: the user cancelled.
+async fn sink_for(name: &str, size: i64) -> Result<Sink, String> {
     let picker = field(&window(), "showSaveFilePicker");
-    if u64::try_from(size).unwrap_or_default() > IN_MEMORY && picker.is_function() {
-        let options = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(&options, &"suggestedName".into(), &name.into());
-        let handle = JsFuture::from(js_sys::Promise::from(
-            js_sys::Function::from(picker)
-                .call1(&window(), &options)
-                .map_err(|_| failed("saved"))?,
-        ))
-        .await
-        // Cancelled by the user: nothing to report.
-        .map_err(|_| String::new())?;
-        let writable = JsFuture::from(js_sys::Promise::from(
-            js_sys::Function::from(field(&handle, "createWritable"))
-                .call0(&handle)
-                .map_err(|_| failed("saved"))?,
-        ))
-        .await
-        .map_err(|_| failed("saved"))?;
-        let sink = Sink::File(writable.clone());
-        let result = open_into(library, path, keys, &sink).await;
-        let method = if result.is_ok() { "close" } else { "abort" };
-        if let Ok(promise) = js_sys::Function::from(field(&writable, method)).call0(&writable) {
-            let _ = JsFuture::from(js_sys::Promise::from(promise)).await;
-        }
-        return result.map(|_| ());
+    if u64::try_from(size).unwrap_or_default() <= IN_MEMORY || !picker.is_function() {
+        return Ok(Sink::Memory(js_sys::Array::new()));
     }
-    let blob = open_blob(library, path, keys, "application/octet-stream").await?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| failed("saved"))?;
+    let options = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&options, &"suggestedName".into(), &name.into());
+    let handle = JsFuture::from(js_sys::Promise::from(
+        js_sys::Function::from(picker)
+            .call1(&window(), &options)
+            .map_err(|_| failed("saved"))?,
+    ))
+    .await
+    .map_err(|_| String::new())?;
+    let writable = JsFuture::from(js_sys::Promise::from(
+        js_sys::Function::from(field(&handle, "createWritable"))
+            .call0(&handle)
+            .map_err(|_| failed("saved"))?,
+    ))
+    .await
+    .map_err(|_| failed("saved"))?;
+    Ok(Sink::File(writable))
+}
+
+/// Ends a download into `sink` that came to `result`: closes (or, after a
+/// failure, abandons) the picked file, or hands the bytes in memory to the
+/// browser as a download named `name`.
+async fn finish(sink: Sink, result: Result<(), String>, name: &str) -> Result<(), String> {
+    match sink {
+        Sink::File(stream) => {
+            let method = if result.is_ok() { "close" } else { "abort" };
+            if let Ok(promise) = js_sys::Function::from(field(&stream, method)).call0(&stream) {
+                let _ = JsFuture::from(js_sys::Promise::from(promise)).await;
+            }
+            result
+        }
+        Sink::Memory(parts) => {
+            result?;
+            let blob = blob(&parts, "application/octet-stream")?;
+            hand_over(&blob, name)
+        }
+    }
+}
+
+/// Starts the browser's download of `blob` as `name`.
+fn hand_over(blob: &web_sys::Blob, name: &str) -> Result<(), String> {
+    let url = web_sys::Url::create_object_url_with_blob(blob).map_err(|_| failed("saved"))?;
     let link = document()
         .create_element("a")
         .map_err(|_| failed("saved"))?
@@ -217,6 +232,79 @@ pub async fn save(
     let _ = window()
         .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000);
     Ok(())
+}
+
+/// Saves the file at `path` under `name`. `Err("")`: the user cancelled.
+pub async fn save(
+    library: &str,
+    path: &str,
+    name: &str,
+    size: i64,
+    keys: &larder_crypto::LibraryKeys,
+) -> Result<(), String> {
+    let sink = sink_for(name, size).await?;
+    let result = open_each(library, path, keys, async |plain: &[u8]| {
+        sink.write(plain).await
+    })
+    .await;
+    finish(sink, result, name).await
+}
+
+/// Saves the folder at `path` (name hashes) as `<name>.zip`, built here:
+/// names opened, files decrypted one after another (D-043). `Err("")`: the
+/// user cancelled.
+pub async fn save_zip(
+    library: &str,
+    path: &str,
+    name: &str,
+    keys: &larder_crypto::LibraryKeys,
+) -> Result<(), String> {
+    let tree = crate::encryption::sealed_tree(library.to_owned(), path.to_owned())
+        .await
+        .map_err(|error| crate::auth::error_message(&error))?;
+    let names = crate::encryption::open_names(keys, &tree.names);
+    let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let total: i64 = tree.entries.iter().filter_map(|entry| entry.size).sum();
+    let zip_name = format!("{name}.zip");
+    let sink = sink_for(&zip_name, total).await?;
+    let result = async {
+        let mut zip = crate::zip_stream::ZipStream::new();
+        for entry in &tree.entries {
+            let inside = zip_path(&entry.path, &names);
+            if entry.is_folder {
+                sink.write(&zip.folder(&inside, entry.changed_at)).await?;
+                continue;
+            }
+            sink.write(&zip.start_file(&inside, entry.changed_at))
+                .await?;
+            let full = format!("{parent}/{}", entry.path);
+            open_each(library, &full, keys, async |plain: &[u8]| {
+                zip.data(plain);
+                sink.write(plain).await
+            })
+            .await?;
+            sink.write(&zip.end_file()).await?;
+        }
+        sink.write(&zip.finish()).await
+    }
+    .await;
+    finish(sink, result, &zip_name).await
+}
+
+/// The path in the zip for `hashes`: each name opened, or its hash if it
+/// doesn't open; nothing that could climb out of the folder when unpacked.
+fn zip_path(hashes: &str, names: &std::collections::HashMap<String, String>) -> String {
+    hashes
+        .split('/')
+        .map(|hash| {
+            let name = names.get(hash).map_or(hash, String::as_str);
+            match name.replace(['/', '\\'], "_") {
+                safe if safe == "." || safe == ".." || safe.is_empty() => "_".to_owned(),
+                safe => safe,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// How a file is previewed, by its name: the media type and the kind of

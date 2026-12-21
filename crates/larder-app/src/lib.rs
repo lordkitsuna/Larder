@@ -34,6 +34,7 @@ mod trash_page;
 mod uploads;
 mod user_info;
 mod view_mode;
+mod zip_stream;
 
 pub use app::App;
 pub use shell::shell;

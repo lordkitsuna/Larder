@@ -79,25 +79,41 @@ pub async fn sealed_download(
     download_in(database, &scope, path, version, None).await
 }
 
-/// What sizes the files of `entries` have before sealing: the stored size
-/// less what sealing adds to each chunk (D-042), by file version.
+/// The folder at `path` of an encrypted library and everything in it, for
+/// the browser to zip (D-043); paths start with the folder's name hash.
+pub async fn sealed_subtree(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<Vec<larder_db::SubtreeEntry>, FilesError> {
+    let scope = scope(database, user, id, Access::Read).await?;
+    if !scope.library.encrypted {
+        return Err(FilesError::NotFound);
+    }
+    let folder = resolve(database, &scope, None, path).await?;
+    if !folder.is_folder || path.is_root() {
+        return Err(FilesError::NotAFolder);
+    }
+    Ok(database.subtree(scope.id(), &[folder.node_id]).await?)
+}
+
+/// What sizes files have before sealing, by file version, from their
+/// versions and stored sizes: the stored size less what sealing adds to
+/// each chunk (D-042).
 pub async fn plain_sizes(
     database: &Database,
-    entries: &[larder_db::EntryRecord],
+    files: &[(i64, i64)],
 ) -> Result<std::collections::HashMap<i64, i64>, FilesError> {
-    let versions: Vec<i64> = entries
-        .iter()
-        .filter_map(|entry| entry.file_version_id)
-        .collect();
+    let versions: Vec<i64> = files.iter().map(|(version, _)| *version).collect();
     let counts = database.chunk_counts(&versions).await?;
-    Ok(entries
+    Ok(files
         .iter()
-        .filter_map(|entry| {
-            let version = entry.file_version_id?;
+        .map(|&(version, size)| {
             let chunks = counts.get(&version).copied().unwrap_or_default();
             let overhead =
                 chunks * i64::try_from(larder_crypto::CHUNK_OVERHEAD).unwrap_or_default();
-            Some((version, (entry.size.unwrap_or_default() - overhead).max(0)))
+            (version, (size - overhead).max(0))
         })
         .collect())
 }

@@ -168,7 +168,11 @@ pub async fn sealed_folder(
     let names = larder_service::sealed_names(&services.database, &user, id, hashes)
         .await
         .map_err(files::files_error)?;
-    let sizes = larder_service::plain_sizes(&services.database, &entries)
+    let files: Vec<(i64, i64)> = entries
+        .iter()
+        .filter_map(|entry| Some((entry.file_version_id?, entry.size?)))
+        .collect();
+    let sizes = larder_service::plain_sizes(&services.database, &files)
         .await
         .map_err(files::files_error)?;
     Ok(SealedListing {
@@ -236,6 +240,79 @@ pub async fn rename_sealed(
     )
     .await
     .map_err(files::files_error)
+}
+
+/// A folder of an encrypted library and everything in it (D-043).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedTreeListing {
+    /// Paths start with the folder's name hash.
+    pub entries: Vec<SealedTreeEntry>,
+    /// Sealed names (hex) by name hash.
+    pub names: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedTreeEntry {
+    /// Name hashes joined with `/`.
+    pub path: String,
+    pub is_folder: bool,
+    /// Plaintext size, files only.
+    pub size: Option<i64>,
+    pub changed_at: i64,
+}
+
+/// The folder at `path` (name hashes) and everything in it, for a zip.
+#[server(endpoint = "sealed_tree")]
+pub async fn sealed_tree(
+    library_id: String,
+    path: String,
+) -> Result<SealedTreeListing, ServerFnError> {
+    use crate::files_api::server as files;
+    let (services, user) = crate::auth::signed_in()?;
+    let id = files::library_id(&library_id)?;
+    let path = files::entry_path(&path)?;
+    let entries = larder_service::sealed_subtree(&services.database, &user, id, &path)
+        .await
+        .map_err(files::files_error)?;
+    let hashes: Vec<String> = entries
+        .iter()
+        .flat_map(|entry| entry.path.split('/').map(str::to_owned))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    // The service takes 10000 names a call.
+    let mut names = Vec::new();
+    for batch in hashes.chunks(10_000) {
+        names.extend(
+            larder_service::sealed_names(&services.database, &user, id, batch.to_vec())
+                .await
+                .map_err(files::files_error)?,
+        );
+    }
+    let files: Vec<(i64, i64)> = entries
+        .iter()
+        .filter_map(|entry| Some((entry.file_version_id?, entry.size?)))
+        .collect();
+    let sizes = larder_service::plain_sizes(&services.database, &files)
+        .await
+        .map_err(files::files_error)?;
+    Ok(SealedTreeListing {
+        entries: entries
+            .into_iter()
+            .map(|entry| SealedTreeEntry {
+                size: entry
+                    .file_version_id
+                    .and_then(|version| sizes.get(&version).copied()),
+                path: entry.path,
+                is_folder: entry.is_folder,
+                changed_at: entry.changed_at,
+            })
+            .collect(),
+        names: names
+            .into_iter()
+            .map(|(hash, sealed)| (hash, to_hex(&sealed)))
+            .collect(),
+    })
 }
 
 /// Stores sealed names before entries take them: `names` has one

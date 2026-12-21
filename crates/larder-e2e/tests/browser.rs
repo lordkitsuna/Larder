@@ -1986,9 +1986,12 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     type_into(page, ".modal input[name=name]", "Plans").await;
     click(page, ".modal button[type=submit]").await;
     wait_for_text(page, ".sealed-table a.item-name", "Plans").await;
-    page.evaluate("document.querySelector('.sealed-table .row-action').click()")
-        .await
-        .expect("rename opens");
+    page.evaluate(
+        "[...document.querySelectorAll('.sealed-table .row-action')] \
+           .find(button => button.textContent === 'Rename').click()",
+    )
+    .await
+    .expect("rename opens");
     wait_until(
         page,
         "document.querySelector('.modal input[name=name]') !== null",
@@ -2053,11 +2056,11 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     wait_for_text(page, ".sealed-preview .preview-text", "top secret plans").await;
     screenshot(page, "encrypted-preview").await;
     page.evaluate(
-        "window.saved = null; const click = HTMLAnchorElement.prototype.click; \
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
          HTMLAnchorElement.prototype.click = function () { \
            HTMLAnchorElement.prototype.click = click; \
            const name = this.download; \
-           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }",
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }; }",
     )
     .await
     .expect("downloads are caught");
@@ -2065,6 +2068,64 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     wait_until(page, "window.saved === 'secret.txt:top secret plans'").await;
     click_text(page, ".dialog-buttons button", "Close").await;
     wait_until(page, "document.querySelector('.sealed-preview') === null").await;
+
+    // A folder goes in sealed, and comes back as a zip built in the browser.
+    page.evaluate(
+        "pick('.upload-menu input:not([multiple])', [
+            inFolder(new File(['a'], 'a.txt'), 'Trip/day 1/a.txt'),
+            inFolder(new File(['bb'], 'b.txt'), 'Trip/b.txt'),
+        ])",
+    )
+    .await
+    .expect("the folder is picked");
+    wait_for_text(page, ".sealed-table a.item-name", "Trip").await;
+    page.evaluate(
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.arrayBuffer()).then(buffer => { \
+             window.saved = { name, bytes: Array.from(new Uint8Array(buffer)) }; }); }; \
+         [...document.querySelectorAll('.sealed-table tr')] \
+           .find(row => row.querySelector('.item-name')?.innerText === 'Trip') \
+           .querySelector('.row-action').click(); }",
+    )
+    .await
+    .expect("the zip is asked for");
+    wait_until(page, "window.saved !== null").await;
+    let name: String = page
+        .evaluate("window.saved.name")
+        .await
+        .expect("the name reads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(name, "Trip.zip");
+    let bytes: Vec<u8> = page
+        .evaluate("window.saved.bytes")
+        .await
+        .expect("the bytes read")
+        .into_value()
+        .expect("bytes");
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("the zip reads back");
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|name| name.expect("the names read").into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Trip/", "Trip/b.txt", "Trip/day 1/", "Trip/day 1/a.txt"]
+    );
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut archive
+            .by_name("Trip/day 1/a.txt")
+            .expect("the file is there"),
+        &mut text,
+    )
+    .expect("it reads, CRC and all");
+    assert_eq!(text, "a");
 
     // Locked again: a wrong password, then the right one, remembered.
     click_text(page, ".pane-title .toolbar button", "Lock").await;

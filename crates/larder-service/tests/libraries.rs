@@ -2228,6 +2228,36 @@ async fn encrypted_trees_hold_only_name_hashes(pool: PgPool) {
         [old.as_str()]
     );
 
+    // A folder and everything in it, for a zip built in the browser.
+    let subtree = larder_service::sealed_subtree(&database, &alice, id, &path(&format!("/{docs}")))
+        .await
+        .expect("the subtree");
+    assert_eq!(
+        subtree
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect::<Vec<_>>(),
+        [docs.clone(), format!("{docs}/{old}")]
+    );
+    assert!(matches!(
+        larder_service::sealed_subtree(&database, &alice, id, &path("/")).await,
+        Err(FilesError::NotAFolder)
+    ));
+    let plain = larder_service::create_library(&database, &alice, "Unencrypted")
+        .await
+        .expect("created")
+        .id;
+    larder_service::create_folder(&database, &alice, plain, &path("/Docs"))
+        .await
+        .expect("made");
+    assert!(
+        matches!(
+            larder_service::sealed_subtree(&database, &alice, plain, &path("/Docs")).await,
+            Err(FilesError::NotFound)
+        ),
+        "plain libraries zip on the server"
+    );
+
     assert!(
         matches!(
             larder_service::rename_path(

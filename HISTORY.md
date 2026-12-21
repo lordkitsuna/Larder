@@ -661,3 +661,21 @@ Tests:
 - e2e: the encrypted-library test checks the size, previews the text file
   and catches its download.
 
+## 10.4b Encrypted folder downloads (2026-12-20)
+larder-app `zip_stream` (streaming zip writer, crc32fast added as a
+workspace dependency; it was in the lockfile through `zip`); service
+`sealed_subtree`, `plain_sizes` now takes (version, stored size) pairs;
+server fn `sealed_tree` (names asked for in batches of 10000);
+`sealed_files` reworked around `open_each`, `sink_for`, `finish` and
+`hand_over`, plus `save_zip` and `zip_path`; folder rows of encrypted
+libraries get a Download action.
+
+Tests:
+- larder-app: a zip with folders, empty and UTF-8 names reads back with
+  the `zip` crate; 70001 entries take the zip64 records; DOS times;
+- service (DB): the encrypted-tree test checks `sealed_subtree` (paths,
+  root refused, plain libraries refused);
+- e2e (`zip` added to its dev-dependencies): the encrypted-library test
+  uploads a folder, catches its zip and reads it back; its rename step
+  picks "Rename" by text, as folder rows now start with "Download".
+
