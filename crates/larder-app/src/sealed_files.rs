@@ -76,14 +76,18 @@ impl Sink {
 async fn open_each(
     library: &str,
     path: &str,
+    version: Option<i64>,
     keys: &larder_crypto::LibraryKeys,
     mut each: impl AsyncFnMut(&[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     let info = JsFuture::from(
-        fetch(&api(library, "sealed/chunks", path))
-            .await?
-            .json()
-            .map_err(|_| failed("read"))?,
+        fetch(&match version {
+            Some(version) => format!("{}&version={version}", api(library, "sealed/chunks", path)),
+            None => api(library, "sealed/chunks", path),
+        })
+        .await?
+        .json()
+        .map_err(|_| failed("read"))?,
     )
     .await
     .map_err(|_| failed("read"))?;
@@ -153,7 +157,7 @@ pub async fn open_blob(
     media_type: &str,
 ) -> Result<web_sys::Blob, String> {
     let parts = js_sys::Array::new();
-    open_each(library, path, keys, async |plain: &[u8]| {
+    open_each(library, path, None, keys, async |plain: &[u8]| {
         parts.push(&js_sys::Uint8Array::from(plain));
         Ok(())
     })
@@ -234,16 +238,18 @@ fn hand_over(blob: &web_sys::Blob, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Saves the file at `path` under `name`. `Err("")`: the user cancelled.
+/// Saves the file at `path` (its `version`, or the current one) under
+/// `name`. `Err("")`: the user cancelled.
 pub async fn save(
     library: &str,
     path: &str,
+    version: Option<i64>,
     name: &str,
     size: i64,
     keys: &larder_crypto::LibraryKeys,
 ) -> Result<(), String> {
     let sink = sink_for(name, size).await?;
-    let result = open_each(library, path, keys, async |plain: &[u8]| {
+    let result = open_each(library, path, version, keys, async |plain: &[u8]| {
         sink.write(plain).await
     })
     .await;
@@ -278,7 +284,7 @@ pub async fn save_zip(
             sink.write(&zip.start_file(&inside, entry.changed_at))
                 .await?;
             let full = format!("{parent}/{}", entry.path);
-            open_each(library, &full, keys, async |plain: &[u8]| {
+            open_each(library, &full, None, keys, async |plain: &[u8]| {
                 zip.data(plain);
                 sink.write(plain).await
             })

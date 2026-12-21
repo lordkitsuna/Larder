@@ -480,6 +480,8 @@ pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnErro
     let items = larder_service::list_trash(&services.database, &user, id)
         .await
         .map_err(server::files_error)?;
+    // Stored sizes would count what sealing adds (D-042).
+    let sizes = !scope.library.encrypted;
     Ok(TrashListing {
         now: server::now(),
         library: server::scope_info(id, &scope),
@@ -490,7 +492,7 @@ pub async fn list_trash(library_id: String) -> Result<TrashListing, ServerFnErro
                 deleted_seq: item.deleted_seq,
                 name: item.name,
                 is_folder: item.is_folder,
-                size: item.size,
+                size: item.size.filter(|_| sizes),
                 folder: format!("/{}", item.folder.join("/")),
                 deleted_at: item.deleted_at,
                 deleted_by: item.deleted_by,
@@ -554,6 +556,20 @@ pub async fn file_history(library_id: String, path: String) -> Result<FileVersio
     let versions = larder_service::file_history(&services.database, &user, id, &path)
         .await
         .map_err(server::files_error)?;
+    // Encrypted libraries: sizes before sealing (D-042).
+    let plain = if scope.library.encrypted {
+        let files: Vec<(i64, i64)> = versions
+            .iter()
+            .map(|version| (version.file_version_id, version.size))
+            .collect();
+        Some(
+            larder_service::plain_sizes(&services.database, &files)
+                .await
+                .map_err(server::files_error)?,
+        )
+    } else {
+        None
+    };
     Ok(FileVersions {
         now: server::now(),
         library: server::scope_info(id, &scope),
@@ -562,7 +578,10 @@ pub async fn file_history(library_id: String, path: String) -> Result<FileVersio
             .into_iter()
             .map(|version| VersionInfo {
                 file_version_id: version.file_version_id,
-                size: version.size,
+                size: plain
+                    .as_ref()
+                    .and_then(|sizes| sizes.get(&version.file_version_id).copied())
+                    .unwrap_or(version.size),
                 changed_at: version.changed_at,
                 changed_by: version.changed_by,
                 name: version.name,
@@ -680,6 +699,20 @@ pub async fn list_snapshot(
     let entries = larder_service::list_folder_at(&services.database, &user, id, at, &path)
         .await
         .map_err(server::files_error)?;
+    // Encrypted libraries: sizes before sealing (D-042).
+    let files: Vec<(i64, i64)> = entries
+        .iter()
+        .filter_map(|entry| Some((entry.file_version_id?, entry.size?)))
+        .collect();
+    let plain = if scope.library.encrypted {
+        Some(
+            larder_service::plain_sizes(&services.database, &files)
+                .await
+                .map_err(server::files_error)?,
+        )
+    } else {
+        None
+    };
     Ok(SnapshotListing {
         now: server::now(),
         library: server::scope_info(id, &scope),
@@ -688,10 +721,13 @@ pub async fn list_snapshot(
         entries: entries
             .into_iter()
             .map(|entry| EntryInfo {
+                size: match (&plain, entry.file_version_id) {
+                    (Some(sizes), Some(version)) => sizes.get(&version).copied(),
+                    _ => entry.size,
+                },
                 name: entry.name,
                 is_folder: entry.is_folder,
                 changed_at: entry.changed_at,
-                size: entry.size,
                 // Thumbnails are of the current version only.
                 thumbnail: false,
             })

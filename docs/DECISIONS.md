@@ -1144,3 +1144,23 @@ Refines D-007's two columns per entry.
 - Rows of the encrypted view show Download and a "More" menu (Share, Move,
   Copy, Rename, Delete), as plain rows keep their actions in a menu.
 
+## D-046 Encrypted trash, history and snapshots (2026-12-20)
+- These pages take the same server fns as for plain libraries; the server
+  returns name hashes, which the page opens. `SealedText` replaces every
+  64-hex token between non-alphanumeric characters, so it works for
+  names, paths and change descriptions (`Created folder "<hash>"`) alike.
+- One name cache per library and page (`NameBook`, in the browser): every
+  `SealedText` registers its hashes and one request (per 10000) fetches the
+  sealed names after the current tick; names are verified against their
+  hashes as everywhere (D-040), and the cache is cleared when the library
+  is locked or the user logs out. Without the key a name shows as
+  "(encrypted name)".
+- Sizes before sealing in file history and snapshots (`plain_sizes`); the
+  trash shows none for encrypted libraries.
+- File history downloads old versions decrypted in the browser
+  (`GET .../sealed?version=`, D-042). Snapshots can be browsed and
+  restored, entry by entry or whole; downloading from them (files and
+  "Download all") is left out for now.
+- The encrypted folder view links to History and Trash (whole libraries
+  only, as D-033) and offers History in file rows' menus.
+

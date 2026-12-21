@@ -2160,6 +2160,47 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     .expect("it reads, CRC and all");
     assert_eq!(text, "a");
 
+    // The library's history, a file's history and the trash, names opened.
+    click_text(page, ".encrypted-bar a.button", "History").await;
+    wait_for_text(page, ".change-description", "Created folder \"Trip\"").await;
+    screenshot(page, "encrypted-history").await;
+    click_text(page, ".breadcrumbs a.crumb", "Vault").await;
+    wait_for_text(page, ".sealed-table .item-name", "secret.txt").await;
+    page.evaluate(
+        "[...document.querySelectorAll('.sealed-table tr')] \
+           .find(row => row.querySelector('.item-name')?.innerText === 'secret.txt') \
+           .querySelector('details.row-menu').open = true",
+    )
+    .await
+    .expect("the row's menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "History").await;
+    wait_for_text(page, ".history-table .item-name", "secret.txt").await;
+    wait_for_text(page, ".breadcrumbs .crumb", "secret.txt").await;
+    wait_for_text(page, ".history-table .size-cell", "16 B").await;
+    page.evaluate(
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }; }",
+    )
+    .await
+    .expect("downloads are caught");
+    click_text(page, ".history-table button", "Download").await;
+    wait_until(page, "window.saved === 'secret.txt:top secret plans'").await;
+    click_text(page, ".breadcrumbs a.crumb", "Vault").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Trip").await;
+    row_menu(page, "Trip", "Delete").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, ".encrypted-bar a.button", "Trash").await;
+    wait_for_text(page, ".item-name", "Trip").await;
+    screenshot(page, "encrypted-trash").await;
+    click_text(page, "button", "Restore").await;
+    wait_for_text(page, ".notice a", "/Trip").await;
+    click(page, ".notice a").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Trip").await;
+
     // Locked again: a wrong password, then the right one, remembered.
     click_text(page, ".pane-title .toolbar button", "Lock").await;
     wait_until(

@@ -78,7 +78,8 @@ fn SharedList(
                                             <td>
                                                 <a class="item-name" href=folder_href(&library.id, "/")>
                                                     {if library.encrypted {
-                                                        view! { <crate::encrypted_library::SealedText library_id=library.id.clone() text=library.name.clone()/> }.into_any()
+                                                        view! { <crate::encrypted_library::SealedText library_id=library.id.clone() text=library.name.clone()
+                                                            locked=crate::encrypted_library::LOCKED_NAME/> }.into_any()
                                                     } else {
                                                         library.name.clone().into_any()
                                                     }}

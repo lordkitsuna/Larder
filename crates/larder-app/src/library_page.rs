@@ -1067,12 +1067,33 @@ pub(crate) fn breadcrumbs(library_id: &str, library_name: &str, path: &str) -> V
 
 /// Breadcrumbs from `root_name` down to `path`; `href` links a folder path.
 pub(crate) fn crumbs(root_name: &str, path: &str, href: impl Fn(&str) -> String) -> Vec<AnyView> {
+    crumbs_shown(root_name, path, href, |name| name.into_any())
+}
+
+/// Breadcrumbs for `library`, whose names are opened if it is encrypted.
+pub(crate) fn library_crumbs(library: &crate::files_api::LibraryInfo, path: &str) -> Vec<AnyView> {
+    let id = library.id.clone();
+    crumbs_shown(
+        &library.name,
+        path,
+        move |folder| folder_href(&id, folder),
+        |name| crate::encrypted_library::shown_text(&library.id, library.encrypted, name),
+    )
+}
+
+/// `crumbs`, each name shown by `show`.
+pub(crate) fn crumbs_shown(
+    root_name: &str,
+    path: &str,
+    href: impl Fn(&str) -> String,
+    show: impl Fn(String) -> AnyView,
+) -> Vec<AnyView> {
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
     let mut items = Vec::with_capacity(names.len() + 1);
     let root = if names.is_empty() {
-        view! { <span class="crumb current">{root_name.to_owned()}</span> }.into_any()
+        view! { <span class="crumb current">{show(root_name.to_owned())}</span> }.into_any()
     } else {
-        view! { <a class="crumb" href=href("/")>{root_name.to_owned()}</a> }.into_any()
+        view! { <a class="crumb" href=href("/")>{show(root_name.to_owned())}</a> }.into_any()
     };
     items.push(root);
     let mut walked = String::new();
@@ -1080,9 +1101,9 @@ pub(crate) fn crumbs(root_name: &str, path: &str, href: impl Fn(&str) -> String)
         walked = join_path(&walked, name);
         items.push(view! { <span class="crumb-separator">"/"</span> }.into_any());
         let item = if index + 1 == names.len() {
-            view! { <span class="crumb current">{(*name).to_owned()}</span> }.into_any()
+            view! { <span class="crumb current">{show((*name).to_owned())}</span> }.into_any()
         } else {
-            view! { <a class="crumb" href=href(&walked)>{(*name).to_owned()}</a> }.into_any()
+            view! { <a class="crumb" href=href(&walked)>{show((*name).to_owned())}</a> }.into_any()
         };
         items.push(item);
     }

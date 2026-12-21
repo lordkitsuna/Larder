@@ -64,7 +64,7 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
                 // Again once unlocked: a shared folder's name opens then.
                 {move || {
                     unlocked.track();
-                    view! { <SealedText library_id=id.get_value() text=name.clone()/> }
+                    view! { <SealedText library_id=id.get_value() text=name.clone() locked=LOCKED_NAME/> }
                 }}
             </h1>
             <div class="toolbar">
@@ -87,49 +87,41 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
 /// What a name hash shows as when its sealed name is missing or damaged.
 const UNREADABLE: &str = "(unreadable name)";
 /// What a name hash shows as while the library is locked here.
-const LOCKED_NAME: &str = "Encrypted folder";
+pub const LOCKED_NAME: &str = "Encrypted folder";
 
-/// `text` with each `/`-separated name hash in it replaced by its name,
-/// opened here if this browser has the library's key, else "Encrypted
-/// folder" (D-044). Other text shows as it is.
+/// `text` with each name hash in it (a path, a change's description)
+/// replaced by its name, opened here if this browser has the library's key,
+/// else `locked` ("(encrypted name)" by default) (D-044, D-046). Other text
+/// shows as it is. Every `SealedText` of a library shares one name cache,
+/// filled with one request for the names a page shows.
 #[component]
-pub fn SealedText(library_id: String, text: String) -> impl IntoView {
-    let hashes: Vec<String> = text
-        .split('/')
-        .filter(|piece| crate::encryption::is_name_hash(piece))
-        .map(str::to_owned)
-        .collect();
-    let shown = |text: &str, names: &std::collections::HashMap<String, String>, fallback: &str| {
-        text.split('/')
-            .map(|piece| {
-                if crate::encryption::is_name_hash(piece) {
-                    names
-                        .get(piece)
-                        .cloned()
-                        .unwrap_or_else(|| fallback.to_owned())
-                } else {
-                    piece.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("/")
-    };
-    let display = RwSignal::new(shown(&text, &Default::default(), LOCKED_NAME));
+pub fn SealedText(
+    library_id: String,
+    text: String,
+    #[prop(optional)] locked: Option<&'static str>,
+) -> impl IntoView {
+    use crate::encryption::NameBook;
+    let locked = locked.unwrap_or("(encrypted name)");
+    let version = NameBook::version(&library_id);
+    let hashes = crate::encryption::name_hashes_in(&text);
     if !hashes.is_empty() {
-        Effect::new(move |_| {
-            let Some(keys) = library_keys(&library_id) else {
-                return;
-            };
-            let (library_id, hashes, text) = (library_id.clone(), hashes.clone(), text.clone());
-            leptos::task::spawn_local(async move {
-                if let Ok(sealed) = crate::encryption::sealed_names_of(library_id, hashes).await {
-                    let names = open_names(&keys, &sealed);
-                    display.set(shown(&text, &names, UNREADABLE));
-                }
-            });
-        });
+        let library_id = library_id.clone();
+        Effect::new(move |_| NameBook::ask(&library_id, &hashes));
     }
-    move || display.get()
+    move || {
+        version.track();
+        NameBook::shown(&library_id, &text, locked)
+    }
+}
+
+/// `text` as shown for library `library_id`: names in it opened if the
+/// library is `encrypted`.
+pub fn shown_text(library_id: &str, encrypted: bool, text: String) -> AnyView {
+    if encrypted {
+        view! { <SealedText library_id=library_id.to_owned() text/> }.into_any()
+    } else {
+        text.into_any()
+    }
 }
 
 /// An open dialog of the encrypted folder view.
@@ -186,7 +178,9 @@ fn EncryptedFolder(id: String) -> impl IntoView {
             };
             let library = id.get_value();
             let result = match size {
-                Some(size) => crate::sealed_files::save(&library, &path, &name, size, &keys).await,
+                Some(size) => {
+                    crate::sealed_files::save(&library, &path, None, &name, size, &keys).await
+                }
                 None => crate::sealed_files::save_zip(&library, &path, &name, &keys).await,
             };
             if let Err(message) = result
@@ -237,6 +231,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                         b.is_folder.cmp(&a.is_folder).then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
                     });
                     let (now, here, writable) = (listing.now, listing.path.clone(), listing.library.can_write());
+                    let whole = !listing.library.folder;
                     // Owners share folders, as in plain libraries.
                     let sharing = (listing.library.is_owner() && !listing.library.folder).then(|| listing.library.clone());
                     let rows = entries
@@ -251,14 +246,21 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                     view! {
                         <div class="encrypted-bar">
                             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
-                            {writable.then(|| view! {
-                                <div class="toolbar">
+                            <div class="toolbar">
+                                {writable.then(|| view! {
                                     <crate::library_page::UploadMenu library_id=id.get_value() path=here.clone() sealed=true/>
                                     <button type="button" class="button subtle" on:click=move |_| open(FolderDialog::NewFolder)>
                                         "+ New Folder"
                                     </button>
-                                </div>
-                            })}
+                                })}
+                                // The library's own, not a shared folder's (D-033).
+                                {whole.then(|| view! {
+                                    <a class="button subtle" href=crate::format::changes_href(&id.get_value(), None)
+                                        title="The library's changes and snapshots">"History"</a>
+                                    <a class="button subtle" href=format!("/library/{}/trash", id.get_value())
+                                        title="Deleted files and folders">"Trash"</a>
+                                })}
+                            </div>
                         </div>
                         {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
                         {if empty {
@@ -385,6 +387,7 @@ fn SealedRow(
     let link = entry.is_folder.then(|| folder_href(&id, &entry_path));
     let size = entry.size.unwrap_or_default();
     let is_folder = entry.is_folder;
+    let history = (!is_folder).then(|| crate::format::history_href(&id, &entry_path));
     // The rest of the row's actions, in its menu.
     let menu_items: Vec<(&'static str, FolderDialog)> = sharing
         .map(|library| {
@@ -440,7 +443,7 @@ fn SealedRow(
                     let (path, name) = target.get_value();
                     download(path, name, (!is_folder).then_some(size));
                 }>"Download"</button>
-                {(!menu_items.is_empty()).then(|| view! { <SealedRowMenu items=menu_items open/> })}
+                <SealedRowMenu items=menu_items history open/>
             </td>
             <td class="size-cell">{entry.size.map(format_size).unwrap_or_default()}</td>
             <td class="time-cell" title=utc_date_time(entry.changed_at)>{relative_time(now, entry.changed_at)}</td>
@@ -452,9 +455,14 @@ fn SealedRow(
 #[component]
 fn SealedRowMenu(
     items: Vec<(&'static str, FolderDialog)>,
+    /// A file's history page.
+    history: Option<String>,
     open: impl Fn(FolderDialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let menu = NodeRef::<leptos::html::Details>::new();
+    if items.is_empty() && history.is_none() {
+        return ().into_any();
+    }
     view! {
         <details class="row-menu" node_ref=menu on:click=|event| event.stop_propagation()>
             <summary class="row-action" title="More">"More"</summary>
@@ -470,9 +478,13 @@ fn SealedRowMenu(
                         }>{label}</button>
                     })
                     .collect_view()}
+                {history.map(|href| view! {
+                    <a class="menu-item" role="menuitem" href=href>"History"</a>
+                })}
             </div>
         </details>
     }
+    .into_any()
 }
 
 /// A file of an encrypted library shown here, decrypted in the browser

@@ -45,6 +45,7 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
         items,
     } = trash;
     let library_id = StoredValue::new(library.id.clone());
+    let encrypted = library.encrypted;
     let keep_all = library.history_days.is_none();
     let can_write = library.can_write();
     let outcome = move || {
@@ -56,7 +57,10 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
                 };
                 view! {
                     <p class="notice">
-                        "Restored to " <a href=folder_href(&library_id.get_value(), &folder)>{path}</a>
+                        "Restored to "
+                        <a href=folder_href(&library_id.get_value(), &folder)>
+                            {crate::encrypted_library::shown_text(&library_id.get_value(), encrypted, path)}
+                        </a>
                     </p>
                 }
                 .into_any()
@@ -103,7 +107,7 @@ fn TrashView(trash: TrashListing, restore: ServerAction<RestoreTrashItem>) -> im
                     </thead>
                     <tbody>
                         {items.into_iter().map(|item| view! {
-                            <TrashRow item now library_id=library_id.get_value() can_write restore/>
+                            <TrashRow item now library_id=library_id.get_value() encrypted can_write restore/>
                         }).collect_view()}
                     </tbody>
                 </table>
@@ -119,6 +123,8 @@ fn TrashRow(
     item: TrashInfo,
     now: i64,
     library_id: String,
+    /// Names are hashes, opened here (D-046).
+    encrypted: bool,
     /// Read-only users see no Restore button (D-031).
     can_write: bool,
     restore: ServerAction<RestoreTrashItem>,
@@ -137,8 +143,12 @@ fn TrashRow(
             <td class="icon-cell">
                 {if item.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
             </td>
-            <td><span class="item-name">{item.name.clone()}</span></td>
-            <td><a class="trash-folder" href=folder_href(&library_id, &item.folder)>{item.folder.clone()}</a></td>
+            <td><span class="item-name">{crate::encrypted_library::shown_text(&library_id, encrypted, item.name.clone())}</span></td>
+            <td>
+                <a class="trash-folder" href=folder_href(&library_id, &item.folder)>
+                    {crate::encrypted_library::shown_text(&library_id, encrypted, item.folder.clone())}
+                </a>
+            </td>
             <td class="size-cell">{item.size.map(format_size)}</td>
             <td class="time-cell" title=utc_date_time(item.deleted_at)>
                 {relative_time(now, item.deleted_at)}

@@ -501,6 +501,149 @@ pub fn forget_key(id: &str) {
     for storage in storages() {
         let _ = storage.remove_item(&format!("{STORAGE_PREFIX}{id}"));
     }
+    NameBook::forget(id);
+}
+
+/// The name hashes in `text`: runs of exactly 64 lowercase hex digits
+/// between characters that are not letters or digits.
+pub fn name_hashes_in(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for_each_token(text, |token, is_hash| {
+        if is_hash {
+            found.push(token.to_owned());
+        }
+    });
+    found
+}
+
+/// Calls `each` with the pieces of `text` in order: alphanumeric runs (with
+/// whether each is a name hash) and the text between them.
+fn for_each_token(text: &str, mut each: impl FnMut(&str, bool)) {
+    let mut start = 0;
+    let mut in_word = false;
+    for (index, character) in text.char_indices() {
+        let word = character.is_alphanumeric();
+        if word != in_word {
+            let piece = &text[start..index];
+            if !piece.is_empty() {
+                each(piece, in_word && is_name_hash(piece));
+            }
+            start = index;
+            in_word = word;
+        }
+    }
+    let rest = &text[start..];
+    if !rest.is_empty() {
+        each(rest, in_word && is_name_hash(rest));
+    }
+}
+
+/// Names of encrypted libraries opened in this page, by library id, for
+/// `SealedText` (D-046): asked for in one request per library and tick,
+/// kept until the library is locked.
+#[derive(Default)]
+pub struct NameBook {
+    names: std::collections::HashMap<String, String>,
+    pending: std::collections::BTreeSet<String>,
+    asking: bool,
+    version: ArcRwSignal<u64>,
+}
+
+thread_local! {
+    static BOOKS: std::cell::RefCell<std::collections::HashMap<String, NameBook>> =
+        std::cell::RefCell::default();
+}
+
+impl NameBook {
+    fn with<T>(library: &str, use_book: impl FnOnce(&mut Self) -> T) -> T {
+        BOOKS.with(|books| use_book(books.borrow_mut().entry(library.to_owned()).or_default()))
+    }
+
+    /// Changes when names of `library` arrive.
+    pub fn version(library: &str) -> ArcRwSignal<u64> {
+        Self::with(library, |book| book.version.clone())
+    }
+
+    /// `text` with the names known so far; `locked` for the others.
+    pub fn shown(library: &str, text: &str, locked: &str) -> String {
+        Self::with(library, |book| {
+            let mut shown = String::with_capacity(text.len());
+            for_each_token(text, |token, is_hash| {
+                if is_hash {
+                    shown.push_str(book.names.get(token).map_or(locked, String::as_str));
+                } else {
+                    shown.push_str(token);
+                }
+            });
+            shown
+        })
+    }
+
+    /// Asks for the names of `hashes` not known yet, if the library is
+    /// unlocked here.
+    pub fn ask(library: &str, hashes: &[String]) {
+        if stored_key(library).is_none() {
+            return;
+        }
+        let start = Self::with(library, |book| {
+            for hash in hashes {
+                if !book.names.contains_key(hash) {
+                    book.pending.insert(hash.clone());
+                }
+            }
+            let start = !book.asking && !book.pending.is_empty();
+            book.asking |= start;
+            start
+        });
+        if start {
+            let library = library.to_owned();
+            leptos::task::spawn_local(async move { Self::fetch(library).await });
+        }
+    }
+
+    async fn fetch(library: String) {
+        // Let the rest of the page's names join this request.
+        yield_to_browser().await;
+        let hashes: Vec<String> = Self::with(&library, |book| {
+            std::mem::take(&mut book.pending).into_iter().collect()
+        });
+        let mut opened = std::collections::HashMap::new();
+        if let Some(keys) = library_keys(&library) {
+            for batch in hashes.chunks(10_000) {
+                if let Ok(sealed) = sealed_names_of(library.clone(), batch.to_vec()).await {
+                    opened.extend(open_names(&keys, &sealed));
+                }
+            }
+        }
+        let (version, again) = Self::with(&library, |book| {
+            for hash in hashes {
+                let name = opened
+                    .remove(&hash)
+                    .unwrap_or_else(|| "(unreadable name)".to_owned());
+                book.names.insert(hash, name);
+            }
+            book.asking = false;
+            (book.version.clone(), !book.pending.is_empty())
+        });
+        version.update(|version| *version += 1);
+        if again {
+            Self::ask(&library, &[]);
+        }
+    }
+
+    /// Drops what was opened for `library`: it is locked again.
+    fn forget(library: &str) {
+        let version = BOOKS.with(|books| {
+            books.borrow_mut().get_mut(library).map(|book| {
+                book.names.clear();
+                book.pending.clear();
+                book.version.clone()
+            })
+        });
+        if let Some(version) = version {
+            version.update(|version| *version += 1);
+        }
+    }
 }
 
 /// The subkeys of library `id`, if it is unlocked here.
@@ -543,6 +686,10 @@ pub fn forget_all_keys() {
             let _ = storage.remove_item(&name);
         }
     }
+    let libraries: Vec<String> = BOOKS.with(|books| books.borrow().keys().cloned().collect());
+    for library in libraries {
+        NameBook::forget(&library);
+    }
 }
 
 #[cfg(test)]
@@ -556,5 +703,25 @@ mod tests {
         assert_eq!(from_hex("0"), None);
         assert_eq!(from_hex("zz"), None);
         assert_eq!(from_hex(""), Some(vec![]));
+    }
+
+    #[test]
+    fn name_hashes_are_found_in_text() {
+        let (a, b) = ("a".repeat(64), "0123456789abcdef".repeat(4));
+        let text = format!("Moved \"{a}\" to /{b}/{a}");
+        assert_eq!(name_hashes_in(&text), [a.clone(), b.clone(), a.clone()]);
+        // Not 64 digits, upper case, or part of a longer word: not hashes.
+        let other = format!("{} {} x{a}", "a".repeat(63), "A".repeat(64));
+        assert!(name_hashes_in(&other).is_empty());
+        for text in [
+            text,
+            format!("Saved \"{b}\""),
+            String::new(),
+            "x".to_owned(),
+        ] {
+            let mut pieces = Vec::new();
+            for_each_token(&text, |piece, _| pieces.push(piece.to_owned()));
+            assert_eq!(pieces.concat(), text, "every piece is passed on");
+        }
     }
 }

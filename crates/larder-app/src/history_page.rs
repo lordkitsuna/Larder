@@ -8,6 +8,7 @@ use leptos_router::hooks::use_query_map;
 
 use crate::auth::error_message;
 use crate::files_api::FileVersions;
+use crate::files_api::LibraryInfo;
 use crate::files_api::RestoreFileVersion;
 use crate::files_api::VersionInfo;
 use crate::files_api::file_history;
@@ -16,7 +17,6 @@ use crate::format::format_size;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
 use crate::format::version_download_href;
-use crate::library_page::breadcrumbs;
 
 /// The history page.
 #[component]
@@ -50,7 +50,12 @@ fn HistoryView(history: FileVersions, restore: ServerAction<RestoreFileVersion>)
         versions,
     } = history;
     let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-    let mut crumbs = breadcrumbs(&library.id, &library.name, &path);
+    let name = if library.encrypted {
+        "File".to_owned()
+    } else {
+        name
+    };
+    let mut crumbs = crate::library_page::library_crumbs(&library, &path);
     crumbs.push(view! { <span class="crumb-separator">"/"</span> }.into_any());
     crumbs.push(view! { <span class="crumb current">"History"</span> }.into_any());
     let outcome = move || {
@@ -63,7 +68,7 @@ fn HistoryView(history: FileVersions, restore: ServerAction<RestoreFileVersion>)
         .into_iter()
         .map(|version| {
             view! {
-                <VersionRow version now library_id=library.id.clone() path=path.clone()
+                <VersionRow version now library=library.clone() path=path.clone()
                     can_write=library.can_write() restore/>
             }
         })
@@ -101,17 +106,57 @@ fn HistoryView(history: FileVersions, restore: ServerAction<RestoreFileVersion>)
 fn VersionRow(
     version: VersionInfo,
     now: i64,
-    library_id: String,
+    library: LibraryInfo,
     path: String,
     /// Read-only users see no Restore button (D-031).
     can_write: bool,
     restore: ServerAction<RestoreFileVersion>,
 ) -> impl IntoView {
-    let href = if version.current {
-        download_href(&library_id, &path)
+    let library_id = library.id.clone();
+    let download = if library.encrypted {
+        // Decrypted here (D-042, D-046).
+        let (id, path, file_version, size) = (
+            library_id.clone(),
+            path.clone(),
+            version.file_version_id,
+            version.size,
+        );
+        let hash = version.name.clone();
+        let problem = RwSignal::new(None::<String>);
+        let save = move |_| {
+            let (id, path, hash) = (id.clone(), path.clone(), hash.clone());
+            problem.set(None);
+            leptos::task::spawn_local(async move {
+                let Some(keys) = crate::encryption::library_keys(&id) else {
+                    problem.set(Some("The library is locked.".to_owned()));
+                    return;
+                };
+                let name = crate::encryption::NameBook::shown(&id, &hash, "file");
+                if let Err(message) =
+                    crate::sealed_files::save(&id, &path, Some(file_version), &name, size, &keys)
+                        .await
+                    && !message.is_empty()
+                {
+                    problem.set(Some(message));
+                }
+            });
+        };
+        view! {
+            <button type="button" class="button subtle" on:click=save>"Download"</button>
+            {move || problem.get().map(|message| view! { <span class="form-error">{message}</span> })}
+        }
+        .into_any()
     } else {
-        version_download_href(&library_id, &path, version.file_version_id)
+        let href = if version.current {
+            download_href(&library_id, &path)
+        } else {
+            version_download_href(&library_id, &path, version.file_version_id)
+        };
+        view! { <a class="button subtle" href=href download rel="external">"Download"</a> }
+            .into_any()
     };
+    let name =
+        crate::encrypted_library::shown_text(&library.id, library.encrypted, version.name.clone());
     let request = RestoreFileVersion {
         library_id,
         path,
@@ -136,10 +181,10 @@ fn VersionRow(
                 {relative_time(now, version.changed_at)}
             </td>
             <td>{version.changed_by.unwrap_or_default()}</td>
-            <td><span class="item-name">{version.name}</span></td>
+            <td><span class="item-name">{name}</span></td>
             <td class="size-cell">{format_size(version.size)}</td>
             <td class="actions-cell">
-                <a class="button subtle" href=href download rel="external">"Download"</a>
+                {download}
                 {action}
             </td>
         </tr>

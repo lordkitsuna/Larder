@@ -73,7 +73,9 @@ fn ChangesView(changes: LibraryChanges) -> impl IntoView {
                         {relative_time(now, change.created_at)}
                     </td>
                     <td>{change.author.unwrap_or_default()}</td>
-                    <td class="change-description">{change.description}</td>
+                    <td class="change-description">
+                        {crate::encrypted_library::shown_text(&library.id, library.encrypted, change.description)}
+                    </td>
                     <td class="actions-cell">
                         <a class="button subtle" href=href>"View snapshot"</a>
                     </td>
@@ -160,7 +162,8 @@ fn SnapshotView(
     } = snapshot;
     let library_id = StoredValue::new(library.id.clone());
     let confirming = RwSignal::new(false);
-    let crumbs = snapshot_crumbs(&library.id, &library.name, change.seq, &path);
+    let encrypted = library.encrypted;
+    let crumbs = snapshot_crumbs(&library.id, &library.name, change.seq, &path, encrypted);
     let outcome = move || {
         let entry = restore.value().get().map(|result| match result {
             Ok(path) => {
@@ -170,7 +173,10 @@ fn SnapshotView(
                 };
                 view! {
                     <p class="notice">
-                        "Restored to " <a href=folder_href(&library_id.get_value(), &folder)>{path}</a>
+                        "Restored to "
+                        <a href=folder_href(&library_id.get_value(), &folder)>
+                            {crate::encrypted_library::shown_text(&library_id.get_value(), encrypted, path)}
+                        </a>
                     </p>
                 }
                 .into_any()
@@ -205,7 +211,7 @@ fn SnapshotView(
         .map(|entry| {
             view! {
                 <SnapshotRow entry now library_id=library.id.clone() at=change.seq folder=path.clone()
-                    can_write=library.can_write() restore/>
+                    encrypted can_write=library.can_write() restore/>
             }
         })
         .collect_view();
@@ -216,7 +222,10 @@ fn SnapshotView(
         <div class="pane-title">
             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
             <div class="toolbar">
-                <a class="button subtle" href=zip download rel="external">"Download all"</a>
+                // Encrypted snapshots are restored, not downloaded, for now (D-046).
+                {(!encrypted).then(|| view! {
+                    <a class="button subtle" href=zip.clone() download rel="external">"Download all"</a>
+                })}
                 {is_owner.then(|| view! {
                     <button type="button" class="button subtle" on:click=move |_| confirming.set(true)>
                         "Restore library"
@@ -224,7 +233,7 @@ fn SnapshotView(
                 })}
             </div>
         </div>
-        <SnapshotNote change now/>
+        <SnapshotNote change now library_id=library.id.clone() encrypted/>
         {outcome}
         {empty.then(|| view! { <div class="empty-state"><p>"This folder was empty."</p></div> })}
         <table class="item-table snapshot-table">
@@ -262,14 +271,21 @@ fn SnapshotView(
 
 /// Which change the snapshot is of.
 #[component]
-fn SnapshotNote(change: ChangeInfo, now: i64) -> impl IntoView {
+fn SnapshotNote(
+    change: ChangeInfo,
+    now: i64,
+    library_id: String,
+    encrypted: bool,
+) -> impl IntoView {
     let by = change
         .author
         .map(|who| format!(" by {who}"))
         .unwrap_or_default();
     view! {
         <p class="muted trash-note snapshot-note">
-            "The library as it was after " <strong>{change.description}</strong> {by} ", "
+            "The library as it was after "
+            <strong>{crate::encrypted_library::shown_text(&library_id, encrypted, change.description)}</strong>
+            {by} ", "
             <span title=utc_date_time(change.created_at)>{relative_time(now, change.created_at)}</span>
             "."
         </p>
@@ -277,7 +293,15 @@ fn SnapshotNote(change: ChangeInfo, now: i64) -> impl IntoView {
 }
 
 /// Breadcrumbs whose links stay in the snapshot.
-fn snapshot_crumbs(library_id: &str, library_name: &str, at: i64, path: &str) -> Vec<AnyView> {
+fn snapshot_crumbs(
+    library_id: &str,
+    library_name: &str,
+    at: i64,
+    path: &str,
+    encrypted: bool,
+) -> Vec<AnyView> {
+    let show =
+        |name: &str| crate::encrypted_library::shown_text(library_id, encrypted, name.to_owned());
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
     let mut items = vec![
         view! { <a class="crumb" href=changes_href(library_id, None)>{library_name.to_owned()} " history"</a> }
@@ -297,9 +321,9 @@ fn snapshot_crumbs(library_id: &str, library_name: &str, at: i64, path: &str) ->
         walked = join_path(&walked, name);
         items.push(view! { <span class="crumb-separator">"/"</span> }.into_any());
         let item = if index + 1 == names.len() {
-            view! { <span class="crumb current">{(*name).to_owned()}</span> }.into_any()
+            view! { <span class="crumb current">{show(name)}</span> }.into_any()
         } else {
-            view! { <a class="crumb" href=snapshot_href(library_id, at, &walked)>{(*name).to_owned()}</a> }
+            view! { <a class="crumb" href=snapshot_href(library_id, at, &walked)>{show(name)}</a> }
                 .into_any()
         };
         items.push(item);
@@ -315,16 +339,24 @@ fn SnapshotRow(
     library_id: String,
     at: i64,
     folder: String,
+    /// Names are hashes, opened here; files aren't downloaded (D-046).
+    encrypted: bool,
     /// Read-only users see no Restore button (D-031).
     can_write: bool,
     restore: ServerAction<RestoreSnapshotEntry>,
 ) -> impl IntoView {
     let path = join_path(&folder, &entry.name);
+    let shown = crate::encrypted_library::shown_text(&library_id, encrypted, entry.name.clone());
     let (icon, name) = if entry.is_folder {
         (
             view! { <FolderIcon/> }.into_any(),
-            view! { <a class="item-name" href=snapshot_href(&library_id, at, &path)>{entry.name.clone()}</a> }
+            view! { <a class="item-name" href=snapshot_href(&library_id, at, &path)>{shown}</a> }
                 .into_any(),
+        )
+    } else if encrypted {
+        (
+            view! { <FileIcon/> }.into_any(),
+            view! { <span class="item-name">{shown}</span> }.into_any(),
         )
     } else {
         (

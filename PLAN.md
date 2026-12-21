@@ -220,7 +220,7 @@ created, expiry, counts), copies or deletes them. Wrong passwords for links
 and for logging in are limited (per link or account and per address), so
 neither can be guessed at speed.
 
-## Phase 10: Encrypted libraries (D-007)
+## Phase 10: Encrypted libraries (D-007) (done)
 WASM crypto (Argon2id, XChaCha20-Poly1305, keyed BLAKE3); create/unlock/change
 password; encrypted upload and download in the browser; encrypted names with a
 keyed-hash lookup column (D-007).
@@ -277,8 +277,10 @@ opened where the key is known.
 ### 10.5b Encrypted move and copy (done, D-045)
 Move and copy with a decrypted folder picker.
 
-### 10.5c Encrypted trash, history and snapshots
+### 10.5c Encrypted trash, history and snapshots (done, D-046)
 Trash, file history, library history and snapshots with decrypted names.
+Left for later: downloading files and zips from snapshots of encrypted
+libraries (restore works).
 
 ## Phase 11: Admin and quotas
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;

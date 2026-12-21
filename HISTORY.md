@@ -706,3 +706,20 @@ Tests:
   tree, copies it back to the root and checks the copy's contents; its
   rename, delete and share steps use the row menu.
 
+## 10.5c Encrypted trash, history and snapshots (2026-12-20)
+`SealedText` rewritten around `NameBook` (shared, batched name cache;
+`name_hashes_in`, `for_each_token`), `shown_text` helper,
+`library_crumbs`/`crumbs_shown`; trash, file history (decrypted
+downloads of old versions; `sealed_files::save` takes a version),
+library history and snapshot pages open names for encrypted libraries;
+plaintext sizes in file history and snapshots, none in the trash; History
+and Trash links in the encrypted view, History in file rows' menus.
+Phase 10 done.
+
+Tests:
+- larder-app: hashes found in text, and every piece of text passed on
+  (a trailing quote was being dropped);
+- e2e: the encrypted-library test reads the library history, downloads a
+  file from its history, and deletes and restores a folder from the trash,
+  all with opened names.
+
