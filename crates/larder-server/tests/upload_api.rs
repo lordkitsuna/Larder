@@ -761,8 +761,8 @@ async fn images_have_cached_thumbnails(pool: PgPool) {
             fetch(&app, Method::GET, &format!("{base}?{query}"), &cookie, &[]).await;
         assert_eq!(status, expected, "{query}");
     }
-    // An image that can't be decoded gets a transparent pixel, twice from
-    // one failed attempt.
+    // An image that can't be decoded gets a grey square, twice from one
+    // failed attempt.
     for _ in 0..2 {
         let (status, headers, body) = fetch(
             &app,
@@ -781,7 +781,7 @@ async fn images_have_cached_thumbnails(pool: PgPool) {
             "none"
         );
         let blank = image::load_from_memory(&body).expect("the blank decodes");
-        assert_eq!((blank.width(), blank.height()), (1, 1));
+        assert_eq!((blank.width(), blank.height()), (64, 64));
     }
     let cached = walk(&store.path().join("thumbnails/64"));
     assert_eq!(

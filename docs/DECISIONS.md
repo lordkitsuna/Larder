@@ -771,11 +771,13 @@ Carries out D-022.
   hash (BLAKE3 over its chunk ids), so copies and versions with equal
   content share one. Users only reach a thumbnail through a file they can
   read with that content, so sharing across libraries shows nothing new.
-- **Undecodable images** get an empty cache file (tried once) and a 1 x 1
-  transparent PNG with `x-larder-thumbnail: none`, not a 404: the page
-  shows the file icon under the thumbnail, so a blank lets it show through,
-  and a 404 would be a console error for every broken image. Files that
-  are not thumbnail types get 404.
+- **Undecodable images** (and images over 64 MiB) get an empty cache file
+  (tried once) and a blank: a light grey square of the asked size, PNG,
+  with `x-larder-thumbnail: none`. Not a 404, which every browser logs as
+  an error; and not a transparent pixel over the file icon, which would
+  need the icon under every thumbnail (showing through transparent ones)
+  or an `onerror` handler (inline script, which a future CSP will forbid).
+  Files that are not thumbnail types get 404; the page never asks for them.
 - **HTTP**: ETag `"t<size>-<hash>"` with `If-None-Match` (304),
   `Cache-Control: private, max-age=86400`, nosniff, the D-028 sandbox CSP
   and CORP. The page adds `&t=<modified time>` to the URL, so a changed
@@ -786,4 +788,16 @@ Carries out D-022.
   thumbnail deleted just as a new version with that content appears is
   simply made again.
 - `Services` has a `thumbnails: Thumbnails` handle (cache dir, semaphore).
+- **Grid view** (7.3b): a List/Grid toggle in the folder toolbar. Tiles
+  show the 256 px thumbnail (at most 120 px on screen, so sharp on 2x
+  screens) or a large file or folder icon; the picture and name open the
+  entry, the checkbox (shown on hover or when checked) checks it, the rest
+  of the tile selects it for the details panel. Sorting follows the table's
+  last choice. The choice is the `larder_view` cookie (a year, `SameSite=Lax`),
+  read from the request when the server renders and from `document.cookie`
+  when the browser hydrates, so both render the same view; localStorage
+  would make the server render the table and the browser swap it.
+- Gotcha: in a Leptos `view!`, an element's children are built before its
+  own attributes, so clippy can call a `.clone()` in an attribute redundant
+  when a child uses the value afterwards in the source.
 

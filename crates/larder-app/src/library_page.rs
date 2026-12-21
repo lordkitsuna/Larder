@@ -105,6 +105,7 @@ pub fn LibraryPage() -> impl IntoView {
     // Names of the checked entries, in the order they were checked.
     let checked = RwSignal::new(Vec::<String>::new());
     let sort = RwSignal::new((SortKey::Name, true));
+    let grid = RwSignal::new(crate::view_mode::grid_chosen());
 
     Effect::new(move |_| {
         let succeeded = create.value().with(|value| matches!(value, Some(Ok(()))))
@@ -168,7 +169,7 @@ pub fn LibraryPage() -> impl IntoView {
                     }
                     .into_any(),
                     Ok(folder) => view! {
-                        <FolderView folder selected checked sort open/>
+                        <FolderView folder selected checked sort grid open/>
                     }
                     .into_any(),
                 })
@@ -277,6 +278,7 @@ fn FolderView(
     selected: RwSignal<Option<String>>,
     checked: RwSignal<Vec<String>>,
     sort: RwSignal<(SortKey, bool)>,
+    grid: RwSignal<bool>,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let FolderListing {
@@ -297,7 +299,7 @@ fn FolderView(
     let crumbs = breadcrumbs(&library.id, &library.name, &path);
     let is_empty = entries.is_empty();
     let entries = StoredValue::new(entries);
-    let sorted = move || {
+    let sorted = Memo::new(move |_| {
         let (key, ascending) = sort.get();
         let mut list = entries.get_value();
         list.sort_by(|a, b| {
@@ -311,30 +313,9 @@ fn FolderView(
                 .then(if ascending { order } else { order.reverse() })
         });
         list
-    };
-    let header = move |key: SortKey, label: &'static str| {
-        let marker = move || match sort.get() {
-            (current, true) if current == key => " ▲",
-            (current, false) if current == key => " ▼",
-            _ => "",
-        };
-        view! {
-            <button type="button" class="sort-button"
-                on:click=move |_| sort.update(|(current, ascending)| {
-                    if *current == key {
-                        *ascending = !*ascending;
-                    } else {
-                        (*current, *ascending) = (key, true);
-                    }
-                })>
-                {label}{marker}
-            </button>
-        }
-    };
-    let library_id = library.id;
-    let row_path = path;
-    let (panel_library, panel_path) = (library_id.clone(), row_path.clone());
-    let place = StoredValue::new((library_id.clone(), row_path.clone()));
+    });
+    let (panel_library, panel_path) = (library.id.clone(), path.clone());
+    let place = StoredValue::new((library.id, path));
     let all_names = move || {
         entries.with_value(|list| {
             list.iter()
@@ -374,6 +355,7 @@ fn FolderView(
                             <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
                             <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
                             <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
+                            <ViewToggle grid/>
                         </div>
                     }
                     .into_any()
@@ -409,123 +391,14 @@ fn FolderView(
         } else {
             view! {
                 <div class="with-details">
-                    <table class="item-table">
-                        <thead>
-                            <tr>
-                                <th class="check-cell">
-                                    <input type="checkbox" aria-label="Select all"
-                                        prop:checked=all_checked
-                                        on:change=move |_| {
-                                            if all_checked() {
-                                                checked.set(Vec::new());
-                                            } else {
-                                                checked.set(all_names());
-                                            }
-                                        }/>
-                                </th>
-                                <th class="icon-cell"></th>
-                                <th>{header(SortKey::Name, "Name")}</th>
-                                <th class="actions-cell"></th>
-                                <th class="size-cell">{header(SortKey::Size, "Size")}</th>
-                                <th class="time-cell">{header(SortKey::Modified, "Modified")}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <For
-                                each=sorted
-                                key=|entry| entry.name.clone()
-                                children=move |entry| {
-                                    let name = entry.name.clone();
-                                    let is_selected = {
-                                        let name = name.clone();
-                                        move || selected.get().as_deref() == Some(name.as_str())
-                                    };
-                                    let target = entry.clone();
-                                    let entry_path = join_path(&row_path, &entry.name);
-                                    let href = entry.is_folder.then(|| folder_href(&library_id, &entry_path));
-                                    let download = download_link(&library_id, &row_path, &entry);
-                                    let file_link = (!entry.is_folder).then(|| file_href(&library_id, &entry_path));
-                                    view! {
-                                        <tr class:selected=is_selected class:checked={
-                                                let name = entry.name;
-                                                move || checked.with(|names| names.contains(&name))
-                                            }
-                                            on:click=move |_| selected.set(Some(name.clone()))>
-                                            <td class="check-cell" on:click=|event| event.stop_propagation()>
-                                                <input type="checkbox" aria-label=format!("Select {}", entry.name)
-                                                    prop:checked={
-                                                        let name = entry.name.clone();
-                                                        move || checked.with(|names| names.contains(&name))
-                                                    }
-                                                    on:change={
-                                                        let name = entry.name.clone();
-                                                        move |_| checked.update(|names| {
-                                                            if let Some(index) = names.iter().position(|checked| *checked == name) {
-                                                                names.remove(index);
-                                                            } else {
-                                                                names.push(name.clone());
-                                                            }
-                                                        })
-                                                    }/>
-                                            </td>
-                                            <td class="icon-cell">
-                                                {if entry.is_folder {
-                                                    view! { <FolderIcon/> }.into_any()
-                                                } else if entry.thumbnail {
-                                                    // The icon shows until the thumbnail loads, and
-                                                    // stays if there is none.
-                                                    view! {
-                                                        <span class="thumb-box">
-                                                            <FileIcon/>
-                                                            <img class="thumb" alt="" loading="lazy" decoding="async"
-                                                                src=thumbnail_href(&library_id, &entry_path, 64, entry.changed_at)/>
-                                                        </span>
-                                                    }
-                                                    .into_any()
-                                                } else {
-                                                    view! { <FileIcon/> }.into_any()
-                                                }}
-                                            </td>
-                                            <td>
-                                                {match (href, file_link) {
-                                                    (Some(href), _) => view! { <a class="item-name" href=href>{entry.name.clone()}</a> }.into_any(),
-                                                    (None, Some(link)) => view! {
-                                                        <a class="item-name" href=link>
-                                                            {entry.name.clone()}
-                                                        </a>
-                                                    }.into_any(),
-                                                    (None, None) => view! { <span class="item-name">{entry.name.clone()}</span> }.into_any(),
-                                                }}
-                                            </td>
-                                            <td class="actions-cell">
-                                                <a class="row-action" href=download download rel="external"
-                                                    title=if entry.is_folder { "Download as zip" } else { "Download" }
-                                                    on:click=|event| event.stop_propagation()>
-                                                    "Download"
-                                                </a>
-                                                <button type="button" class="row-action" title="Delete"
-                                                    on:click={
-                                                        let target = target.clone();
-                                                        move |event| {
-                                                            event.stop_propagation();
-                                                            open(Dialog::Delete(target.clone()));
-                                                        }
-                                                    }>
-                                                    "Delete"
-                                                </button>
-                                                <RowMenu entry=target history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path)) open/>
-                                            </td>
-                                            <td class="size-cell">{entry.size.map(format_size)}</td>
-                                            <td class="time-cell" title=utc_date_time(entry.changed_at)>
-                                                {relative_time(now, entry.changed_at)}
-                                            </td>
-                                        </tr>
-                                    }
-                                    .into_any()
-                                }
-                            />
-                        </tbody>
-                    </table>
+                    {move || {
+                        let (library_id, row_path) = place.get_value();
+                        if grid.get() {
+                            view! { <ItemGrid entries=sorted library_id row_path selected checked/> }.into_any()
+                        } else {
+                            view! { <ItemTable entries=sorted library_id row_path now selected checked sort all_checked all_names open/> }.into_any()
+                        }
+                    }}
                     {move || {
                         let name = selected.get()?;
                         let entry = entries.with_value(|list| list.iter().find(|entry| entry.name == name).cloned())?;
@@ -579,6 +452,254 @@ fn FolderView(
             }
             .into_any()
         }}
+    }
+}
+
+/// The folder's entries as a table, sortable by its column headers.
+#[component]
+#[allow(clippy::too_many_arguments)]
+fn ItemTable(
+    entries: Memo<Vec<EntryInfo>>,
+    library_id: String,
+    row_path: String,
+    now: i64,
+    selected: RwSignal<Option<String>>,
+    checked: RwSignal<Vec<String>>,
+    sort: RwSignal<(SortKey, bool)>,
+    all_checked: impl Fn() -> bool + Copy + Send + Sync + 'static,
+    all_names: impl Fn() -> Vec<String> + Copy + Send + Sync + 'static,
+    open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let header = move |key: SortKey, label: &'static str| {
+        let marker = move || match sort.get() {
+            (current, true) if current == key => " ▲",
+            (current, false) if current == key => " ▼",
+            _ => "",
+        };
+        view! {
+            <button type="button" class="sort-button"
+                on:click=move |_| sort.update(|(current, ascending)| {
+                    if *current == key {
+                        *ascending = !*ascending;
+                    } else {
+                        (*current, *ascending) = (key, true);
+                    }
+                })>
+                {label}{marker}
+            </button>
+        }
+    };
+    view! {
+        <table class="item-table">
+            <thead>
+                <tr>
+                    <th class="check-cell">
+                        <input type="checkbox" aria-label="Select all"
+                            prop:checked=all_checked
+                            on:change=move |_| {
+                                if all_checked() {
+                                    checked.set(Vec::new());
+                                } else {
+                                    checked.set(all_names());
+                                }
+                            }/>
+                    </th>
+                    <th class="icon-cell"></th>
+                    <th>{header(SortKey::Name, "Name")}</th>
+                    <th class="actions-cell"></th>
+                    <th class="size-cell">{header(SortKey::Size, "Size")}</th>
+                    <th class="time-cell">{header(SortKey::Modified, "Modified")}</th>
+                </tr>
+            </thead>
+            <tbody>
+                <For
+                    each=move || entries.get()
+                    key=|entry| entry.name.clone()
+                    children=move |entry| {
+                        let name = entry.name.clone();
+                        let is_selected = {
+                            let name = name.clone();
+                            move || selected.get().as_deref() == Some(name.as_str())
+                        };
+                        let target = entry.clone();
+                        let entry_path = join_path(&row_path, &entry.name);
+                        let href = entry.is_folder.then(|| folder_href(&library_id, &entry_path));
+                        let download = download_link(&library_id, &row_path, &entry);
+                        let file_link = (!entry.is_folder).then(|| file_href(&library_id, &entry_path));
+                        view! {
+                            <tr class:selected=is_selected class:checked={
+                                    let name = entry.name;
+                                    move || checked.with(|names| names.contains(&name))
+                                }
+                                on:click=move |_| selected.set(Some(name.clone()))>
+                                <td class="check-cell" on:click=|event| event.stop_propagation()>
+                                    <input type="checkbox" aria-label=format!("Select {}", entry.name)
+                                        prop:checked={
+                                            let name = entry.name.clone();
+                                            move || checked.with(|names| names.contains(&name))
+                                        }
+                                        on:change={
+                                            let name = entry.name.clone();
+                                            move |_| checked.update(|names| {
+                                                if let Some(index) = names.iter().position(|checked| *checked == name) {
+                                                    names.remove(index);
+                                                } else {
+                                                    names.push(name.clone());
+                                                }
+                                            })
+                                        }/>
+                                </td>
+                                <td class="icon-cell">
+                                    {if entry.is_folder {
+                                        view! { <FolderIcon/> }.into_any()
+                                    } else if entry.thumbnail {
+                                        view! {
+                                            <img class="thumb" alt="" loading="lazy" decoding="async"
+                                                src=thumbnail_href(&library_id, &entry_path, 64, entry.changed_at)/>
+                                        }
+                                        .into_any()
+                                    } else {
+                                        view! { <FileIcon/> }.into_any()
+                                    }}
+                                </td>
+                                <td>
+                                    {match (href, file_link) {
+                                        (Some(href), _) => view! { <a class="item-name" href=href>{entry.name.clone()}</a> }.into_any(),
+                                        (None, Some(link)) => view! {
+                                            <a class="item-name" href=link>
+                                                {entry.name.clone()}
+                                            </a>
+                                        }.into_any(),
+                                        (None, None) => view! { <span class="item-name">{entry.name.clone()}</span> }.into_any(),
+                                    }}
+                                </td>
+                                <td class="actions-cell">
+                                    <a class="row-action" href=download download rel="external"
+                                        title=if entry.is_folder { "Download as zip" } else { "Download" }
+                                        on:click=|event| event.stop_propagation()>
+                                        "Download"
+                                    </a>
+                                    <button type="button" class="row-action" title="Delete"
+                                        on:click={
+                                            let target = target.clone();
+                                            move |event| {
+                                                event.stop_propagation();
+                                                open(Dialog::Delete(target.clone()));
+                                            }
+                                        }>
+                                        "Delete"
+                                    </button>
+                                    <RowMenu entry=target history=(!entry.is_folder).then(|| history_href(&library_id, &entry_path)) open/>
+                                </td>
+                                <td class="size-cell">{entry.size.map(format_size)}</td>
+                                <td class="time-cell" title=utc_date_time(entry.changed_at)>
+                                    {relative_time(now, entry.changed_at)}
+                                </td>
+                            </tr>
+                        }
+                        .into_any()
+                    }
+                />
+            </tbody>
+        </table>
+    }
+}
+
+/// The folder's entries as a grid of thumbnails and icons (D-030). A tile's
+/// picture and name open it; its checkbox checks it; elsewhere on the tile
+/// selects it for the details panel.
+#[component]
+fn ItemGrid(
+    entries: Memo<Vec<EntryInfo>>,
+    library_id: String,
+    row_path: String,
+    selected: RwSignal<Option<String>>,
+    checked: RwSignal<Vec<String>>,
+) -> impl IntoView {
+    view! {
+        <ul class="item-grid">
+            <For
+                each=move || entries.get()
+                key=|entry| entry.name.clone()
+                children=move |entry| {
+                    let name = entry.name.clone();
+                    let entry_path = join_path(&row_path, &entry.name);
+                    let href = if entry.is_folder {
+                        folder_href(&library_id, &entry_path)
+                    } else {
+                        file_href(&library_id, &entry_path)
+                    };
+                    let picture = if entry.is_folder {
+                        view! { <FolderIcon/> }.into_any()
+                    } else if entry.thumbnail {
+                        view! {
+                            <img class="tile-thumb" alt="" loading="lazy" decoding="async"
+                                src=thumbnail_href(&library_id, &entry_path, 256, entry.changed_at)/>
+                        }
+                        .into_any()
+                    } else {
+                        view! { <FileIcon/> }.into_any()
+                    };
+                    let is_checked = {
+                        let name = name.clone();
+                        move || checked.with(|names| names.contains(&name))
+                    };
+                    let tile_checked = is_checked.clone();
+                    let is_selected = {
+                        let name = name.clone();
+                        move || selected.get().as_deref() == Some(name.as_str())
+                    };
+                    view! {
+                        <li class="tile" class:selected=is_selected class:checked=tile_checked
+                            title=entry.name
+                            on:click=move |_| selected.set(Some(name.clone()))>
+                            <input type="checkbox" class="tile-check" aria-label=format!("Select {}", entry.name)
+                                prop:checked=is_checked
+                                on:click=|event| event.stop_propagation()
+                                on:change={
+                                    let name = name.clone();
+                                    move |_| checked.update(|names| {
+                                        if let Some(index) = names.iter().position(|checked| *checked == name) {
+                                            names.remove(index);
+                                        } else {
+                                            names.push(name.clone());
+                                        }
+                                    })
+                                }/>
+                            <a class="tile-picture" href=href.clone() tabindex="-1" aria-hidden="true">{picture}</a>
+                            <a class="item-name tile-name" href=href>{entry.name.clone()}</a>
+                        </li>
+                    }
+                }
+            />
+        </ul>
+    }
+}
+
+/// Buttons that switch between the table and the grid.
+#[component]
+fn ViewToggle(grid: RwSignal<bool>) -> impl IntoView {
+    let choose = move |chosen: bool| {
+        grid.set(chosen);
+        crate::view_mode::remember(chosen);
+    };
+    view! {
+        <div class="view-toggle" role="group" aria-label="View">
+            <button type="button" class="button subtle" title="List view" aria-label="List view"
+                aria-pressed=move || (!grid.get()).to_string()
+                on:click=move |_| choose(false)>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" fill="none"/>
+                </svg>
+            </button>
+            <button type="button" class="button subtle" title="Grid view" aria-label="Grid view"
+                aria-pressed=move || grid.get().to_string()
+                on:click=move |_| choose(true)>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="currentColor"/>
+                </svg>
+            </button>
+        </div>
     }
 }
 

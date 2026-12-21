@@ -2,8 +2,8 @@
 //! most a few at once, and cached on disk under `<data>/thumbnails` by
 //! content hash and size, so copies and versions with the same content share
 //! one. A file that can't be decoded gets an empty cache file, so it is tried
-//! once, and a blank thumbnail: a transparent pixel, so the page's file icon
-//! shows through and the browser logs no failed request. The maintenance
+//! once, and a blank thumbnail (a grey square) instead of an error, so the
+//! browser logs no failed request. The maintenance
 //! sweep drops thumbnails no version's content has.
 
 use std::fs;
@@ -12,6 +12,7 @@ use std::io::Cursor;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
@@ -79,14 +80,8 @@ pub struct Thumbnail {
     pub blank: bool,
 }
 
-/// A 1 x 1 transparent PNG.
-const BLANK: &[u8] = &[
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60, 0x60, 0x60, 0x60,
-    0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0x7a, 0xa8, 0x57, 0x50, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
-    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-];
+/// The blank thumbnail's colour: a light grey square.
+const BLANK_GREY: [u8; 3] = [0xe4, 0xe7, 0xeb];
 
 /// The thumbnail cache and the limit on thumbnails made at once.
 #[derive(Debug, Clone)]
@@ -220,7 +215,7 @@ pub async fn thumbnail(
         blake3::Hash::from_bytes(hash).to_hex()
     );
     if file.size > THUMBNAIL_SOURCE_LIMIT {
-        return Ok(Some(blank(etag)));
+        return Ok(Some(blank(etag, size)));
     }
     let bytes = match cached(thumbnails, hash, size).await? {
         Some(bytes) => bytes,
@@ -265,13 +260,27 @@ pub async fn thumbnail(
             bytes,
             blank: false,
         },
-        None => blank(etag),
+        None => blank(etag, size),
     }))
 }
 
-fn blank(etag: String) -> Thumbnail {
+fn blank(etag: String, size: ThumbnailSize) -> Thumbnail {
+    static SMALL: OnceLock<Vec<u8>> = OnceLock::new();
+    static LARGE: OnceLock<Vec<u8>> = OnceLock::new();
+    let cell = match size {
+        ThumbnailSize::Small => &SMALL,
+        ThumbnailSize::Large => &LARGE,
+    };
+    let bytes = cell.get_or_init(|| {
+        let side = size.pixels();
+        let mut out = Vec::new();
+        // Encoding a one-colour square in memory does not fail.
+        let _ = image::RgbImage::from_pixel(side, side, image::Rgb(BLANK_GREY))
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png);
+        out
+    });
     Thumbnail {
-        bytes: BLANK.to_vec(),
+        bytes: bytes.clone(),
         media_type: "image/png",
         etag,
         blank: true,
@@ -410,9 +419,15 @@ mod tests {
     }
 
     #[test]
-    fn the_blank_is_one_clear_pixel() {
-        let image = image::load_from_memory(super::BLANK).expect("it decodes");
-        assert_eq!((image.width(), image.height()), (1, 1));
-        assert_eq!(image.to_rgba8().get_pixel(0, 0).0[3], 0);
+    fn the_blank_is_a_grey_square() {
+        for size in [super::ThumbnailSize::Small, super::ThumbnailSize::Large] {
+            let blank = super::blank(String::new(), size);
+            let image = image::load_from_memory(&blank.bytes).expect("it decodes");
+            assert_eq!(
+                (image.width(), image.height()),
+                (size.pixels(), size.pixels())
+            );
+            assert_eq!(image.to_rgb8().get_pixel(3, 3).0, super::BLANK_GREY);
+        }
     }
 }

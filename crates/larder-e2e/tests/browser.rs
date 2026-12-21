@@ -1120,8 +1120,8 @@ async fn image_thumbnails() {
         "document.querySelectorAll('.item-table tbody tr').length === 3",
     )
     .await;
-    // The photo's thumbnail loads; the broken image's is a transparent pixel
-    // over its file icon, and the text file has no thumbnail at all.
+    // The photo's thumbnail loads; the broken image's is the grey blank, and
+    // the text file has no thumbnail at all.
     let row = |name: &str| {
         format!(
             "[...document.querySelectorAll('.item-table tbody tr')]
@@ -1142,7 +1142,7 @@ async fn image_thumbnails() {
         page,
         &format!(
             "(() => {{ const img = {}.querySelector('img.thumb');
-                return img && img.complete && img.naturalWidth === 1; }})()",
+                return img && img.complete && img.naturalWidth === 64; }})()",
             row("broken.png")
         ),
     )
@@ -1171,6 +1171,71 @@ async fn image_thumbnails() {
     )
     .await;
     screenshot(page, "thumbnails").await;
+
+    // The grid view, remembered across a reload: the server renders it too.
+    // (At this width the details panel covers the toolbar; close it first.)
+    click(page, ".details-panel .modal-close").await;
+    wait_until(page, "document.querySelector('.details-panel') === null").await;
+    click(page, ".view-toggle button[aria-label='Grid view']").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-grid .tile').length === 3
+         && document.querySelector('.item-table') === null",
+    )
+    .await;
+    wait_until(
+        page,
+        "(() => { const img = document.querySelector('.tile img.tile-thumb');
+            return img && img.complete && img.naturalWidth === 256; })()",
+    )
+    .await;
+    page.evaluate("location.reload()")
+        .await
+        .expect("the page reloads");
+    wait_until(
+        page,
+        "document.body.hasAttribute('data-hydrated')
+         && document.querySelectorAll('.item-grid .tile').length === 3",
+    )
+    .await;
+    let pressed: String = page
+        .evaluate(
+            "document.querySelector(\".view-toggle button[aria-label='Grid view']\")
+                .getAttribute('aria-pressed')",
+        )
+        .await
+        .expect("the toggle can be read")
+        .into_value()
+        .expect("a string");
+    assert_eq!(pressed, "true");
+    screenshot(page, "grid").await;
+    // A tile's checkbox checks it; its name opens it.
+    page.evaluate(
+        "[...document.querySelectorAll('.tile')]
+            .find(tile => tile.textContent.includes('notes.txt'))
+            .querySelector('.tile-check').click()",
+    )
+    .await
+    .expect("the checkbox can be clicked");
+    wait_for_text(page, ".selection-count", "1 selected · 5 B").await;
+    click_text(page, ".tile-name", "sunset.jpg").await;
+    wait_until(
+        page,
+        "(() => { const img = document.querySelector('img.preview-image');
+            return img && img.complete && img.naturalWidth === 480; })()",
+    )
+    .await;
+    // Back to the table.
+    page.evaluate("history.back()")
+        .await
+        .expect("the page goes back");
+    wait_for_text(page, ".tile-name", "sunset.jpg").await;
+    click(page, ".view-toggle button[aria-label='List view']").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 3",
+    )
+    .await;
     harness.finish().await;
 }
 

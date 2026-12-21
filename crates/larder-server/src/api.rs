@@ -426,8 +426,8 @@ struct ThumbnailQuery {
 
 /// `GET /libraries/{library}/thumbnail?path=/a.jpg&size=64`: a JPEG or PNG
 /// thumbnail of an image (D-030), or 404 if the file is not an image type
-/// the server decodes. An image it can't decode gets a transparent pixel,
-/// marked by `x-larder-thumbnail: none`. The page adds
+/// the server decodes. An image it can't decode gets a grey square, marked
+/// by `x-larder-thumbnail: none`. The page adds
 /// the file's modification time to the URL, so browsers may keep it a day.
 async fn thumbnail(
     State(state): State<AppState>,

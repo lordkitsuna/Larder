@@ -390,3 +390,19 @@ Tests:
 - e2e: a canvas JPEG's thumbnail loads at 64 x 43, a broken PNG gets the
   1 px blank, a text file has no image, the details panel shows 256 px.
 
+## 7.3b Grid view (2026-12-20); phase 7 done
+`ItemTable` (the table, moved out of `FolderView`) and `ItemGrid`, chosen
+by a `grid` signal from `view_mode::grid_chosen()` (the `larder_view`
+cookie, on the server from the request and in the browser from
+`document.cookie`); `ViewToggle` in the toolbar. The sorted entries are a
+`Memo` shared by both. Thumbnails no longer sit on the file icon: the
+blank for an undecodable image is a grey square of the asked size. The
+toolbar wraps whole buttons when narrow instead of breaking their labels.
+
+Tests: the service checks the blank is a grey square of each size; the
+server test expects a 64 px blank for a broken PNG; the e2e thumbnail test
+goes on to the grid (3 tiles, 256 px thumbnail), reloads and finds the
+grid rendered and the toggle pressed, checks a tile's checkbox (selection
+toolbar "1 selected · 5 B"), opens the photo from its name (the file page
+shows it at 480 px), goes back and returns to the table.
+

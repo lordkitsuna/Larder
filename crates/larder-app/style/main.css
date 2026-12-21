@@ -267,7 +267,14 @@ body {
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
+  padding: 6px 0;
+}
+
+.toolbar .button {
+  white-space: nowrap;
 }
 
 .breadcrumbs {
@@ -1025,20 +1032,12 @@ tr.checked {
   border-radius: 4px;
 }
 
-/* Thumbnails (D-030): the image covers the file icon once it loads. */
-.thumb-box {
-  position: relative;
-  display: block;
-  width: 24px;
-  height: 24px;
-}
-
+/* Thumbnails (D-030). */
 .thumb {
-  position: absolute;
-  top: -2px;
-  left: -2px;
+  display: block;
   width: 28px;
   height: 28px;
+  margin: -2px;
   object-fit: cover;
   border-radius: 3px;
 }
@@ -1049,4 +1048,109 @@ tr.checked {
   max-height: 200px;
   margin: 0 auto 12px;
   border-radius: 4px;
+}
+
+/* The view toggle and the grid view (D-030). */
+.view-toggle {
+  display: flex;
+}
+
+.view-toggle .button {
+  padding: 4px 6px;
+  color: var(--text-muted);
+}
+
+.view-toggle .button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.view-toggle .button:last-child {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.view-toggle .button[aria-pressed="true"] {
+  background: #f2f2f2;
+  color: var(--text);
+}
+
+.view-toggle .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.item-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  align-content: start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 0;
+  list-style: none;
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 6px;
+  border-radius: 6px;
+}
+
+.tile:hover {
+  background: #f7f7f7;
+}
+
+.tile.selected,
+.tile.checked {
+  background: #fff3e8;
+}
+
+.tile-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  opacity: 0;
+}
+
+.tile:hover .tile-check,
+.tile.checked .tile-check,
+.tile-check:focus-visible {
+  opacity: 1;
+}
+
+.tile-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 120px;
+}
+
+.tile-picture .icon {
+  width: 80px;
+  height: 80px;
+}
+
+.tile-thumb {
+  max-width: 120px;
+  max-height: 120px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 6%);
+}
+
+.tile-name {
+  display: -webkit-box;
+  max-width: 100%;
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }

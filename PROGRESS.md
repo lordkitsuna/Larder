@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-6, steps 7.1-7.2 and 7.3a are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-7 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -28,12 +28,11 @@ startup, and opens the chunk store in `data_dir`. What works:
   served inline only for safe types and sandboxed (D-028); PDFs in the
   browser's own viewer (D-029).
 - Image thumbnails, made on demand, cached by content and swept when
-  unused, in the folder table and the details panel (D-030).
+  unused, in the folder table, the details panel and a grid view
+  remembered in a cookie (D-030).
 
 Decisions: docs/DECISIONS.md D-001 to D-030.
 
 ## Next
-Step 7.3b, the grid view (PLAN.md "7.3"), committed to `main`: a toolbar
-toggle between the table and a grid of 256 px thumbnails (file and folder
-icons for the rest), remembered in a cookie so the server renders the same
-view the browser hydrates.
+Plan phase 8 (groups and sharing, PLAN.md) in steps, as was done for
+phases 6 and 7, then build them one at a time, committed to `main`.

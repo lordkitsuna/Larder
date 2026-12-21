@@ -137,7 +137,7 @@ Show PDFs in the file page: the browser's own viewer from the `view`
 endpoint if it can be sandboxed safely, else a bundled pdf.js; decide by
 testing in Chromium and record it.
 
-### 7.3 Thumbnails and the grid view (7.3a thumbnails done, D-030)
+### 7.3 Thumbnails and the grid view (done, D-030)
 Thumbnails for common image formats, made on the server on demand (pure
 Rust decoders), at most a few at once, cached on disk by content hash and
 size (so copies and versions share them) and dropped by the GC sweep when no

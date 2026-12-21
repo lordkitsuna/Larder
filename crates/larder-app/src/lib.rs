@@ -21,6 +21,7 @@ mod snapshots_page;
 mod trash_page;
 mod uploads;
 mod user_info;
+mod view_mode;
 
 pub use app::App;
 pub use shell::shell;
