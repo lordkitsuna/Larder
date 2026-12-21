@@ -286,6 +286,38 @@ libraries (restore works).
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;
 favorites.
 
+Decisions (the owner's, 2026-12-20):
+- A quota counts the current files of the libraries a user owns, at the
+  sizes listings show (before sealing for encrypted libraries); trash and
+  old versions don't count.
+- Users have no quota until an admin sets one; there is no server-wide
+  default.
+- Deleting a user: the admin either hands their libraries to another user
+  or deletes them with the account.
+- Admins see metadata only (names, owners, sizes, storage stats) and can
+  delete or transfer libraries, but can't browse or download content that
+  isn't shared with them.
+
+### 11.1 Admin: users
+An admin area (only for admins, linked from the user menu): users with
+role, quota and usage; create users, reset passwords, change roles, set
+quotas, delete users (transfer or delete their libraries). The last admin
+can't be removed or demoted.
+
+### 11.2 Quotas
+Usage computed per owner; enforced where content is added (chunk commits,
+new and copied files, restores, uploads through links: the library
+owner's quota); a clear "quota exceeded" error (413 in the API); usage
+shown to the user ("X of Y used") in the user menu and settings.
+
+### 11.3 Admin: libraries and storage
+All libraries with owner, size, encrypted and files count; transfer and
+delete; storage stats (stored bytes, logical bytes, dedup and compression
+savings, counts).
+
+### 11.4 Favorites
+Star files, folders and libraries; a Favorites page in the side nav.
+
 ## Phase 12: Release hardening
 Benchmarks against targets; security review; static release build; install docs and
 a systemd unit; backup/restore guide (Postgres dump + chunk dir).

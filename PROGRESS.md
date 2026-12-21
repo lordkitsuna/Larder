@@ -56,5 +56,4 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-046.
 
 ## Next
-Phase 11, admin and quotas (PLAN.md "Phase 11"): plan it in steps first,
-committed to `main`.
+Step 11.1, admin users (PLAN.md "11.1"), committed to `main`.
