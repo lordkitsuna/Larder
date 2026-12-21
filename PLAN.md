@@ -274,7 +274,7 @@ Shares of encrypted libraries (recipients unlock with the password),
 "Share link" hidden, folder shares inside encrypted libraries, their names
 opened where the key is known.
 
-### 10.5b Encrypted move and copy
+### 10.5b Encrypted move and copy (done, D-045)
 Move and copy with a decrypted folder picker.
 
 ### 10.5c Encrypted trash, history and snapshots

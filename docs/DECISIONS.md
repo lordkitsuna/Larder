@@ -1132,3 +1132,15 @@ Refines D-007's two columns per entry.
   names dictionary but no entries outside the share: names of other
   folders are no more than they could learn from the owner anyway.
 
+## D-045 Moving and copying in encrypted libraries (2026-12-20)
+- Move and Copy use the same server fn as plain libraries
+  (`transfer_entries`): entries are named by hashes, so moving needs no
+  re-encryption, and a copy shares the sealed chunks (same library key).
+- The folder picker has a sealed mode: each level comes from
+  `sealed_folder`, names are opened with the key in this browser and
+  sorted by them; paths stay hashes. Its dialog title shows opened names.
+- A copy into a folder that has the name already is refused rather than
+  numbered ("name (1)" can't be made without the key: D-040).
+- Rows of the encrypted view show Download and a "More" menu (Share, Move,
+  Copy, Rename, Delete), as plain rows keep their actions in a menu.
+

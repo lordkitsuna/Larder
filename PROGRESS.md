@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-9 and steps 10.1-10.5a are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-9 and steps 10.1-10.5b are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -50,10 +50,11 @@ startup, and opens the chunk store in `data_dir`. What works:
   encrypted in the browser (D-040), files uploaded sealed in the
   browser (D-041), and files downloaded and previewed, decrypted in the
   browser (D-042), folders as zips built there (D-043); shared with users and groups, folder
-  shares included (D-044).
+  shares included (D-044); entries moved and copied with a decrypted folder
+  picker (D-045).
 
-Decisions: docs/DECISIONS.md D-001 to D-044.
+Decisions: docs/DECISIONS.md D-001 to D-045.
 
 ## Next
-Step 10.5b, encrypted move and copy (PLAN.md "10.5b"), committed to
-`main`.
+Step 10.5c, encrypted trash, history and snapshots (PLAN.md "10.5c"),
+committed to `main`.

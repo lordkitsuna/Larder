@@ -694,3 +694,15 @@ Tests:
 - e2e `rename_move_and_copy`: waits for B's own listing before opening
   its "A" (the root lists an "A" too, so it could open the wrong one).
 
+## 10.5b Encrypted move and copy (2026-12-20)
+`TransferDialog` (now `pub(crate)`) takes `shown` names and `sealed`;
+`FolderPicker`/`FolderNode` load levels through `child_folders`, which
+opens and sorts sealed names; the encrypted view gets the transfer action,
+`FolderDialog::Move`/`Copy` and a `SealedRowMenu` (Share, Move, Copy,
+Rename, Delete) beside Download.
+
+Tests:
+- e2e: the encrypted-library test moves a folder into another with the
+  tree, copies it back to the root and checks the copy's contents; its
+  rename, delete and share steps use the row menu.
+

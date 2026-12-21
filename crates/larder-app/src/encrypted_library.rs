@@ -143,6 +143,9 @@ enum FolderDialog {
     Preview(String, String, i64),
     /// Sharing a folder: the library, the folder's path and shown name.
     Share(LibraryInfo, String, String),
+    /// Moving or copying an entry: its path and shown name.
+    Move(String, String),
+    Copy(String, String),
 }
 
 /// An unlocked encrypted library's folder: names decrypted and checked
@@ -155,6 +158,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
     let create = ServerAction::<CreateSealedFolder>::new();
     let rename = ServerAction::<RenameSealed>::new();
     let delete = ServerAction::<DeleteEntry>::new();
+    let transfer = ServerAction::<crate::files_api::TransferEntries>::new();
     let uploads = expect_context::<crate::uploads::Uploads>();
     let folder = Resource::new(
         move || {
@@ -163,6 +167,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                 create.version().get(),
                 rename.version().get(),
                 delete.version().get(),
+                transfer.version().get(),
                 uploads.landed.get(),
             )
         },
@@ -194,7 +199,8 @@ fn EncryptedFolder(id: String) -> impl IntoView {
     Effect::new(move |_| {
         let done = create.value().with(|value| matches!(value, Some(Ok(()))))
             || rename.value().with(|value| matches!(value, Some(Ok(()))))
-            || delete.value().with(|value| matches!(value, Some(Ok(()))));
+            || delete.value().with(|value| matches!(value, Some(Ok(()))))
+            || transfer.value().with(|value| matches!(value, Some(Ok(_))));
         if done {
             dialog.set(None);
         }
@@ -203,6 +209,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
         create.value().set(None);
         rename.value().set(None);
         delete.value().set(None);
+        transfer.value().set(None);
         dialog.set(Some(next));
     };
     view! {
@@ -287,6 +294,7 @@ fn EncryptedFolder(id: String) -> impl IntoView {
         </Transition>
         {move || dialog.get().map(|current| {
             let close = Callback::new(move |()| dialog.set(None));
+            let is_move = matches!(current, FolderDialog::Move(..));
             match current {
                 FolderDialog::NewFolder => view! {
                     <NameDialog title="New Folder".to_owned() submit="Create" initial=String::new()
@@ -332,6 +340,17 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                     <crate::share_dialog::ShareDialog library path=target name on_close=close/>
                 }
                 .into_any(),
+                FolderDialog::Move(target, name) | FolderDialog::Copy(target, name) => {
+                    let verb = if is_move { "Move" } else { "Copy" };
+                    let (folder, hash) = target.rsplit_once('/').map(|(folder, hash)| {
+                        (if folder.is_empty() { "/".to_owned() } else { folder.to_owned() }, hash.to_owned())
+                    }).unwrap_or_default();
+                    view! {
+                        <crate::library_page::TransferDialog verb action=transfer library_id=id.get_value()
+                            folder names=vec![hash] shown=vec![name] sealed=true on_close=close/>
+                    }
+                    .into_any()
+                }
                 FolderDialog::Delete(target, name) => view! {
                     <Modal title="Delete".to_owned() on_close=close>
                         <ActionForm action=delete>
@@ -366,6 +385,35 @@ fn SealedRow(
     let link = entry.is_folder.then(|| folder_href(&id, &entry_path));
     let size = entry.size.unwrap_or_default();
     let is_folder = entry.is_folder;
+    // The rest of the row's actions, in its menu.
+    let menu_items: Vec<(&'static str, FolderDialog)> = sharing
+        .map(|library| {
+            (
+                "Share",
+                FolderDialog::Share(library, entry_path.clone(), name.clone()),
+            )
+        })
+        .into_iter()
+        .chain(
+            writable
+                .then(|| {
+                    [
+                        ("Move", FolderDialog::Move(entry_path.clone(), name.clone())),
+                        ("Copy", FolderDialog::Copy(entry_path.clone(), name.clone())),
+                        (
+                            "Rename",
+                            FolderDialog::Rename(entry_path.clone(), name.clone()),
+                        ),
+                        (
+                            "Delete",
+                            FolderDialog::Delete(entry_path.clone(), name.clone()),
+                        ),
+                    ]
+                })
+                .into_iter()
+                .flatten(),
+        )
+        .collect();
     let previewable = !entry.is_folder
         && size <= crate::sealed_files::PREVIEW_LIMIT
         && crate::sealed_files::preview_kind(&name).is_some();
@@ -392,29 +440,38 @@ fn SealedRow(
                     let (path, name) = target.get_value();
                     download(path, name, (!is_folder).then_some(size));
                 }>"Download"</button>
-                {sharing.map(|library| {
-                    let library = StoredValue::new(library);
-                    view! {
-                        <button type="button" class="row-action" on:click=move |_| {
-                            let (path, name) = target.get_value();
-                            open(FolderDialog::Share(library.get_value(), path, name));
-                        }>"Share"</button>
-                    }
-                })}
-                {writable.then(|| view! {
-                    <button type="button" class="row-action" on:click=move |_| {
-                        let (path, name) = target.get_value();
-                        open(FolderDialog::Rename(path, name));
-                    }>"Rename"</button>
-                    <button type="button" class="row-action" on:click=move |_| {
-                        let (path, name) = target.get_value();
-                        open(FolderDialog::Delete(path, name));
-                    }>"Delete"</button>
-                })}
+                {(!menu_items.is_empty()).then(|| view! { <SealedRowMenu items=menu_items open/> })}
             </td>
             <td class="size-cell">{entry.size.map(format_size).unwrap_or_default()}</td>
             <td class="time-cell" title=utc_date_time(entry.changed_at)>{relative_time(now, entry.changed_at)}</td>
         </tr>
+    }
+}
+
+/// A row's "More" menu.
+#[component]
+fn SealedRowMenu(
+    items: Vec<(&'static str, FolderDialog)>,
+    open: impl Fn(FolderDialog) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let menu = NodeRef::<leptos::html::Details>::new();
+    view! {
+        <details class="row-menu" node_ref=menu on:click=|event| event.stop_propagation()>
+            <summary class="row-action" title="More">"More"</summary>
+            <div class="menu" role="menu">
+                {items
+                    .into_iter()
+                    .map(|(label, next)| view! {
+                        <button type="button" class="menu-item" role="menuitem" on:click=move |_| {
+                            if let Some(menu) = menu.get() {
+                                menu.set_open(false);
+                            }
+                            open(next.clone());
+                        }>{label}</button>
+                    })
+                    .collect_view()}
+            </div>
+        </details>
     }
 }
 

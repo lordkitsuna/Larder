@@ -1989,12 +1989,7 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     type_into(page, ".modal input[name=name]", "Plans").await;
     click(page, ".modal button[type=submit]").await;
     wait_for_text(page, ".sealed-table a.item-name", "Plans").await;
-    page.evaluate(
-        "[...document.querySelectorAll('.sealed-table .row-action')] \
-           .find(button => button.textContent === 'Rename').click()",
-    )
-    .await
-    .expect("rename opens");
+    row_menu(page, "Plans", "Rename").await;
     wait_until(
         page,
         "document.querySelector('.modal input[name=name]') !== null",
@@ -2035,10 +2030,45 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     screenshot(page, "encrypted-folder").await;
     click_text(page, ".breadcrumbs a.crumb", "Vault").await;
     wait_for_text(page, ".sealed-table a.item-name", "Plans 2026").await;
-    page.evaluate("[...document.querySelectorAll('.sealed-table .row-action')].find(b => b.textContent === 'Delete').click()")
-        .await
-        .expect("delete opens");
+
+    // Moved and copied with a folder tree of opened names.
+    click_text(page, ".encrypted-bar button", "+ New Folder").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Archive").await;
     click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Archive").await;
+    row_menu(page, "Plans 2026", "Move").await;
+    wait_for_text(page, ".modal h2", "Move \"Plans 2026\"").await;
+    click_text(page, ".modal .tree-name", "Archive").await;
+    screenshot(page, "encrypted-move").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    wait_until(
+        page,
+        "![...document.querySelectorAll('.item-name')].some(e => e.textContent.trim() === 'Plans 2026')",
+    )
+    .await;
+    click_text(page, ".sealed-table a.item-name", "Archive").await;
+    wait_for_text(page, ".breadcrumbs .crumb.current", "Archive").await;
+    row_menu(page, "Plans 2026", "Copy").await;
+    click_text(page, ".modal .tree-name", "(library root)").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, ".breadcrumbs a.crumb", "Vault").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Plans 2026").await;
+    click_text(page, ".sealed-table a.item-name", "Plans 2026").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Drafts").await;
+    click_text(page, ".breadcrumbs a.crumb", "Vault").await;
+    for folder in ["Archive", "Plans 2026"] {
+        wait_for_text(page, ".sealed-table a.item-name", folder).await;
+        row_menu(page, folder, "Delete").await;
+        click(page, ".modal button[type=submit]").await;
+        wait_until(page, "document.querySelector('.modal') === null").await;
+    }
     wait_for_text(page, ".empty-state p", "This folder is empty.").await;
 
     // A file goes in sealed: chunks and name encrypted in the browser.
@@ -2254,12 +2284,7 @@ async fn share_an_encrypted_folder() {
     wait_for_text(page, ".sealed-table a.item-name", "Plans").await;
 
     // Alice shares the folder with Bob, read-write.
-    page.evaluate(
-        "[...document.querySelectorAll('.sealed-table .row-action')] \
-           .find(button => button.textContent === 'Share').click()",
-    )
-    .await
-    .expect("the share dialog opens");
+    row_menu(page, "Plans", "Share").await;
     wait_for_text(page, ".modal h2", "Share Plans").await;
     type_into(page, ".modal input[name=username]", "bob").await;
     page.evaluate(

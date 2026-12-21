@@ -845,18 +845,21 @@ fn RowMenu(
     }
 }
 
-/// The Move and Copy dialog: pick a folder of the library.
+/// The Move and Copy dialog: pick a folder of the library. In encrypted
+/// libraries (`sealed`) `names` are name hashes and `shown` their names.
 #[component]
-fn TransferDialog(
+pub(crate) fn TransferDialog(
     verb: &'static str,
     action: ServerAction<TransferEntries>,
     library_id: String,
     folder: String,
     names: Vec<String>,
+    #[prop(optional)] shown: Option<Vec<String>>,
+    #[prop(optional)] sealed: bool,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let target = RwSignal::new(folder.clone());
-    let title = match names.as_slice() {
+    let title = match shown.as_deref().unwrap_or(&names) {
         [one] => format!("{verb} \"{one}\""),
         many => format!("{verb} {} items", many.len()),
     };
@@ -869,7 +872,7 @@ fn TransferDialog(
                 <input type="hidden" name="target" prop:value=move || target.get()/>
                 <input type="hidden" name="mode" value=verb.to_lowercase()/>
                 <p class="muted">"Choose the folder to " {verb.to_lowercase()} " to:"</p>
-                <FolderPicker library_id selected=target/>
+                <FolderPicker library_id selected=target sealed/>
                 <ActionError value=action.value()/>
                 <DialogButtons submit=verb on_cancel=on_close pending=action.pending()/>
             </ActionForm>
@@ -878,14 +881,52 @@ fn TransferDialog(
 }
 
 /// A library's folders as a tree that loads each level when it is opened;
-/// clicking a folder selects it.
+/// clicking a folder selects it. `sealed`: an encrypted library, whose
+/// names are opened here (D-045).
 #[component]
-fn FolderPicker(library_id: String, selected: RwSignal<String>) -> impl IntoView {
+fn FolderPicker(library_id: String, selected: RwSignal<String>, sealed: bool) -> impl IntoView {
     view! {
         <ul class="folder-tree" role="tree">
-            <FolderNode library_id name="(library root)".to_owned() path="/".to_owned() selected open=true/>
+            <FolderNode library_id name="(library root)".to_owned() path="/".to_owned() selected sealed open=true/>
         </ul>
     }
+}
+
+/// The folders in `path`: each one's shown name and its name in the path.
+async fn child_folders(
+    library_id: String,
+    path: String,
+    sealed: bool,
+) -> Option<Vec<(String, String)>> {
+    if !sealed {
+        return list_folder(library_id, path).await.ok().map(|listing| {
+            listing
+                .entries
+                .into_iter()
+                .filter(|entry| entry.is_folder)
+                .map(|entry| (entry.name.clone(), entry.name))
+                .collect()
+        });
+    }
+    let keys = crate::encryption::library_keys(&library_id)?;
+    let listing = crate::encryption::sealed_folder(library_id, path)
+        .await
+        .ok()?;
+    let names = crate::encryption::open_names(&keys, &listing.names);
+    let mut folders: Vec<(String, String)> = listing
+        .entries
+        .into_iter()
+        .filter(|entry| entry.is_folder)
+        .map(|entry| {
+            let shown = names
+                .get(&entry.hash)
+                .cloned()
+                .unwrap_or_else(|| "(unreadable name)".to_owned());
+            (shown, entry.hash)
+        })
+        .collect();
+    folders.sort_by_key(|(shown, _)| shown.to_lowercase());
+    Some(folders)
 }
 
 #[component]
@@ -894,6 +935,7 @@ fn FolderNode(
     name: String,
     path: String,
     selected: RwSignal<String>,
+    sealed: bool,
     #[prop(default = false)] open: bool,
 ) -> AnyView {
     let expanded = RwSignal::new(open);
@@ -908,14 +950,7 @@ fn FolderNode(
                     if !expanded {
                         return None;
                     }
-                    list_folder(library_id, path).await.ok().map(|listing| {
-                        listing
-                            .entries
-                            .into_iter()
-                            .filter(|entry| entry.is_folder)
-                            .map(|entry| entry.name)
-                            .collect::<Vec<_>>()
-                    })
+                    child_folders(library_id, path, sealed).await
                 }
             },
         )
@@ -945,11 +980,11 @@ fn FolderNode(
                             <ul role="group">
                                 {names
                                     .into_iter()
-                                    .map(|child| {
-                                        let child_path = join_path(&path, &child);
+                                    .map(|(child, in_path)| {
+                                        let child_path = join_path(&path, &in_path);
                                         view! {
                                             <FolderNode library_id=library_id.clone() name=child
-                                                path=child_path selected/>
+                                                path=child_path selected sealed/>
                                         }
                                     })
                                     .collect_view()}
