@@ -204,6 +204,13 @@ fn SnapshotView(
             confirming.set(false);
         }
     });
+    // Folders first, as in a folder's own list (D-057).
+    let mut entries = entries;
+    entries.sort_by(|a, b| {
+        b.is_folder
+            .cmp(&a.is_folder)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
     let empty = entries.is_empty();
     let zip = zip_href(&library.id, &path, "") + &format!("&at={}", change.seq);
     let rows = entries
@@ -304,8 +311,10 @@ fn snapshot_crumbs(
         |name: &str| crate::encrypted_library::shown_text(library_id, encrypted, name.to_owned());
     let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
     let mut items = vec![
-        view! { <a class="crumb" href=changes_href(library_id, None)>{library_name.to_owned()} " history"</a> }
+        view! { <a class="crumb" href=folder_href(library_id, "/")>{library_name.to_owned()}</a> }
             .into_any(),
+        view! { <span class="crumb-separator">"/"</span> }.into_any(),
+        view! { <a class="crumb" href=changes_href(library_id, None)>"History"</a> }.into_any(),
         view! { <span class="crumb-separator">"/"</span> }.into_any(),
     ];
     if names.is_empty() {
@@ -360,7 +369,7 @@ fn SnapshotRow(
         )
     } else {
         (
-            view! { <FileIcon/> }.into_any(),
+            view! { <FileIcon name=entry.name.clone()/> }.into_any(),
             view! {
                 <a class="item-name" href=snapshot_download_href(&library_id, &path, at) download rel="external">
                     {entry.name.clone()}

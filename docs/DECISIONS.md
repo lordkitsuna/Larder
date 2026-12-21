@@ -1408,3 +1408,34 @@ compile-time macro Leptos uses: accepted.
   that nothing sticks out at 390 and 820 px or on desktop, and that row
   actions show without hovering.
 
+## D-057 Polish batch (2026-12-21)
+From the headless tour (phase 13):
+- Not found: a GET for HTML that no route or embedded asset answers gets the
+  app's "Page not found" card with status 404 (the router's fallback
+  renders the app); other misses (assets, API) stay a bare 404. Signed-out
+  visitors are still sent to the login page first.
+- File icons by kind, from the name's extension: image, video, audio, PDF,
+  archive, spreadsheet, document, slides, text and code, or a plain page
+  (`FileKind`, `data-kind` on the icon). Sealed names show the plain page.
+- Delete dialogs: files and folders say they stay in the trash for 30
+  days; libraries say it can't be undone (deleted libraries are purged
+  later, with no way back in the interface); every delete button is red.
+- An unlocked encrypted library has one header: its breadcrumbs, with a
+  lock, and the Lock button in its toolbar.
+- Empty folders that can be written to say files can be dropped there.
+- Snapshots list folders first; their breadcrumbs read library / History /
+  Snapshot.
+- The move and copy tree starts at the library's name ("Library root" in
+  encrypted libraries, whose tree doesn't know it).
+- Text links are a darker orange (#b35300) instead of browser blue; the
+  group icon uses the orange palette.
+- Trash: checkboxes and "Restore N" (one request, restoring in order and
+  saying how many came back before any failure); "Empty trash" for the
+  owner, which deletes every history row of the trash's entries in one
+  transaction under the library's lock, as retention does after 30 days,
+  so they leave the snapshots too; the root folder shows as the
+  library's name.
+- e2e changes that follow the markup: the Lock button is found in the
+  folder bar, and the opened name of a shared encrypted folder is checked
+  in the breadcrumbs (the check on the removed title was the same check).
+

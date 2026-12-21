@@ -127,6 +127,41 @@ impl Database {
         })
     }
 
+    /// Empties the library's trash now (D-057): every history row of its
+    /// deleted entries goes, as retention removes them after
+    /// [`TRASH_DAYS`], so they leave its snapshots too. Holds the library's
+    /// lock, like a change. Returns how many trash items there were.
+    pub async fn empty_trash(&self, library_id: LibraryId) -> Result<u64, DatabaseError> {
+        let mut transaction = self.pool().begin().await?;
+        let found = sqlx::query_scalar!(
+            "SELECT id FROM libraries WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+            library_id.get(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if found.is_none() {
+            return Ok(0);
+        }
+        let items = sqlx::query_scalar!(
+            r#"WITH gone AS (
+                   SELECT DISTINCT h.node_id FROM entry_history h
+                   WHERE h.library_id = $1
+                     AND NOT EXISTS (SELECT 1 FROM entries e
+                                     WHERE e.library_id = $1 AND e.node_id = h.node_id)
+               ), removed AS (
+                   DELETE FROM entry_history h USING gone
+                   WHERE h.library_id = $1 AND h.node_id = gone.node_id
+                   RETURNING h.node_id
+               )
+               SELECT count(DISTINCT node_id) AS "count!" FROM removed"#,
+            library_id.get(),
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(u64::try_from(items).unwrap_or(0))
+    }
+
     /// Bytes the library's chunk files take: those its current files use,
     /// and those only its history uses. A chunk counts once per library
     /// however many versions use it; chunks recorded before sizes were

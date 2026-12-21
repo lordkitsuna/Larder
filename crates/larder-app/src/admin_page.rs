@@ -310,7 +310,7 @@ fn DeleteUserDialog(
                 // A disabled select sends nothing: an empty heir deletes.
                 {move || (!give.get()).then(|| view! { <input type="hidden" name="heir" value=""/> })}
                 <ActionError value=action.value()/>
-                <DialogButtons submit="Delete" on_cancel=on_close pending=action.pending()/>
+                <DialogButtons submit="Delete" danger=true on_cancel=on_close pending=action.pending()/>
             </ActionForm>
         </Modal>
     }
@@ -490,7 +490,7 @@ fn DeleteLibraryDialog(
                     ", its history, shares and links. It is removed for good after 30 days."
                 </p>
                 <ActionError value=action.value()/>
-                <DialogButtons submit="Delete" on_cancel=on_close pending=action.pending()/>
+                <DialogButtons submit="Delete" danger=true on_cancel=on_close pending=action.pending()/>
             </ActionForm>
         </Modal>
     }

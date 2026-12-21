@@ -2083,7 +2083,7 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     click_text(page, ".sealed-table a.item-name", "Archive").await;
     wait_for_text(page, ".breadcrumbs .crumb.current", "Archive").await;
     row_menu(page, "Plans 2026", "Copy").await;
-    click_text(page, ".modal .tree-name", "(library root)").await;
+    click_text(page, ".modal .tree-name", "Library root").await;
     click(page, ".modal button[type=submit]").await;
     wait_until(page, "document.querySelector('.modal') === null").await;
     click_text(page, ".breadcrumbs a.crumb", "Vault").await;
@@ -2230,7 +2230,7 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     wait_for_text(page, ".sealed-table a.item-name", "Trip").await;
 
     // Locked again: a wrong password, then the right one, remembered.
-    click_text(page, ".pane-title .toolbar button", "Lock").await;
+    click_text(page, ".encrypted-bar .toolbar button", "Lock").await;
     wait_until(
         page,
         "document.querySelector('.unlock-form input[type=password]') !== null",
@@ -2386,7 +2386,8 @@ async fn share_an_encrypted_folder() {
     type_into(page, ".unlock-form input[type=password]", "vault password").await;
     click(page, ".unlock-form button[type=submit]").await;
     wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
-    wait_for_text(page, ".encrypted-title", "Plans").await;
+    // Unlocked, the shared folder's name opens in the breadcrumbs, which
+    // head the page (D-057).
     wait_for_text(page, ".breadcrumbs .crumb.current", "Plans").await;
     click_text(page, ".encrypted-bar button", "+ New Folder").await;
     wait_until(
@@ -3281,5 +3282,206 @@ async fn phone_layout() {
     wait_until(page, nav_shown).await;
     assert!(!overflows(page).await, "the folder page fits a desktop");
     screenshot(page, "desktop-folder").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn polished_details() {
+    let mut harness = Harness::start("polish").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    let base = harness.url.trim_end_matches('/').to_owned();
+
+    // An address no page has: Larder's own page, with status 404; a missing
+    // asset stays a bare 404.
+    page.goto(format!("{base}/no-such-page"))
+        .await
+        .expect("the address opens");
+    wait_for_text(page, ".not-found h1", "Page not found").await;
+    screenshot(page, "not-found").await;
+    let statuses = page
+        .evaluate(
+            "(async () => {
+                const page = await fetch('/no-such-page', { headers: { Accept: 'text/html' } });
+                const asset = await fetch('/pkg/no-such-file.js');
+                return [page.status, (await page.text()).includes('Page not found'),
+                        asset.status, (await asset.text()).length];
+            })()",
+        )
+        .await
+        .expect("fetched")
+        .into_value::<(u16, bool, u16, usize)>()
+        .expect("statuses");
+    assert_eq!(statuses, (404, true, 404, 0));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let unexpected: Vec<String> = drain(&mut harness.problems)
+        .into_iter()
+        .filter(|problem| !problem.contains("404"))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+    click_text(page, ".not-found a.button", "Go to My Libraries").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // An empty folder says where files can go.
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Papers").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Papers").await;
+    wait_for_text(
+        page,
+        ".empty-state .drop-hint",
+        "Drop files or folders here, or use Upload.",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // Files show their kind.
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File(['a,b'], 'budget.csv'), \
+           new File(['x'], 'notes.txt'), new File(['y'], 'old.txt'), new File(['z'], 'data.bin')])",
+    )
+    .await
+    .expect("the files are picked");
+    wait_for_text(page, "a.item-name", "data.bin").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Drafts").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Drafts").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    let kinds = page
+        .evaluate(
+            "Object.fromEntries([...document.querySelectorAll('.item-table tbody tr')] \
+               .filter(row => row.querySelector('svg[data-kind]')) \
+               .map(row => [row.querySelector('a.item-name').innerText.trim(), \
+                            row.querySelector('svg[data-kind]').dataset.kind]))",
+        )
+        .await
+        .expect("the kinds are read")
+        .into_value::<std::collections::BTreeMap<String, String>>()
+        .expect("a map");
+    assert_eq!(
+        kinds.into_iter().collect::<Vec<_>>(),
+        [
+            ("budget.csv".to_owned(), "spreadsheet".to_owned()),
+            ("data.bin".to_owned(), "other".to_owned()),
+            ("notes.txt".to_owned(), "text".to_owned()),
+            ("old.txt".to_owned(), "text".to_owned()),
+        ]
+    );
+
+    // The move tree starts at the library's name.
+    row_menu(page, "notes.txt", "Move").await;
+    wait_for_text(page, ".modal .tree-name", "Papers").await;
+    click(page, ".modal .modal-close").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+
+    // Deleting says where things go, with a red button; two go to the trash.
+    for name in ["notes.txt", "old.txt"] {
+        page.evaluate(format!(
+            "[...document.querySelectorAll('.item-table tbody tr')] \
+               .find(row => row.querySelector('a.item-name')?.innerText.trim() === {}) \
+               .querySelector('.row-action[title=Delete]').click()",
+            js_string(name)
+        ))
+        .await
+        .expect("delete is clicked");
+        wait_for_text(
+            page,
+            ".modal p.muted",
+            "It stays in the library's trash for 30 days.",
+        )
+        .await;
+        wait_until(
+            page,
+            "document.querySelector('.modal button[type=submit]').classList.contains('danger')",
+        )
+        .await;
+        click(page, ".modal button[type=submit]").await;
+        wait_until(page, "document.querySelector('.modal') === null").await;
+        wait_until(
+            page,
+            &format!(
+                "![...document.querySelectorAll('a.item-name')].some(e => e.innerText.trim() === {})",
+                js_string(name)
+            ),
+        )
+        .await;
+    }
+
+    // Both come back at once; then the trash is emptied for good.
+    click_text(page, ".pane-title .toolbar a", "Trash").await;
+    wait_for_text(page, ".crumb.current", "Trash").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.trash-table tbody tr').length === 2",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    assert_eq!(
+        texts(page, ".trash-table .trash-folder").await,
+        ["Papers", "Papers"],
+        "the top folder shows as the library"
+    );
+    click(page, ".trash-table thead .check-cell input").await;
+    click_text(page, ".pane-title .toolbar button", "Restore 2").await;
+    wait_for_text(page, ".notice", "2 items restored.").await;
+    wait_for_text(page, ".empty-state p", "The trash is empty.").await;
+    click_text(page, ".crumb", "Papers").await;
+    wait_for_text(page, "a.item-name", "old.txt").await;
+    wait_for_text(page, "a.item-name", "notes.txt").await;
+    page.evaluate(
+        "[...document.querySelectorAll('.item-table tbody tr')] \
+           .find(row => row.querySelector('a.item-name')?.innerText.trim() === 'old.txt') \
+           .querySelector('.row-action[title=Delete]').click()",
+    )
+    .await
+    .expect("delete is clicked");
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, ".pane-title .toolbar a", "Trash").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.trash-table tbody tr').length === 1",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "Empty trash").await;
+    wait_for_text(
+        page,
+        ".modal p.muted",
+        "They also leave the library's history, and can't be restored.",
+    )
+    .await;
+    screenshot(page, "empty-trash").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".notice", "The trash was emptied.").await;
+    wait_for_text(page, ".empty-state p", "The trash is empty.").await;
+
+    // A snapshot's breadcrumbs lead to the library and its history, and
+    // folders come first.
+    click_text(page, ".crumb", "Papers").await;
+    wait_for_text(page, "a.item-name", "Drafts").await;
+    click_text(page, ".pane-title .toolbar a", "History").await;
+    wait_for_text(page, ".crumb.current", "History").await;
+    click_text(page, "a.button", "View snapshot").await;
+    wait_for_text(page, ".crumb.current", "Snapshot").await;
+    assert_eq!(
+        texts(page, ".breadcrumbs .crumb").await,
+        ["Papers", "History", "Snapshot"]
+    );
+    assert_eq!(
+        texts(page, ".item-table tbody .item-name")
+            .await
+            .first()
+            .map(String::as_str),
+        Some("Drafts")
+    );
     harness.finish().await;
 }

@@ -248,7 +248,7 @@ fn LinkRow(
     view! {
         <tr>
             <td class="icon-cell">
-                {if is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+                {if is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon name=name.clone()/> }.into_any() }}
             </td>
             <td>
                 {match href {

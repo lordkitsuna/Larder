@@ -226,6 +226,9 @@ pub fn LibraryPage() -> impl IntoView {
         {move || dialog.get().map(|current| {
             let close = Callback::new(move |()| dialog.set(None));
             let id = library_id();
+            let library_name = listing.with_untracked(|result| {
+                result.as_ref().and_then(|result| result.as_ref().ok()).map(|folder| folder.library.name.clone())
+            });
             match current {
                 Dialog::NewFolder => view! {
                     <Modal title="New Folder".to_owned() on_close=close>
@@ -273,11 +276,11 @@ pub fn LibraryPage() -> impl IntoView {
                 }
                 .into_any(),
                 Dialog::Move(names) => view! {
-                    <TransferDialog verb="Move" action=transfer library_id=id folder=path() names on_close=close/>
+                    <TransferDialog verb="Move" action=transfer library_id=id folder=path() names root_name=library_name.unwrap_or_else(|| "Library root".to_owned()) on_close=close/>
                 }
                 .into_any(),
                 Dialog::Copy(names) => view! {
-                    <TransferDialog verb="Copy" action=transfer library_id=id folder=path() names on_close=close/>
+                    <TransferDialog verb="Copy" action=transfer library_id=id folder=path() names root_name=library_name.unwrap_or_else(|| "Library root".to_owned()) on_close=close/>
                 }
                 .into_any(),
                 Dialog::DeleteMany(names) => {
@@ -289,8 +292,9 @@ pub fn LibraryPage() -> impl IntoView {
                                 <input type="hidden" name="folder" value=path()/>
                                 <input type="hidden" name="names" value=names.join("/")/>
                                 <p>"Delete " <strong>{count} " items"</strong> " and everything in them?"</p>
+                                <p class="muted">"They stay in the library's trash for 30 days."</p>
                                 <ActionError value=delete_many.value()/>
-                                <DialogButtons submit="Delete" on_cancel=close pending=delete_many.pending()/>
+                                <DialogButtons submit="Delete" danger=true on_cancel=close pending=delete_many.pending()/>
                             </ActionForm>
                         </Modal>
                     }
@@ -318,8 +322,9 @@ pub fn LibraryPage() -> impl IntoView {
                                 <input type="hidden" name="library_id" value=id/>
                                 <input type="hidden" name="path" value=join_path(&path(), &entry.name)/>
                                 <p>"Delete " {what} " " <strong>{entry.name.clone()}</strong> {extra} "?"</p>
+                                <p class="muted">"It stays in the library's trash for 30 days."</p>
                                 <ActionError value=delete.value()/>
-                                <DialogButtons submit="Delete" on_cancel=close pending=delete.pending()/>
+                                <DialogButtons submit="Delete" danger=true on_cancel=close pending=delete.pending()/>
                             </ActionForm>
                         </Modal>
                     }
@@ -456,6 +461,9 @@ fn FolderView(
                 <div class="empty-state">
                     <FolderIcon/>
                     <p>"This folder is empty."</p>
+                    {can_write.then(|| view! {
+                        <p class="muted drop-hint">"Drop files or folders here, or use Upload."</p>
+                    })}
                 </div>
             }
             .into_any()
@@ -477,7 +485,7 @@ fn FolderView(
                         Some(view! {
                             <aside class="details-panel" aria-label="Details">
                                 <div class="details-header">
-                                    {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+                                    {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon name=entry.name.clone()/> }.into_any() }}
                                     <h2>{entry.name.clone()}</h2>
                                     <button type="button" class="modal-close" aria-label="Close details"
                                         on:click=move |_| selected.set(None)>"×"</button>
@@ -634,7 +642,7 @@ fn ItemTable(
                                         }
                                         .into_any()
                                     } else {
-                                        view! { <FileIcon/> }.into_any()
+                                        view! { <FileIcon name=entry.name.clone()/> }.into_any()
                                     }}
                                 </td>
                                 <td>
@@ -720,7 +728,7 @@ fn ItemGrid(
                         }
                         .into_any()
                     } else {
-                        view! { <FileIcon/> }.into_any()
+                        view! { <FileIcon name=entry.name.clone()/> }.into_any()
                     };
                     let is_checked = {
                         let name = name.clone();
@@ -857,6 +865,9 @@ pub(crate) fn TransferDialog(
     names: Vec<String>,
     #[prop(optional)] shown: Option<Vec<String>>,
     #[prop(optional)] sealed: bool,
+    /// What the tree's top shows: the library's name (D-057).
+    #[prop(optional)]
+    root_name: Option<String>,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let target = RwSignal::new(folder.clone());
@@ -873,7 +884,7 @@ pub(crate) fn TransferDialog(
                 <input type="hidden" name="target" prop:value=move || target.get()/>
                 <input type="hidden" name="mode" value=verb.to_lowercase()/>
                 <p class="muted">"Choose the folder to " {verb.to_lowercase()} " to:"</p>
-                <FolderPicker library_id selected=target sealed/>
+                <FolderPicker library_id selected=target sealed root_name=root_name.unwrap_or_else(|| "Library root".to_owned())/>
                 <ActionError value=action.value()/>
                 <DialogButtons submit=verb on_cancel=on_close pending=action.pending()/>
             </ActionForm>
@@ -885,10 +896,15 @@ pub(crate) fn TransferDialog(
 /// clicking a folder selects it. `sealed`: an encrypted library, whose
 /// names are opened here (D-045).
 #[component]
-fn FolderPicker(library_id: String, selected: RwSignal<String>, sealed: bool) -> impl IntoView {
+fn FolderPicker(
+    library_id: String,
+    selected: RwSignal<String>,
+    sealed: bool,
+    root_name: String,
+) -> impl IntoView {
     view! {
         <ul class="folder-tree" role="tree">
-            <FolderNode library_id name="(library root)".to_owned() path="/".to_owned() selected sealed open=true/>
+            <FolderNode library_id name=root_name path="/".to_owned() selected sealed open=true/>
         </ul>
     }
 }

@@ -58,28 +58,20 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
     };
     view! {
         <Title text=format!("{title} · Larder")/>
-        <div class="pane-title">
-            <h1 class="encrypted-title">
-                <LockIcon/>
-                // Again once unlocked: a shared folder's name opens then.
-                {move || {
-                    unlocked.track();
-                    view! { <SealedText library_id=id.get_value() text=name.clone() locked=LOCKED_NAME/> }
-                }}
-            </h1>
-            <div class="toolbar">
-                {move || (unlocked.get() == Some(true)).then(|| view! {
-                    <button type="button" class="button subtle" on:click=move |_| {
-                        forget_key(&id.get_value());
-                        unlocked.set(Some(false));
-                    }>"Lock"</button>
-                })}
+        // Locked, the library's name heads the page; unlocked, the folder's
+        // breadcrumbs do (D-057).
+        {move || (unlocked.get() != Some(true)).then(|| view! {
+            <div class="pane-title">
+                <h1 class="encrypted-title">
+                    <LockIcon/>
+                    <SealedText library_id=id.get_value() text=name.clone() locked=LOCKED_NAME/>
+                </h1>
             </div>
-        </div>
+        })}
         {move || match unlocked.get() {
             None => view! { <p class="empty">"Loading…"</p> }.into_any(),
             Some(false) => view! { <UnlockForm id=id.get_value() name=title.clone() unlocked/> }.into_any(),
-            Some(true) => view! { <EncryptedFolder id=id.get_value()/> }.into_any(),
+            Some(true) => view! { <EncryptedFolder id=id.get_value() unlocked/> }.into_any(),
         }}
     }
 }
@@ -143,7 +135,11 @@ enum FolderDialog {
 /// An unlocked encrypted library's folder: names decrypted and checked
 /// here, sorted folders first (D-040).
 #[component]
-fn EncryptedFolder(id: String) -> impl IntoView {
+fn EncryptedFolder(
+    id: String,
+    /// Set to `false` when the Lock button forgets the key.
+    unlocked: RwSignal<Option<bool>>,
+) -> impl IntoView {
     let id = StoredValue::new(id);
     let query = use_query_map();
     let path = move || query.read().get("p").unwrap_or_else(|| "/".to_owned());
@@ -245,7 +241,10 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                     let empty = rows.is_empty();
                     view! {
                         <div class="encrypted-bar">
-                            <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
+                            <nav class="breadcrumbs" aria-label="Path">
+                                <span class="crumb-icon" title="Encrypted"><LockIcon/></span>
+                                {crumbs}
+                            </nav>
                             <div class="toolbar">
                                 {writable.then(|| view! {
                                     <crate::library_page::UploadMenu library_id=id.get_value() path=here.clone() sealed=true/>
@@ -260,6 +259,11 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                                     <a class="button subtle" href=format!("/library/{}/trash", id.get_value())
                                         title="Deleted files and folders">"Trash"</a>
                                 })}
+                                <button type="button" class="button subtle" title="Forget the key in this browser"
+                                    on:click=move |_| {
+                                        forget_key(&id.get_value());
+                                        unlocked.set(Some(false));
+                                    }>"Lock"</button>
                             </div>
                         </div>
                         {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
@@ -359,8 +363,9 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                             <input type="hidden" name="library_id" value=id.get_value()/>
                             <input type="hidden" name="path" value=target/>
                             <p>"Delete " <strong>{name}</strong> "?"</p>
+                            <p class="muted">"It stays in the library's trash for 30 days."</p>
                             <ActionError value=delete.value()/>
-                            <DialogButtons submit="Delete" on_cancel=close pending=delete.pending()/>
+                            <DialogButtons submit="Delete" danger=true on_cancel=close pending=delete.pending()/>
                         </ActionForm>
                     </Modal>
                 }
@@ -423,7 +428,7 @@ fn SealedRow(
     view! {
         <tr>
             <td class="icon-cell">
-                {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+                {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon name=name.clone()/> }.into_any() }}
             </td>
             <td>
                 {match link {

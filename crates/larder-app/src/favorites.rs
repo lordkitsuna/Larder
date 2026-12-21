@@ -182,7 +182,7 @@ fn FavoriteRow(item: FavoriteInfo, now: i64) -> impl IntoView {
     let icon = match (&name, item.is_folder) {
         (None, _) => view! { <LibraryIcon/> }.into_any(),
         (Some(_), true) => view! { <FolderIcon/> }.into_any(),
-        (Some(_), false) => view! { <FileIcon/> }.into_any(),
+        (Some(name), false) => view! { <FileIcon name=name.clone()/> }.into_any(),
     };
     let location = match &name {
         None => String::new(),

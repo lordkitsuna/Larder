@@ -847,6 +847,81 @@ async fn deleted_entries_are_restored_from_the_trash(pool: PgPool) {
     assert_eq!(orphans(&pool).await, 0);
 }
 
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn owners_empty_the_trash(pool: PgPool) {
+    use larder_core::Permission;
+
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("the folder can be created");
+    for file in ["/Docs/a.txt", "/b.txt", "/kept.txt"] {
+        larder_service::create_file(&database, &alice, id, &path(file))
+            .await
+            .expect("the file can be created");
+    }
+    for gone in ["/Docs", "/b.txt"] {
+        larder_service::delete_path(&database, &alice, id, &path(gone))
+            .await
+            .expect("deleting works");
+    }
+    let kept_history = larder_service::file_history(&database, &alice, id, &path("/kept.txt"))
+        .await
+        .expect("the history can be read")
+        .len();
+
+    // Writers restore from the trash, but only the owner empties it.
+    larder_service::share_library(&database, &alice, id, "bob", Permission::ReadWrite)
+        .await
+        .expect("sharing works");
+    refused(
+        larder_service::empty_trash(&database, &bob, id).await,
+        "OwnerOnly",
+    );
+    assert_eq!(trash(&database, &alice, id).await.len(), 2);
+
+    // Docs, a.txt inside it and b.txt go, from the history too; kept.txt
+    // and its history stay.
+    assert_eq!(
+        larder_service::empty_trash(&database, &alice, id)
+            .await
+            .expect("emptying works"),
+        3
+    );
+    assert!(trash(&database, &alice, id).await.is_empty());
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM entry_history h WHERE h.library_id = $1
+           AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.library_id = $1 AND e.node_id = h.node_id)",
+    )
+    .bind(id.get())
+    .fetch_one(&pool)
+    .await
+    .expect("counting works");
+    assert_eq!(left, 0, "no history of deleted entries is left");
+    assert_eq!(names_in(&database, &alice, id, "/").await, ["kept.txt"]);
+    assert_eq!(
+        larder_service::file_history(&database, &alice, id, &path("/kept.txt"))
+            .await
+            .expect("the history can be read")
+            .len(),
+        kept_history
+    );
+    assert_eq!(
+        larder_service::empty_trash(&database, &alice, id)
+            .await
+            .expect("emptying works"),
+        0,
+        "an empty trash empties to nothing"
+    );
+    assert_eq!(orphans(&pool).await, 0);
+}
+
 /// Whether `result` failed with the error `expected` names.
 fn refused<T: std::fmt::Debug>(result: Result<T, FilesError>, expected: &str) {
     match result {

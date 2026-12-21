@@ -313,8 +313,9 @@ pub fn LibrariesPage() -> impl IntoView {
                         <ActionForm action=delete>
                             <input type="hidden" name="id" value=library.id/>
                             <p>"Delete the library " <strong>{library.name}</strong> " and everything in it?"</p>
+                            <p class="muted">"This can't be undone."</p>
                             <ActionError value=delete.value()/>
-                            <DialogButtons submit="Delete" on_cancel=close pending=delete.pending()/>
+                            <DialogButtons submit="Delete" danger=true on_cancel=close pending=delete.pending()/>
                         </ActionForm>
                     </Modal>
                 }
@@ -401,11 +402,14 @@ pub fn DialogButtons(
     submit: &'static str,
     on_cancel: Callback<()>,
     #[prop(into)] pending: Signal<bool>,
+    /// The submit button deletes something: shown in red (D-057).
+    #[prop(optional)]
+    danger: bool,
 ) -> impl IntoView {
     view! {
         <div class="dialog-buttons">
             <button type="button" class="button subtle" on:click=move |_| on_cancel.run(())>"Cancel"</button>
-            <button type="submit" class="button" disabled=move || pending.get()>{submit}</button>
+            <button type="submit" class="button" class:danger=danger disabled=move || pending.get()>{submit}</button>
         </div>
     }
 }

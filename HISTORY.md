@@ -833,3 +833,9 @@ Drawer side nav, wrapping title bars and stacked table rows up to 900 px;
 the desktop icon-name gap fixed; e2e at a desktop window size plus a phone
 test (D-056).
 
+## 13.2 Polish batch (2026-12-21)
+404 page, file-type icons, clearer delete dialogs, one header for unlocked
+encrypted libraries, drop hint, snapshot order and breadcrumbs, library
+name in the move tree, link colours, restore several and empty the trash
+(D-057).
+

@@ -365,7 +365,7 @@ toolbars wrap or collapse into a menu, tables drop secondary columns, row
 actions reachable without hover (a menu button per row), titles don't wrap
 a word per line, dialogs fit the screen. e2e at phone size.
 
-### 13.2 Polish batch
+### 13.2 Polish batch (done, D-057)
 A Larder 404 page; the folder table's icon column at its intended width;
 file-type icons; delete says the trash keeps it 30 days (danger-styled
 button); one title on encrypted libraries; a drop hint in empty folders;

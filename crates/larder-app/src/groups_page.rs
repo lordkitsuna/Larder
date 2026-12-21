@@ -205,7 +205,7 @@ pub fn GroupPage() -> impl IntoView {
                                 "? Its members lose the libraries shared with it; the libraries themselves stay."
                             </p>
                             <ActionError value=delete.value()/>
-                            <DialogButtons submit="Delete" on_cancel=close pending=delete.pending()/>
+                            <DialogButtons submit="Delete" danger=true on_cancel=close pending=delete.pending()/>
                         </ActionForm>
                     </Modal>
                 }

@@ -37,7 +37,7 @@ pub fn App() -> impl IntoView {
         <Stylesheet id="larder" href="/pkg/larder.css"/>
         <Title text="Larder"/>
         <Router>
-            <Routes fallback=|| view! { <p class="empty">"Page not found."</p> }>
+            <Routes fallback=NotFoundPage>
                 <Route path=path!("/login") view=LoginPage/>
                 <Route path=path!("/d/:token") view=LinkPage/>
                 <Route path=path!("/u/:token") view=LinkPage/>
@@ -62,5 +62,22 @@ pub fn App() -> impl IntoView {
                 </ParentRoute>
             </Routes>
         </Router>
+    }
+}
+
+/// What an address no page has shows (D-057). The server answers such
+/// addresses with status 404 too.
+#[component]
+fn NotFoundPage() -> impl IntoView {
+    view! {
+        <Title text="Page not found · Larder"/>
+        <main class="login-page">
+            <div class="login-card not-found">
+                <a class="logo" href="/">"Larder"</a>
+                <h1>"Page not found"</h1>
+                <p class="muted">"The address may be mistyped, or what it showed has moved or been deleted."</p>
+                <a class="button wide" href="/">"Go to My Libraries"</a>
+            </div>
+        </main>
     }
 }

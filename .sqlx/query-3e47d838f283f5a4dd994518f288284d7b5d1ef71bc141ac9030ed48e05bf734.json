@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (\n                   SELECT DISTINCT h.node_id FROM entry_history h\n                   WHERE h.library_id = $1\n                     AND NOT EXISTS (SELECT 1 FROM entries e\n                                     WHERE e.library_id = $1 AND e.node_id = h.node_id)\n               ), removed AS (\n                   DELETE FROM entry_history h USING gone\n                   WHERE h.library_id = $1 AND h.node_id = gone.node_id\n                   RETURNING h.node_id\n               )\n               SELECT count(DISTINCT node_id) AS \"count!\" FROM removed",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3e47d838f283f5a4dd994518f288284d7b5d1ef71bc141ac9030ed48e05bf734"
+}

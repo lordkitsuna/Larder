@@ -550,6 +550,56 @@ pub async fn restore_trash_item(
     .map_err(server::files_error)
 }
 
+/// Puts several trash items back, in order; `items` lists them as
+/// `node_id:deleted_seq`, comma-separated. Returns how many came back; on a
+/// failure, says how many had come back before it.
+#[server(endpoint = "restore_trash_items")]
+pub async fn restore_trash_items(library_id: String, items: String) -> Result<u64, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let id = server::library_id(&library_id)?;
+    let items: Vec<(i64, i64)> = items
+        .split(',')
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            item.split_once(':')
+                .and_then(|(node, seq)| Some((node.parse().ok()?, seq.parse().ok()?)))
+                .ok_or_else(|| ServerFnError::new("Something went wrong. Please try again later."))
+        })
+        .collect::<Result<_, _>>()?;
+    let mut restored = 0;
+    for (node, deleted_seq) in items {
+        if let Err(error) = larder_service::restore_from_trash(
+            &services.database,
+            &user,
+            id,
+            larder_core::NodeId::new(node),
+            deleted_seq,
+        )
+        .await
+        {
+            let ServerFnError::ServerError(message) = server::files_error(error) else {
+                unreachable!("files_error makes server errors");
+            };
+            return Err(ServerFnError::new(if restored == 0 {
+                message
+            } else {
+                format!("{restored} restored, then: {message}")
+            }));
+        }
+        restored += 1;
+    }
+    Ok(restored)
+}
+
+/// Empties the library's trash for good (its owner only).
+#[server(endpoint = "empty_trash")]
+pub async fn empty_trash(library_id: String) -> Result<u64, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::empty_trash(&services.database, &user, server::library_id(&library_id)?)
+        .await
+        .map_err(server::files_error)
+}
+
 /// One version of a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionInfo {

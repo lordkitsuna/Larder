@@ -118,11 +118,11 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   at startup. Never edit a committed migration (see its README).
 
 ### Baseline
-106 tests in `cargo test --workspace` (larder-app 14, larder-chunk 11, larder-core 16,
+107 tests in `cargo test --workspace` (larder-app 15, larder-chunk 11, larder-core 16,
 larder-crypto 4, larder-db 5, larder-server 21 unit + 8 router, larder-service 20,
-larder-store 7); database suite 51 (larder-db 2, larder-server 1 healthz + 5 login
-+ 10 upload_api, larder-service 3 admin + 5 auth + 1 favorites + 16 libraries + 8 uploads; the
-command runs 105 including those crates' other tests); e2e 24
+larder-store 7); database suite 52 (larder-db 2, larder-server 1 healthz + 5 login
++ 10 upload_api, larder-service 3 admin + 5 auth + 1 favorites + 17 libraries + 8 uploads; the
+command runs 106 including those crates' other tests); e2e 25
 (`tests/browser.rs`: login flow, libraries and folders). Update when the
 counts change.
 

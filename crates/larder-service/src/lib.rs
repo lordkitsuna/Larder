@@ -119,6 +119,7 @@ pub use libraries::create_library;
 pub use libraries::delete_library;
 pub use libraries::delete_path;
 pub use libraries::delete_paths;
+pub use libraries::empty_trash;
 pub use libraries::ensure_folder;
 pub use libraries::file_history;
 pub use libraries::library;

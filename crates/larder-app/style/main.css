@@ -22,6 +22,11 @@ body {
   margin: 0;
 }
 
+/* Text links in the accent's family, dark enough to read on white (D-057). */
+a {
+  color: #b35300;
+}
+
 .frame {
   display: grid;
   grid-template-columns: var(--side-nav-width) 1fr;
@@ -204,6 +209,11 @@ body {
   color: var(--text);
 }
 
+.button.danger {
+  border-color: #c62828;
+  background: #c62828;
+}
+
 .button.wide {
   width: 100%;
   padding: 8px 12px;
@@ -234,6 +244,22 @@ body {
   display: block;
   margin: 0 0 24px;
   text-align: center;
+}
+
+.not-found {
+  text-align: center;
+}
+
+.not-found h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.not-found .button {
+  display: block;
+  margin-top: 24px;
+  text-decoration: none;
 }
 
 .field {
@@ -321,6 +347,11 @@ a.crumb:hover {
 
 .crumb-separator {
   color: var(--text-muted);
+}
+
+.crumb-icon .icon {
+  width: 20px;
+  height: 20px;
 }
 
 .icon {
@@ -1425,12 +1456,16 @@ tr.checked {
   margin: 24px 0;
 }
 
+/* Unlocked, the folder bar heads the page, like a title bar (D-057). */
 .encrypted-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 8px 0;
+  gap: 0 12px;
+  min-height: 56px;
+  margin: 0 0 8px;
+  border-bottom: 1px solid var(--border);
 }
 
 /* Files of encrypted libraries, previewed in the browser (D-042). */

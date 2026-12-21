@@ -4,7 +4,13 @@
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::Request;
+use axum::extract::State;
+use axum::http::Method;
+use axum::http::StatusCode;
+use axum::http::header;
 use axum::middleware;
+use axum::response::Response;
 use axum::routing::get;
 use larder_app::App;
 use larder_app::shell;
@@ -52,7 +58,7 @@ pub fn router(config: &Config, services: Services) -> Router {
                 move || shell(options.clone())
             },
         )
-        .fallback(assets::serve_asset)
+        .fallback(asset_or_not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::resolve_session,
@@ -63,4 +69,28 @@ pub fn router(config: &Config, services: Services) -> Router {
         ))
         .layer(middleware::from_fn(security_headers::add_security_headers))
         .with_state(state)
+}
+
+/// Everything no route takes: an embedded asset, or, for a page a browser
+/// asks for, the app's "Page not found" page with status 404 (D-057).
+async fn asset_or_not_found(State(state): State<AppState>, request: Request) -> Response {
+    let response = assets::serve_asset(request.uri().clone(), request.headers().clone()).await;
+    let wants_page = request.method() == Method::GET
+        && request
+            .headers()
+            .get(header::ACCEPT)
+            .and_then(|accept| accept.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/html"));
+    if response.status() != StatusCode::NOT_FOUND || !wants_page {
+        return response;
+    }
+    let services = state.services.clone();
+    let options = state.leptos_options.clone();
+    let render = leptos_axum::render_app_to_stream_with_context(
+        move || provide_context(services.clone()),
+        move || shell(options.clone()),
+    );
+    let mut response = render(request).await;
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
 }

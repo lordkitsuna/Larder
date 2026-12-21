@@ -189,7 +189,7 @@ fn LinkedFolderView(token: String, folder: LinkedFolder) -> impl IntoView {
             view! {
                 <tr>
                     <td class="icon-cell">
-                        {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+                        {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon name=entry.name.clone()/> }.into_any() }}
                     </td>
                     <td><a class="item-name" href=open>{entry.name.clone()}</a></td>
                     <td class="actions-cell">

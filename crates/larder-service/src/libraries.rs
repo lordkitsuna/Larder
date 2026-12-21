@@ -579,6 +579,18 @@ pub async fn list_trash(
     Ok(database.list_trash(scope.id()).await?)
 }
 
+/// Deletes everything in the library's trash for good (D-057): only its
+/// owner may. Returns how many entries (files and folders, those inside
+/// deleted folders included) went.
+pub async fn empty_trash(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<u64, FilesError> {
+    let id = owned(database, user, id).await?.id;
+    Ok(database.empty_trash(id).await?)
+}
+
 /// Puts a trash item back (see `Database::restore_from_trash`). Returns the
 /// path it got.
 pub async fn restore_from_trash(
