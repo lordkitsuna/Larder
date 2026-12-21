@@ -2,8 +2,10 @@
 
 use leptos::prelude::*;
 use leptos_router::components::A;
+use leptos_router::components::Form;
 use leptos_router::components::Outlet;
 use leptos_router::hooks::use_location;
+use leptos_router::hooks::use_query_map;
 
 use crate::auth::LogOut;
 use crate::auth::current_user;
@@ -49,6 +51,7 @@ pub fn Frame() -> impl IntoView {
                     </svg>
                 </button>
                 <a class="logo" href="/">"Larder"</a>
+                <TopSearch/>
                 <Transition fallback=|| ()>
                     {move || {
                         user.get()
@@ -126,5 +129,27 @@ fn UserMenu(user: UserInfo) -> impl IntoView {
                 </ActionForm>
             </div>
         </details>
+    }
+}
+
+/// The search box in the top bar (D-058): it opens the search page, and
+/// shows the term while there.
+#[component]
+fn TopSearch() -> impl IntoView {
+    let location = use_location();
+    let query = use_query_map();
+    let shown = move || {
+        if location.pathname.get() == "/search" {
+            query.read().get("q").unwrap_or_default()
+        } else {
+            String::new()
+        }
+    };
+    view! {
+        <Form method="GET" action="/search" attr:class="top-search" attr:role="search">
+            <input type="search" name="q" placeholder="Search files and folders"
+                aria-label="Search files and folders" autocomplete="off" required minlength="2"
+                prop:value=shown/>
+        </Form>
     }
 }

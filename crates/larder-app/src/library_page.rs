@@ -137,6 +137,8 @@ pub fn LibraryPage() -> impl IntoView {
     // Names of the checked entries, in the order they were checked.
     let checked = RwSignal::new(Vec::<String>::new());
     let sort = RwSignal::new((SortKey::Name, true));
+    // The folder's name filter (D-058); cleared on going elsewhere.
+    let filter = RwSignal::new(String::new());
     let grid = RwSignal::new(crate::view_mode::grid_chosen());
 
     Effect::new(move |_| {
@@ -160,6 +162,7 @@ pub fn LibraryPage() -> impl IntoView {
         path();
         selected.set(None);
         checked.set(Vec::new());
+        filter.set(String::new());
     });
     let open = move |next: Dialog| {
         create.value().set(None);
@@ -215,7 +218,7 @@ pub fn LibraryPage() -> impl IntoView {
                     }
                     .into_any(),
                     Ok(folder) => view! {
-                        <FolderView folder selected checked sort grid open/>
+                        <FolderView folder selected checked sort filter grid open/>
                     }
                     .into_any(),
                 })
@@ -342,6 +345,7 @@ fn FolderView(
     selected: RwSignal<Option<String>>,
     checked: RwSignal<Vec<String>>,
     sort: RwSignal<(SortKey, bool)>,
+    filter: RwSignal<String>,
     grid: RwSignal<bool>,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
@@ -371,7 +375,11 @@ fn FolderView(
     let entries = StoredValue::new(entries);
     let sorted = Memo::new(move |_| {
         let (key, ascending) = sort.get();
+        let wanted = filter.with(|text| text.trim().to_lowercase());
         let mut list = entries.get_value();
+        if !wanted.is_empty() {
+            list.retain(|entry| entry.name.to_lowercase().contains(&wanted));
+        }
         list.sort_by(|a, b| {
             let order = match key {
                 SortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
@@ -386,15 +394,16 @@ fn FolderView(
     });
     let (panel_library, panel_path) = (library.id.clone(), path.clone());
     let place = StoredValue::new((library.id, path));
+    // "Select all" takes what the filter shows.
     let all_names = move || {
-        entries.with_value(|list| {
+        sorted.with(|list| {
             list.iter()
                 .map(|entry| entry.name.clone())
                 .collect::<Vec<_>>()
         })
     };
     let all_checked = move || {
-        let count = entries.with_value(Vec::len);
+        let count = sorted.with(Vec::len);
         count > 0 && checked.with(Vec::len) == count
     };
     let checked_size = move || {
@@ -428,6 +437,12 @@ fn FolderView(
                             {whole.then(|| view! {
                                 <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
                                 <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
+                            })}
+                            {(!is_empty).then(|| view! {
+                                <input type="search" class="filter-input" placeholder="Filter"
+                                    aria-label="Filter this folder by name"
+                                    prop:value=move || filter.get()
+                                    on:input=move |event| filter.set(event_target_value(&event))/>
                             })}
                             <ViewToggle grid/>
                         </div>
@@ -469,6 +484,9 @@ fn FolderView(
             .into_any()
         } else {
             view! {
+                {move || sorted.with(Vec::is_empty).then(|| view! {
+                    <p class="empty filter-empty">"No names in this folder contain “" {filter.get().trim().to_owned()} "”."</p>
+                })}
                 <div class="with-details">
                     {move || {
                         let (library_id, row_path) = place.get_value();

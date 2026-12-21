@@ -3228,6 +3228,14 @@ async fn phone_layout() {
     wait_for_text(page, "a.item-name", "Quarterly reports and other documents").await;
     wait_until(page, "document.querySelector('.modal') === null").await;
     assert!(!overflows(page).await, "the libraries page fits");
+    // The top bar keeps to one line: menu, logo, search and the user,
+    // whose name doesn't wrap.
+    wait_until(
+        page,
+        "document.querySelector('.user-name').getBoundingClientRect().height < 36 \
+           && document.querySelector('.top-search').getBoundingClientRect().width > 120",
+    )
+    .await;
     let action_shown = "[...document.querySelectorAll('.item-table .row-action')] \
         .some(action => action.innerText.trim() === '{}' && getComputedStyle(action).visibility === 'visible' \
           && action.getBoundingClientRect().right <= window.innerWidth)";
@@ -3483,5 +3491,98 @@ async fn polished_details() {
             .map(String::as_str),
         Some("Drafts")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn search_and_filter_names() {
+    let harness = Harness::start("search").await;
+    harness.log_in().await;
+    let page = &harness.page;
+
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Work").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Work").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [ \
+           inFolder(new File(['q1'], 'Q1 report.txt'), 'Reports/Q1 report.txt'), \
+           new File(['plan'], 'plan.md'), new File(['b'], 'budget.csv'), new File(['r'], 'report.txt')])",
+    )
+    .await
+    .expect("the files are picked");
+    wait_for_text(page, "a.item-name", "Reports").await;
+    wait_for_text(page, "a.item-name", "report.txt").await;
+
+    // The folder's filter narrows the list, and says when nothing matches.
+    type_into(page, ".filter-input", "rep").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 2",
+    )
+    .await;
+    assert_eq!(
+        texts(page, ".item-table tbody a.item-name").await,
+        ["Reports", "report.txt"]
+    );
+    page.evaluate(
+        "{ const input = document.querySelector('.filter-input'); input.value = 'zzz'; \
+           input.dispatchEvent(new Event('input', { bubbles: true })) }",
+    )
+    .await
+    .expect("the filter changes");
+    wait_for_text(
+        page,
+        ".filter-empty",
+        "No names in this folder contain “zzz”.",
+    )
+    .await;
+
+    // The top bar finds names in every library, with where they are.
+    type_into(page, ".top-search input", "report").await;
+    page.evaluate("document.querySelector('.top-search').requestSubmit()")
+        .await
+        .expect("the search is submitted");
+    wait_until(
+        page,
+        "location.pathname === '/search' && location.search === '?q=report'",
+    )
+    .await;
+    wait_for_text(page, ".search-note", "3 names contain “report”.").await;
+    assert_eq!(
+        texts(page, ".search-table tbody a.item-name").await,
+        ["Reports", "report.txt", "Q1 report.txt"]
+    );
+    assert_eq!(
+        texts(page, ".search-table .search-place").await,
+        ["Work", "Work", "Work/Reports"]
+    );
+    wait_until(
+        page,
+        "document.querySelector('.top-search input').value === 'report'",
+    )
+    .await;
+    screenshot(page, "search").await;
+    click_text(page, ".search-table a.item-name", "Q1 report.txt").await;
+    wait_until(page, "location.pathname.endsWith('/file')").await;
+    wait_for_text(page, ".crumb.current", "Q1 report.txt").await;
+
+    // Nothing found says so.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    type_into(page, ".top-search input", "nothing like this").await;
+    page.evaluate("document.querySelector('.top-search').requestSubmit()")
+        .await
+        .expect("the search is submitted");
+    wait_for_text(
+        page,
+        ".empty-state p",
+        "No names contain “nothing like this”.",
+    )
+    .await;
     harness.finish().await;
 }

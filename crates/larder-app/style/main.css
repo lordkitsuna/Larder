@@ -113,6 +113,42 @@ a {
   margin-left: auto;
 }
 
+/* Search in the top bar (D-058). */
+.top-search {
+  flex: 0 1 360px;
+  min-width: 0;
+  margin-left: calc(var(--side-nav-width) - 16px - 80px);
+}
+
+.top-search input {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: var(--side-bg);
+  font: inherit;
+}
+
+.top-search input:focus {
+  border-color: var(--accent);
+  background: #fff;
+  outline: none;
+}
+
+.search-note {
+  margin: 12px 0 4px;
+}
+
+.search-place {
+  color: var(--text-muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.search-place:hover {
+  color: var(--accent);
+}
+
 /* The side nav's menu button and backdrop exist for phones only (D-056). */
 .nav-toggle,
 .nav-backdrop {
@@ -128,6 +164,7 @@ a {
   border-radius: 4px;
   cursor: pointer;
   list-style: none;
+  white-space: nowrap;
 }
 
 .user-menu summary::-webkit-details-marker {
@@ -322,6 +359,20 @@ a {
 
 .toolbar .button {
   white-space: nowrap;
+}
+
+/* The folder's name filter (D-058). */
+.filter-input {
+  width: 140px;
+  padding: 5px 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font: inherit;
+}
+
+.filter-input:focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 .breadcrumbs {
@@ -1591,6 +1642,17 @@ tr.selected .star,
 
   .top-bar {
     padding: 0 8px;
+  }
+
+  .top-search {
+    flex: 1 1 auto;
+    margin-left: 4px;
+  }
+
+  .user-menu summary {
+    max-width: 30vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .nav-toggle {

@@ -1439,3 +1439,25 @@ From the headless tour (phase 13):
   folder bar, and the opened name of a shared encrypted folder is checked
   in the breadcrumbs (the check on the removed title was the same check).
 
+## D-058 Search (2026-12-21)
+- Folder filter: a "Filter" box in a folder's toolbar keeps the entries
+  whose names contain its text (ignoring case), in the browser; "select
+  all" takes what it shows; going to another folder clears it.
+- Search: a box in the top bar opens `/search?q=…` (the router's form, so
+  no page load), which lists entries whose names contain the term, in
+  every library the user can open: their own, shared with them, their
+  groups or everyone, and folder shares (found through the share, with
+  paths inside it; through the whole library when shared both ways).
+  Exact names first, then shorter names; at most 100; terms under two
+  characters find nothing. Each hit shows where it is, linking to that
+  folder.
+- One query: the scopes, the matching entries (`ILIKE`, wildcards
+  escaped), then each hit's ancestors walked up to the scope's top folder
+  to build its path. A trigram index (`pg_trgm`, migration 0016) serves
+  `ILIKE '%term%'`; pg_trgm is a trusted extension, so the database owner
+  creates it (INSTALL.md).
+- Encrypted libraries aren't searched: their names are sealed (D-044), and
+  searching them would mean fetching and opening every name in the
+  browser. The empty result says so.
+- Benchmark: searching 10,000 names takes 1-2 ms (D-051's setup).
+

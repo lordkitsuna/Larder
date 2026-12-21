@@ -839,3 +839,7 @@ encrypted libraries, drop hint, snapshot order and breadcrumbs, library
 name in the move tree, link colours, restore several and empty the trash
 (D-057).
 
+## 13.3 Search (2026-12-21)
+A name filter in folders and a search across every library the user can
+open, from the top bar; a trigram index; 1-2 ms on 10,000 names (D-058).
+

@@ -26,6 +26,7 @@ mod login_page;
 mod markdown;
 mod modal;
 mod sealed_files;
+mod search;
 mod settings_page;
 mod share_admin_page;
 mod share_dialog;

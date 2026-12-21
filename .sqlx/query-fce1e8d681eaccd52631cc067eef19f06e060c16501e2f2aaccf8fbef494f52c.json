@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE scopes AS (\n                   SELECT l.id AS scope_id, l.id AS library_id, l.root_node_id AS top,\n                          l.name AS scope_name, true AS whole\n                   FROM libraries l\n                   WHERE l.deleted_at IS NULL AND NOT l.encrypted\n                     AND (l.owner_id = $1\n                          OR EXISTS (SELECT 1 FROM library_shares s\n                                     WHERE s.library_id = l.id AND s.user_id = $1)\n                          OR EXISTS (SELECT 1 FROM group_library_shares g\n                                     JOIN group_members m ON m.group_id = g.group_id AND m.user_id = $1\n                                     WHERE g.library_id = l.id)\n                          OR EXISTS (SELECT 1 FROM library_public_shares a WHERE a.library_id = l.id))\n                   UNION ALL\n                   SELECT s.id, s.library_id, s.node_id, f.name, false\n                   FROM folder_shares s\n                   JOIN libraries l ON l.id = s.library_id AND l.deleted_at IS NULL AND NOT l.encrypted\n                   JOIN entries f ON f.library_id = s.library_id AND f.node_id = s.node_id\n                   WHERE s.user_id = $1\n                      OR s.group_id IN (SELECT m.group_id FROM group_members m WHERE m.user_id = $1)\n               ), hits AS (\n                   SELECT e.library_id, e.node_id, e.parent_node_id, e.name, e.is_folder,\n                          e.file_version_id, e.valid_from\n                   FROM entries e\n                   WHERE e.name ILIKE $2 ESCAPE '\\' AND e.parent_node_id IS NOT NULL\n                     AND e.library_id IN (SELECT library_id FROM scopes)\n                   ORDER BY lower(e.name) = lower($3) DESC, length(e.name), lower(e.name)\n                   LIMIT $4\n               ), up AS (\n                   -- Each hit's ancestors: `at` is the folder above `names`.\n                   SELECT h.library_id, h.node_id AS hit, h.parent_node_id AS at, ARRAY[h.name] AS names\n                   FROM hits h\n                   UNION ALL\n                   SELECT u.library_id, u.hit, p.parent_node_id, p.name || u.names\n                   FROM up u\n                   JOIN entries p ON p.library_id = u.library_id AND p.node_id = u.at\n                   WHERE p.parent_node_id IS NOT NULL\n               ), found AS (\n                   SELECT DISTINCT ON (u.library_id, u.hit)\n                          s.scope_id, s.scope_name, s.whole, u.library_id, u.hit, u.names\n                   FROM up u\n                   JOIN scopes s ON s.library_id = u.library_id AND s.top = u.at\n                   ORDER BY u.library_id, u.hit, s.whole DESC\n               )\n               SELECT f.scope_id AS \"scope_id!\", f.scope_name AS \"scope_name!\", f.whole AS \"whole!\",\n                      f.names AS \"names!\", h.is_folder AS \"is_folder!\", v.size AS \"size?\",\n                      extract(epoch FROM c.created_at)::bigint AS \"changed_at!\"\n               FROM found f\n               JOIN hits h ON h.library_id = f.library_id AND h.node_id = f.hit\n               JOIN library_changes c ON c.library_id = h.library_id AND c.seq = h.valid_from\n               LEFT JOIN file_versions v ON v.id = h.file_version_id\n               ORDER BY lower(h.name) = lower($3) DESC, length(h.name), lower(h.name), f.names",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "scope_name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "whole!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "is_folder!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "is_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "size?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "file_versions",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "changed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "fce1e8d681eaccd52631cc067eef19f06e060c16501e2f2aaccf8fbef494f52c"
+}

@@ -25,7 +25,10 @@ CREATE DATABASE larder OWNER larder;
 ```
 
 Larder creates and upgrades its tables itself: pending migrations run every
-time it starts.
+time it starts. Search uses the `pg_trgm` extension, which comes with
+PostgreSQL; it is a trusted extension, so the database's owner (`larder`
+above) creates it. If another role owns the database, run
+`CREATE EXTENSION pg_trgm;` in it as a superuser first.
 
 ## 2. User, directories, binary
 

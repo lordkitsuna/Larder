@@ -301,6 +301,21 @@ async fn benchmark() {
         median(samples).as_secs_f64() * 1000.0
     ));
 
+    // Searching names among them (D-058): one name, then a term in all.
+    for (term, expected) in [("f04242", "f04242.bin"), ("0424", "f00424.bin")] {
+        let mut samples = Vec::new();
+        for _ in 0..11 {
+            let start = Instant::now();
+            let found = session.call("search", &[("term", term)]).await;
+            samples.push(start.elapsed());
+            assert!(found.contains(expected), "{term} finds {expected}");
+        }
+        say(format!(
+            "searching for \"{term}\" among 10,000 names: {:.1} ms median",
+            median(samples).as_secs_f64() * 1000.0
+        ));
+    }
+
     // Renaming and moving the folder of 10,000 files.
     let start = Instant::now();
     session

@@ -373,7 +373,7 @@ folders first in snapshots and a plain breadcrumb; the library's name in
 the move/copy tree; on-palette links and icons; trash: empty trash,
 restore several, "library root" for `/`.
 
-### 13.3 Search
+### 13.3 Search (done, D-058)
 A name filter in the current folder, then a search across every library
 the user can open (names only; sealed names in encrypted libraries are
 searched in the browser when unlocked, otherwise left out).
