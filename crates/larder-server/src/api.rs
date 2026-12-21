@@ -88,7 +88,9 @@ impl From<FilesError> for ApiError {
             }
             FilesError::ChunksMissing => StatusCode::CONFLICT,
             FilesError::ReadOnly | FilesError::OwnerOnly => StatusCode::FORBIDDEN,
-            FilesError::NoSuchUser | FilesError::ShareWithOwner => StatusCode::BAD_REQUEST,
+            FilesError::NoSuchUser | FilesError::NoSuchGroup | FilesError::ShareWithOwner => {
+                StatusCode::BAD_REQUEST
+            }
             FilesError::IntoItself | FilesError::HistoryTooShort => StatusCode::BAD_REQUEST,
             FilesError::ChunkSize => StatusCode::PAYLOAD_TOO_LARGE,
             FilesError::ChunkMismatch => StatusCode::UNPROCESSABLE_ENTITY,

@@ -1335,6 +1335,101 @@ async fn share_a_library_read_only() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn groups_share_libraries() {
+    let harness = Harness::start("groups").await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Plans").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Plans").await;
+
+    // Alice makes a group and adds Bob.
+    click(page, ".side-nav a[href='/groups']").await;
+    wait_for_text(page, ".empty-state p", "You are not in any group yet.").await;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Team").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Team").await;
+    wait_for_text(page, ".crumb.current", "Team").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    type_into(page, ".member-form input[name=username]", "bob").await;
+    click(page, ".member-form button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.member-table tbody tr').length === 2",
+    )
+    .await;
+    assert_eq!(
+        texts(page, ".member-table tbody td:nth-child(2)").await,
+        ["Owner", "Member"]
+    );
+    click_text(page, ".member-table .row-action", "Make admin").await;
+    wait_until(
+        page,
+        "[...document.querySelectorAll('.member-table tbody td:nth-child(2)')]
+            .map(cell => cell.innerText.trim()).join() === 'Owner,Admin'",
+    )
+    .await;
+    screenshot(page, "group").await;
+
+    // ...and shares the library with the group, read-write.
+    click(page, ".side-nav a[href='/']").await;
+    wait_for_text(page, "a.item-name", "Plans").await;
+    click(page, ".item-table .row-action[title=Share]").await;
+    wait_until(
+        page,
+        "document.querySelector('.share-group-form select[name=group_id]') !== null",
+    )
+    .await;
+    page.evaluate(
+        "document.querySelector('.share-group-form select[name=permission]').value = 'rw'",
+    )
+    .await
+    .expect("the permission can be chosen");
+    click(page, ".share-group-form button[type=submit]").await;
+    wait_for_text(page, ".share-row .share-user", "Group Team").await;
+    click_text(page, ".modal .dialog-buttons button", "Done").await;
+    log_out(page).await;
+
+    // Bob finds the library on the group's page and can write to it.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "bob", "bob's password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click(page, ".side-nav a[href='/groups']").await;
+    click_text(page, "a.item-name", "Team").await;
+    wait_for_text(page, "a.item-name", "Plans").await;
+    let toolbar = texts(page, ".pane-title .toolbar button").await;
+    assert_eq!(
+        toolbar,
+        ["Leave"],
+        "an admin can't rename or delete the group"
+    );
+    click_text(page, "a.item-name", "Plans").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.querySelector('.upload-menu') !== null").await;
+
+    // Leaving takes the library away.
+    page.evaluate("history.back()")
+        .await
+        .expect("the page goes back");
+    wait_for_text(page, ".crumb.current", "Team").await;
+    click_text(page, ".pane-title .toolbar button", "Leave").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "location.pathname === '/groups'").await;
+    wait_for_text(page, ".empty-state p", "You are not in any group yet.").await;
+    harness.finish().await;
+}
+
 /// JavaScript for the Download link in the row of the file named `name`.
 fn download_link(name: &str) -> String {
     format!(

@@ -165,7 +165,7 @@ on the libraries page (find users by name, pick read-only or read-write,
 change or remove), a "Shared with me" page, and read-only libraries
 showing no write actions. Tests for every write being refused read-only.
 
-### 8.2 Groups
+### 8.2 Groups (done, D-032)
 Groups with an owner, admins and members; pages to create groups, list
 mine, manage members (add by name, set admin, remove, leave), rename and
 delete. Libraries can be shared with a group; members get the access, and

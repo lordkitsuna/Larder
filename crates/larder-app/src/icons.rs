@@ -33,3 +33,16 @@ pub fn FileIcon() -> impl IntoView {
         </svg>
     }
 }
+
+/// A group of people.
+#[component]
+pub fn GroupIcon() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9" cy="8" r="3.5" fill="#5b8def"/>
+            <path d="M2 19a7 7 0 0 1 14 0v1H2z" fill="#5b8def"/>
+            <circle cx="17" cy="9" r="2.8" fill="#9dbcf5"/>
+            <path d="M14.5 13.6A5.5 5.5 0 0 1 22 19v1h-5v-1a8.5 8.5 0 0 0-2.5-5.4z" fill="#9dbcf5"/>
+        </svg>
+    }
+}

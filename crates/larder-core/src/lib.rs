@@ -4,6 +4,7 @@
 mod access;
 mod entry_name;
 mod entry_path;
+mod group_role;
 mod library_id;
 mod node_id;
 mod preview;
@@ -17,6 +18,7 @@ pub use entry_name::EntryName;
 pub use entry_name::InvalidName;
 pub use entry_name::MAX_NAME_BYTES;
 pub use entry_path::EntryPath;
+pub use group_role::GroupRole;
 pub use library_id::LibraryId;
 pub use node_id::NodeId;
 pub use preview::PreviewKind;

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE group_members SET role = $3\n             WHERE group_id = $1 AND user_id = $2 AND role <> 'owner'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f34683f97af7414b2272b363daeb2bb4838d696328e560ff3bdb47989b188a1f"
+}

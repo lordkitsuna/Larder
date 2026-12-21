@@ -6,6 +6,7 @@ use larder_core::Permission;
 use larder_core::UserId;
 use larder_core::Username;
 use larder_db::Database;
+use larder_db::GroupShareRecord;
 use larder_db::ShareRecord;
 use larder_db::SharedLibrary;
 use larder_db::UserRecord;
@@ -82,4 +83,45 @@ pub async fn find_users(
         return Ok(Vec::new());
     }
     Ok(database.find_users(prefix, user.id, FOUND_USERS).await?)
+}
+
+/// Shares the library with the group `group`, which the owner must be in,
+/// or changes the group's permission (D-032).
+pub async fn share_library_with_group(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    group: i64,
+    permission: Permission,
+) -> Result<(), FilesError> {
+    owned(database, user, id).await?;
+    if database.member_role(group, user.id).await?.is_none() {
+        return Err(FilesError::NoSuchGroup);
+    }
+    database
+        .share_library_with_group(id, group, permission)
+        .await?;
+    Ok(())
+}
+
+/// Ends the library's share with the group `group`.
+pub async fn unshare_library_group(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    group: i64,
+) -> Result<(), FilesError> {
+    owned(database, user, id).await?;
+    database.unshare_library_group(id, group).await?;
+    Ok(())
+}
+
+/// The groups the library is shared with.
+pub async fn library_group_shares(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+) -> Result<Vec<GroupShareRecord>, FilesError> {
+    owned(database, user, id).await?;
+    Ok(database.library_group_shares(id).await?)
 }

@@ -7,6 +7,8 @@ mod file_page;
 mod files_api;
 mod format;
 mod frame;
+mod groups_api;
+mod groups_page;
 mod history_page;
 mod icons;
 mod libraries_page;

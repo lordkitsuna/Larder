@@ -428,3 +428,24 @@ Tests:
   actions in it and downloads the file. The grid test's reload wait now
   can't pass on the old document.
 
+## 8.2 Groups (2026-12-20)
+`larder_core::GroupRole`; migration 0008 (`groups`, `group_members`,
+`group_library_shares`); `larder_db::groups`; the access query counts
+group shares; `larder_service::groups` (`GroupError`) and group sharing in
+`sharing.rs`. The app: `groups_api.rs`, `groups_page.rs` (list, new group,
+group page with libraries, members, add, make admin, remove, rename,
+delete, leave), `GroupIcon`, a "Groups" sidebar link, and a group row in
+the Share dialog; `UserSuggestions` is shared by both name fields.
+
+Tests:
+- core: what each role may do; role names round-trip;
+- service: group names trimmed and checked; (DB) names unique in any
+  case, non-members see nothing, owners and admins add, admins remove only
+  plain members, only the owner makes admins or renames, the owner can't
+  leave; a group share gives members read access, a better direct share
+  wins, sharing with a group you're not in is refused, leaving and
+  deleting end access;
+- e2e: Alice makes a group, adds Bob, makes him admin and shares a library
+  with the group read-write; Bob sees it on the group page (and only Leave
+  in the toolbar), can upload to it, leaves and has no groups left.
+

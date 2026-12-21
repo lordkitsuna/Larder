@@ -1214,3 +1214,28 @@ tr.checked {
 .share-none {
   margin: 0;
 }
+
+/* Groups (D-032). */
+.section-heading {
+  margin: 24px 0 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.member-form {
+  max-width: 560px;
+  margin-bottom: 8px;
+}
+
+.member-actions .row-action,
+.member-table .row-action {
+  visibility: visible;
+}
+
+.share-group-form {
+  margin-top: 12px;
+}
+
+.share-groups-none {
+  margin: 12px 0 0;
+}

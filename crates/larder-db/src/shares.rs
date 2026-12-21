@@ -1,5 +1,6 @@
 //! Libraries shared with users (D-031), and the access check every library
-//! operation starts with.
+//! operation starts with, which also counts shares with the user's groups
+//! (D-032).
 
 use larder_core::Access;
 use larder_core::LibraryId;
@@ -44,9 +45,17 @@ impl Database {
         let row = sqlx::query!(
             r#"SELECT l.id, l.owner_id, l.name, l.head_seq, l.root_node_id, l.history_days,
                       extract(epoch FROM l.updated_at)::bigint AS "updated_at!",
-                      s.permission AS "permission?"
+                      -- The best of the user's own share and their groups'
+                      -- ('rw' sorts after 'r').
+                      (SELECT max(p.permission) FROM (
+                           SELECT s.permission FROM library_shares s
+                           WHERE s.library_id = l.id AND s.user_id = $2
+                           UNION ALL
+                           SELECT g.permission FROM group_library_shares g
+                           JOIN group_members m ON m.group_id = g.group_id AND m.user_id = $2
+                           WHERE g.library_id = l.id
+                       ) p) AS "permission?"
                FROM libraries l
-               LEFT JOIN library_shares s ON s.library_id = l.id AND s.user_id = $2
                WHERE l.id = $1 AND l.deleted_at IS NULL"#,
             id.get(),
             user.get(),

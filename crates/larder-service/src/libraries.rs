@@ -55,6 +55,8 @@ pub enum FilesError {
     OwnerOnly,
     #[error("no user has this name")]
     NoSuchUser,
+    #[error("you are not in a group of this name")]
+    NoSuchGroup,
     #[error("a library is not shared with its owner")]
     ShareWithOwner,
     #[error("history must be kept for at least 30 days")]

@@ -831,3 +831,29 @@ Carries out D-022.
   "Shared with me" (`/shared`) lists libraries with who shared them and
   the permission.
 
+## D-032 Groups (2026-12-20)
+- **Roles** (`larder_core::GroupRole`, with the rules as methods): any
+  user may create a group and is its one owner (a partial unique index).
+  Admins add members and remove plain members; only the owner makes or
+  unmakes admins, removes admins, renames and deletes the group. The owner
+  can't leave (delete instead; handing a group over is not offered yet).
+  No one removes themselves except by leaving.
+- **Names**: trimmed, 1-80 characters, no control characters, unique
+  whatever their case (an index on `lower(name)`), so a name picks one
+  group.
+- **Privacy**: a group is "not found" to non-members; its members and
+  libraries are shown to members only.
+- **Sharing**: `group_library_shares (library_id, group_id, permission)`.
+  The library's owner shares it with a group they are in (others are
+  `NoSuchGroup`, 400). The access check takes the best of the user's own
+  share and their groups' (`max` over a union; `'rw'` sorts after `'r'`).
+  Deleting a group or leaving it ends the access at once.
+- **Pages**: "Groups" (`/groups`) lists the user's groups with their role
+  and member count; a group's page (`/groups/:id`, under `/groups` so the
+  sidebar marks it) lists its libraries and members, with the actions the
+  user's role allows (mirrored in `groups_api` for the interface; the
+  server decides). "Shared with me" stays for direct shares; group
+  libraries are on the group's page, as in Seafile. The Share dialog has a
+  group row (the owner's groups) next to the user row, and lists group
+  shares with their permission.
+

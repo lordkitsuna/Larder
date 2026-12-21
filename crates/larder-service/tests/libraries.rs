@@ -1067,3 +1067,181 @@ async fn shares_grant_read_or_write_access(pool: PgPool) {
             .is_empty()
     );
 }
+
+/// Whether `result` failed with the group error `expected` names.
+fn group_refused<T: std::fmt::Debug>(
+    result: Result<T, larder_service::GroupError>,
+    expected: &str,
+) {
+    match result {
+        Err(error) => assert_eq!(format!("{error:?}"), expected, "the wrong refusal"),
+        Ok(value) => panic!("expected {expected}, got Ok({value:?})"),
+    }
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn groups_follow_their_roles_and_share_libraries(pool: PgPool) {
+    use larder_core::GroupRole;
+    use larder_core::Permission;
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let carol = user(&database, "carol").await;
+    let dave = user(&database, "dave").await;
+
+    let group = larder_service::create_group(&database, &alice, " Team ")
+        .await
+        .expect("the group can be created");
+    assert_eq!(group.name, "Team");
+    group_refused(
+        larder_service::create_group(&database, &bob, "TEAM").await,
+        "NameTaken",
+    );
+    group_refused(
+        larder_service::create_group(&database, &bob, "  ").await,
+        "InvalidName",
+    );
+    group_refused(
+        larder_service::group(&database, &bob, group.id).await,
+        "NotFound",
+    );
+    group_refused(
+        larder_service::group_members(&database, &bob, group.id).await,
+        "NotFound",
+    );
+
+    // Owners and admins add people; plain members don't.
+    for name in ["bob", "carol"] {
+        larder_service::add_group_member(&database, &alice, group.id, name)
+            .await
+            .expect("the owner adds members");
+    }
+    group_refused(
+        larder_service::add_group_member(&database, &alice, group.id, "bob").await,
+        "AlreadyMember",
+    );
+    group_refused(
+        larder_service::add_group_member(&database, &alice, group.id, "nobody").await,
+        "NoSuchUser",
+    );
+    group_refused(
+        larder_service::add_group_member(&database, &bob, group.id, "dave").await,
+        "NotAllowed",
+    );
+    larder_service::set_group_admin(&database, &alice, group.id, bob.id, true)
+        .await
+        .expect("the owner makes admins");
+    larder_service::add_group_member(&database, &bob, group.id, "dave")
+        .await
+        .expect("an admin adds members");
+    larder_service::remove_group_member(&database, &bob, group.id, carol.id)
+        .await
+        .expect("an admin removes plain members");
+    group_refused(
+        larder_service::remove_group_member(&database, &bob, group.id, alice.id).await,
+        "NotAllowed",
+    );
+    group_refused(
+        larder_service::set_group_admin(&database, &bob, group.id, dave.id, true).await,
+        "NotAllowed",
+    );
+    group_refused(
+        larder_service::rename_group(&database, &bob, group.id, "Mine").await,
+        "NotAllowed",
+    );
+    group_refused(
+        larder_service::leave_group(&database, &alice, group.id).await,
+        "OwnerCannotLeave",
+    );
+    let members: Vec<(String, GroupRole)> =
+        larder_service::group_members(&database, &dave, group.id)
+            .await
+            .expect("members see the members")
+            .into_iter()
+            .map(|member| (member.user.username.to_string(), member.role))
+            .collect();
+    assert_eq!(
+        members,
+        [
+            ("alice".to_owned(), GroupRole::Owner),
+            ("bob".to_owned(), GroupRole::Admin),
+            ("dave".to_owned(), GroupRole::Member),
+        ]
+    );
+    let mine = larder_service::my_groups(&database, &alice)
+        .await
+        .expect("listed");
+    assert_eq!((mine[0].role, mine[0].members), (GroupRole::Owner, 3));
+
+    // A library shared with the group: its members get the access; the
+    // best of a direct share and the group's counts.
+    let id = larder_service::create_library(&database, &alice, "Plans")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::share_library_with_group(&database, &alice, id, group.id, Permission::Read)
+        .await
+        .expect("shared with the group");
+    names(&database, &dave, id, "/").await;
+    refused(
+        larder_service::create_folder(&database, &dave, id, &path("/d")).await,
+        "ReadOnly",
+    );
+    refused(
+        larder_service::list_folder(&database, &carol, id, &path("/")).await,
+        "LibraryNotFound",
+    );
+    larder_service::share_library(&database, &alice, id, "dave", Permission::ReadWrite)
+        .await
+        .expect("shared with dave too");
+    larder_service::create_folder(&database, &dave, id, &path("/d"))
+        .await
+        .expect("the direct share is the better one");
+    larder_service::unshare_library(&database, &alice, id, dave.id)
+        .await
+        .expect("unshared");
+    refused(
+        larder_service::create_folder(&database, &dave, id, &path("/e")).await,
+        "ReadOnly",
+    );
+    let libraries = larder_service::group_libraries(&database, &dave, group.id)
+        .await
+        .expect("members see the group's libraries");
+    assert_eq!(libraries.len(), 1);
+    assert_eq!(libraries[0].owner.username.as_str(), "alice");
+    let shares = larder_service::library_group_shares(&database, &alice, id)
+        .await
+        .expect("the owner sees the group shares");
+    assert_eq!(shares[0].group.name, "Team");
+    let other = larder_service::create_group(&database, &carol, "Other")
+        .await
+        .expect("carol makes a group");
+    refused(
+        larder_service::share_library_with_group(&database, &alice, id, other.id, Permission::Read)
+            .await,
+        "NoSuchGroup",
+    );
+
+    // Leaving, renaming and deleting.
+    larder_service::leave_group(&database, &dave, group.id)
+        .await
+        .expect("a member leaves");
+    refused(
+        larder_service::list_folder(&database, &dave, id, &path("/")).await,
+        "LibraryNotFound",
+    );
+    larder_service::rename_group(&database, &alice, group.id, "Team B")
+        .await
+        .expect("the owner renames");
+    larder_service::delete_group(&database, &alice, group.id)
+        .await
+        .expect("the owner deletes");
+    group_refused(
+        larder_service::group(&database, &bob, group.id).await,
+        "NotFound",
+    );
+    refused(
+        larder_service::list_folder(&database, &bob, id, &path("/")).await,
+        "LibraryNotFound",
+    );
+}

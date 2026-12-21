@@ -42,6 +42,7 @@ pub fn Frame() -> impl IntoView {
                 // `A` marks the link of the current page with aria-current="page".
                 <A href="/" exact=true attr:class="side-nav-item">"My Libraries"</A>
                 <A href="/shared" attr:class="side-nav-item">"Shared with me"</A>
+                <A href="/groups" attr:class="side-nav-item">"Groups"</A>
             </nav>
             <main class="main-pane">
                 <Outlet/>
