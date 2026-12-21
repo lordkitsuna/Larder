@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT token, library_id, scope_id, node_id, maker_id, kind, password_hash,\n                      extract(epoch FROM expires_at)::bigint AS expires_at,\n                      views, downloads,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\"\n               FROM share_links\n               WHERE maker_id = $1\n               ORDER BY created_at DESC, token",
+  "query": "UPDATE share_links SET\n                   password_hash = CASE WHEN $3 THEN $4 ELSE password_hash END,\n                   expires_at = CASE WHEN $5 THEN to_timestamp($6::bigint) ELSE expires_at END,\n                   allows_upload = coalesce($7, allows_upload)\n               WHERE token = $1 AND maker_id = $2\n               RETURNING token, library_id, scope_id, node_id, maker_id, kind, allows_upload,\n                         password_hash,\n                         extract(epoch FROM expires_at)::bigint AS expires_at,\n                         views, downloads,\n                         extract(epoch FROM created_at)::bigint AS \"created_at!\"",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "allows_upload",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "allows_upload"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "password_hash",
         "type_info": "Text",
         "origin": {
@@ -81,13 +92,13 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "expires_at",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "views",
         "type_info": "Int8",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "downloads",
         "type_info": "Int8",
         "origin": {
@@ -109,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "created_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -117,10 +128,17 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Text",
+        "Int8",
+        "Bool",
+        "Text",
+        "Bool",
+        "Int8",
+        "Bool"
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -134,5 +152,5 @@
       null
     ]
   },
-  "hash": "cba351efd8f49814ff0a03370f58806e25291e2d48bf70938e677b6bc4c6c3a3"
+  "hash": "9c0ef32227a35b8dc691040ada77902cfbf045fc4e91e4d44bc6231ac6e5829b"
 }

@@ -900,6 +900,7 @@ async fn share_links_serve_files_without_a_session(pool: PgPool) {
         larder_service::LinkOptions {
             password: Some("link password".to_owned()),
             expire_days: None,
+            allow_upload: false,
         },
     )
     .await
@@ -1189,6 +1190,128 @@ async fn upload_links_add_files_and_replace_nothing(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn download_links_can_take_uploads_into_their_folders(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let (app, cookie, library, _store) = setup(pool).await;
+    let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
+        .await
+        .expect("alice can log in");
+    let id: larder_core::LibraryId = library.parse().expect("an id");
+    for folder in ["/Inbox", "/Inbox/Sub"] {
+        larder_service::create_folder(&database, &alice, id, &folder.parse().expect("valid"))
+            .await
+            .expect("the folder can be made");
+    }
+    let link = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &"/Inbox".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    let token = link.token.clone();
+    let put = |query: String| {
+        let app = app.clone();
+        let url = format!("/api/v1/links/{token}/upload?{query}");
+        async move {
+            send(
+                &app,
+                Method::PUT,
+                &url,
+                "",
+                "application/octet-stream",
+                b"from a visitor".to_vec(),
+            )
+            .await
+        }
+    };
+
+    // Not until its maker allows it (D-060).
+    assert_eq!(put("name=a.txt".to_owned()).await.0, StatusCode::NOT_FOUND);
+    let edited = larder_service::edit_link(
+        &database,
+        &alice,
+        &link.token,
+        larder_service::LinkEdit {
+            allow_upload: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the link can be changed");
+    assert!(edited.allows_upload);
+
+    // Into the folder itself or one inside it; nowhere else.
+    let (status, body) = put("name=a.txt".to_owned()).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"name":"a.txt"}"#)
+    );
+    let (status, body) = put("name=a.txt&path=/Sub".to_owned()).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"name":"a.txt"}"#)
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{library}/download?path=/Inbox/Sub/a.txt"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        (status, body.as_slice()),
+        (StatusCode::OK, &b"from a visitor"[..])
+    );
+    assert_eq!(
+        put("name=b.txt&path=/..".to_owned()).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_ne!(
+        put("name=b.txt&path=/Missing".to_owned()).await.0,
+        StatusCode::OK
+    );
+
+    // An upload link takes files into its own folder only.
+    let upload = larder_service::create_upload_link(
+        &database,
+        &alice,
+        id,
+        &"/Inbox".parse().expect("valid"),
+        larder_service::LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/links/{}/upload?name=c.txt&path=/Sub", upload.token),
+        "",
+        "application/octet-stream",
+        b"x".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Taken back, the link stops taking files.
+    larder_service::edit_link(
+        &database,
+        &alice,
+        &link.token,
+        larder_service::LinkEdit {
+            allow_upload: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the link can be changed");
+    assert_eq!(put("name=d.txt".to_owned()).await.0, StatusCode::NOT_FOUND);
 }
 
 async fn refused_upload_link_on_a_file(

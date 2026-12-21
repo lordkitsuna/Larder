@@ -1848,6 +1848,118 @@ async fn share_a_folder_by_link() {
 }
 
 #[tokio::test]
+async fn change_a_link_and_upload_through_it() {
+    let harness = Harness::start("link_edit").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Box").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Box").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Inbox").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Inbox").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Sub").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Sub").await;
+
+    // A download link to Inbox that takes uploads, with a password; the
+    // link and password are copied together (D-060).
+    click_text(page, ".crumb", "Box").await;
+    wait_for_text(page, "a.item-name", "Inbox").await;
+    page.evaluate(
+        "[...document.querySelectorAll('.item-table tbody tr')]
+            .find(row => row.querySelector('a.item-name')?.textContent === 'Inbox')
+            .querySelector('.row-menu').open = true",
+    )
+    .await
+    .expect("the menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "Share link").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download button[type=submit]') !== null",
+    )
+    .await;
+    type_into(page, ".link-download input[name=password]", "visitor pass").await;
+    click(page, ".link-download input[name=allow_upload]").await;
+    click(page, ".link-download button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download .link-url-field')?.value.includes('/d/') === true",
+    )
+    .await;
+    let link: String = page
+        .evaluate("document.querySelector('.link-download .link-url-field').value")
+        .await
+        .expect("the link can be read")
+        .into_value()
+        .expect("a string");
+    wait_until(
+        page,
+        "document.querySelector('.link-download .link-facts').innerText.includes('password protected') \
+           && document.querySelector('.link-download .link-facts').innerText.includes('uploads allowed')",
+    )
+    .await;
+    page.evaluate(
+        "navigator.clipboard.writeText = text => { window.copiedText = text; return Promise.resolve(); }",
+    )
+    .await
+    .expect("the clipboard is replaced");
+    click(page, ".link-download .link-password-copy button").await;
+    let copied: String = page
+        .evaluate("window.copiedText")
+        .await
+        .expect("the copy can be read")
+        .into_value()
+        .expect("a string");
+    assert_eq!(copied, format!("{link}\nPassword: visitor pass"));
+    screenshot(page, "link-made").await;
+
+    // Changed: no password, an expiry.
+    click_text(page, ".link-download .link-url button", "Edit").await;
+    wait_until(page, "document.querySelector('.link-edit') !== null").await;
+    type_into(page, ".link-edit input[name=expire_days]", "5").await;
+    click(page, ".link-edit input[name=remove_password]").await;
+    screenshot(page, "link-edit").await;
+    click(page, ".link-edit button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download .link-facts').innerText.startsWith('Expires') \
+           && document.querySelector('.link-download .link-facts').innerText.includes('no password')",
+    )
+    .await;
+    wait_until(
+        page,
+        "document.querySelector('.link-password-copy') === null",
+    )
+    .await;
+    click(page, ".modal .modal-close").await;
+    log_out(page).await;
+
+    // A visitor adds a file to Sub and sees it there.
+    page.goto(format!("{link}?p=/Sub").as_str())
+        .await
+        .expect("the link opens");
+    wait_for_text(page, ".link-title .crumb.current", "Sub").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate("pick('.link-upload-button input', [new File(['hello'], 'visitor.txt')])")
+        .await
+        .expect("the file is picked");
+    wait_for_text(page, ".link-sent .upload-done", "Uploaded").await;
+    wait_for_text(page, "a.item-name", "visitor.txt").await;
+    screenshot(page, "link-upload-folder").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn upload_through_a_link() {
     let harness = Harness::start("upload_link").await;
     harness.log_in().await;

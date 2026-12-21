@@ -35,9 +35,13 @@ pub fn LinkPage() -> impl IntoView {
     let token = move || params.read().get("token").unwrap_or_default();
     let path = move || query.read().get("p").unwrap_or_else(|| "/".to_owned());
     let unlock = ServerAction::<UnlockLink>::new();
+    // Goes up when files were added through the link (D-060).
+    let added = RwSignal::new(0u32);
+    // What was sent from a folder of the link; kept across its reloads.
+    let sent = RwSignal::new(Vec::<Sent>::new());
     let shown = Resource::new(
-        move || (token(), path(), unlock.version().get()),
-        |(token, path, _)| open_link(token, path),
+        move || (token(), path(), unlock.version().get(), added.get()),
+        |(token, path, _, _)| open_link(token, path),
     );
     view! {
         <div class="link-page">
@@ -53,7 +57,7 @@ pub fn LinkPage() -> impl IntoView {
                         }
                         .into_any(),
                         Ok(LinkShown::File(file)) => view! { <LinkedFileView token=token() file/> }.into_any(),
-                        Ok(LinkShown::Folder(folder)) => view! { <LinkedFolderView token=token() folder/> }.into_any(),
+                        Ok(LinkShown::Folder(folder)) => view! { <LinkedFolderView token=token() folder added sent/> }.into_any(),
                         Ok(LinkShown::Upload { name, owner }) => view! { <LinkUploader token=token() name owner/> }.into_any(),
                         Ok(LinkShown::Locked) => view! {
                             <Title text="Password needed · Larder"/>
@@ -153,14 +157,34 @@ fn LinkedFileView(token: String, file: LinkedFile) -> impl IntoView {
 }
 
 #[component]
-fn LinkedFolderView(token: String, folder: LinkedFolder) -> impl IntoView {
+fn LinkedFolderView(
+    token: String,
+    folder: LinkedFolder,
+    added: RwSignal<u32>,
+    sent: RwSignal<Vec<Sent>>,
+) -> impl IntoView {
     let LinkedFolder {
         now,
         name,
         owner,
         path,
+        can_upload,
         mut entries,
     } = folder;
+    let uploader = can_upload.then(|| {
+        let (token, path) = (token.clone(), path.clone());
+        view! {
+            <label class="button link-upload-button">
+                "Upload"
+                <input type="file" multiple class="link-drop-input"
+                    on:change=move |event| {
+                        if let Some(files) = picked(&event) {
+                            send_files(token.clone(), path.clone(), files, sent, Some(added));
+                        }
+                    }/>
+            </label>
+        }
+    });
     entries.sort_by(|a, b| {
         b.is_folder
             .cmp(&a.is_folder)
@@ -212,9 +236,11 @@ fn LinkedFolderView(token: String, folder: LinkedFolder) -> impl IntoView {
                 <p class="muted">"Shared by " {owner}</p>
             </div>
             <div class="toolbar">
+                {uploader}
                 {(!is_empty).then(|| view! { <a class="button" href=zip download rel="external">"Download all"</a> })}
             </div>
         </div>
+        <SentList sent/>
         {if is_empty {
             view! {
                 <div class="empty-state">
@@ -256,26 +282,7 @@ fn LinkUploader(token: String, name: String, owner: String) -> impl IntoView {
     let token = StoredValue::new(token);
     let sent = RwSignal::new(Vec::<Sent>::new());
     let dragging = RwSignal::new(false);
-    // Files go one after another, in the order given.
-    let send = move |files: Vec<web_sys::File>| {
-        let first = sent.with_untracked(Vec::len);
-        sent.update(|list| {
-            list.extend(files.iter().map(|file| Sent {
-                name: file.name(),
-                result: None,
-            }));
-        });
-        leptos::task::spawn_local(async move {
-            for (offset, file) in files.into_iter().enumerate() {
-                let result = put_file(&token.get_value(), &file).await;
-                sent.update(|list| {
-                    if let Some(item) = list.get_mut(first + offset) {
-                        item.result = Some(result);
-                    }
-                });
-            }
-        });
-    };
+    let send = move |files| send_files(token.get_value(), "/".to_owned(), files, sent, None);
     view! {
         <Title text=format!("Upload to {name} · Larder")/>
         <div class="pane-title">
@@ -299,21 +306,21 @@ fn LinkUploader(token: String, name: String, owner: String) -> impl IntoView {
             }>
             <input type="file" multiple class="link-drop-input"
                 on:change=move |event| {
-                    use wasm_bindgen::JsCast;
-                    let Some(input) = event
-                        .target()
-                        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
-                    else {
-                        return;
-                    };
-                    if let Some(list) = input.files() {
-                        send(file_list(&list));
+                    if let Some(files) = picked(&event) {
+                        send(files);
                     }
-                    input.set_value("");
                 }/>
             <span class="button">"Choose files"</span>
             <span class="muted">" or drop them here"</span>
         </label>
+        <SentList sent/>
+    }
+}
+
+/// The files sent through the link, and how each went.
+#[component]
+fn SentList(sent: RwSignal<Vec<Sent>>) -> impl IntoView {
+    view! {
         <ul class="link-sent">
             <For each=move || sent.get().into_iter().enumerate() key=|(index, item)| (*index, item.result.clone()) let:((_, item))>
                 <li class="link-sent-item">
@@ -330,15 +337,58 @@ fn LinkUploader(token: String, name: String, owner: String) -> impl IntoView {
     }
 }
 
+/// The files picked in a file input, which is then emptied for the next.
+fn picked(event: &leptos::ev::Event) -> Option<Vec<web_sys::File>> {
+    use wasm_bindgen::JsCast;
+    let input = event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())?;
+    let files = input.files().map(|list| file_list(&list));
+    input.set_value("");
+    files
+}
+
+/// Sends `files` through the link into the folder `path` inside it, one
+/// after another in the order given, noting each in `sent`; then bumps
+/// `added`, if given, so the listing shows them.
+fn send_files(
+    token: String,
+    path: String,
+    files: Vec<web_sys::File>,
+    sent: RwSignal<Vec<Sent>>,
+    added: Option<RwSignal<u32>>,
+) {
+    let first = sent.with_untracked(Vec::len);
+    sent.update(|list| {
+        list.extend(files.iter().map(|file| Sent {
+            name: file.name(),
+            result: None,
+        }));
+    });
+    leptos::task::spawn_local(async move {
+        for (offset, file) in files.into_iter().enumerate() {
+            let result = put_file(&token, &path, &file).await;
+            sent.update(|list| {
+                if let Some(item) = list.get_mut(first + offset) {
+                    item.result = Some(result);
+                }
+            });
+        }
+        if let Some(added) = added {
+            added.update(|count| *count += 1);
+        }
+    });
+}
+
 fn file_list(list: &web_sys::FileList) -> Vec<web_sys::File> {
     (0..list.length())
         .filter_map(|index| list.get(index))
         .collect()
 }
 
-/// PUTs `file` through the upload link, streamed by the browser; the name
-/// it got, or a message.
-async fn put_file(token: &str, file: &web_sys::File) -> Result<String, String> {
+/// PUTs `file` through the link into the folder `path` inside it,
+/// streamed by the browser; the name it got, or a message.
+async fn put_file(token: &str, path: &str, file: &web_sys::File) -> Result<String, String> {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
@@ -347,7 +397,7 @@ async fn put_file(token: &str, file: &web_sys::File) -> Result<String, String> {
     init.set_method("PUT");
     init.set_body(file);
     let response = JsFuture::from(
-        window().fetch_with_str_and_init(&link_upload_href(token, &file.name()), &init),
+        window().fetch_with_str_and_init(&link_upload_href(token, path, &file.name()), &init),
     )
     .await
     .map_err(|_| failed())?

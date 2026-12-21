@@ -1483,3 +1483,24 @@ From the headless tour (phase 13):
   times; test servers now keep pools of 3 (the benchmark keeps 16). The
   usage query runs only for users with a quota.
 
+## D-060 Links: download and upload, changing, copying with the password (2026-12-21)
+- Download and upload: not a third kind of link but a setting of a
+  folder's download link, `allows_upload` (migration 0017; a check keeps it
+  off other links). Visitors browse and download as before and get an
+  Upload button in every folder of the link; files go into the folder
+  they are viewing (`PUT /links/{token}/upload?name=&path=`), and a taken
+  name gets a number, as with upload links (D-037). Upload links still
+  take files into their own folder only and show nothing.
+- Changing a link: its maker opens Edit in the link dialog: a new password
+  or none, an expiry counted from now or none, and for a folder's download
+  link whether it takes uploads. Empty fields keep what was. A new
+  password (or none) ends the unlocking of browsers that gave the old one,
+  as the unlock cookie is derived from the password's hash (D-038).
+  Allowing uploads checks the maker still has write access, as making the
+  link did.
+- Copying with the password: only the hash is stored, so right after a
+  link is made or given a new password the dialog offers "Copy link and
+  password" (the link, a newline, "Password: …") and says the password
+  can't be shown later.
+- Share Admin lists such links as "Download and upload".
+

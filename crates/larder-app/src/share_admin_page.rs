@@ -257,7 +257,7 @@ fn LinkRow(
                 }}
                 {link.has_password.then(|| view! { <span class="muted">" · password"</span> })}
             </td>
-            <td>{if upload { "Upload" } else { "Download" }}</td>
+            <td>{if upload { "Upload" } else if link.allows_upload { "Download and upload" } else { "Download" }}</td>
             <td>{expires}</td>
             <td class="muted link-used">{used}</td>
             <td class="actions-cell">

@@ -43,6 +43,8 @@ pub struct LinkRecord {
     pub node: NodeId,
     pub maker: UserId,
     pub kind: LinkKind,
+    /// A download link to a folder that takes uploads too (D-060).
+    pub allows_upload: bool,
     pub password_hash: Option<String>,
     /// Seconds since 1970.
     pub expires_at: Option<i64>,
@@ -61,9 +63,20 @@ pub struct NewLink<'a> {
     pub node: NodeId,
     pub maker: UserId,
     pub kind: LinkKind,
+    pub allows_upload: bool,
     pub password_hash: Option<&'a str>,
     /// Seconds since 1970.
     pub expires_at: Option<i64>,
+}
+
+/// What changes in a link; `None` keeps a setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinkChange<'a> {
+    /// The new password's hash, or `Some(None)` for no password.
+    pub password_hash: Option<Option<&'a str>>,
+    /// When it expires, in seconds since 1970, or `Some(None)` for never.
+    pub expires_at: Option<Option<i64>>,
+    pub allows_upload: Option<bool>,
 }
 
 macro_rules! link_record {
@@ -76,6 +89,7 @@ macro_rules! link_record {
             node: NodeId::new(row.node_id),
             maker: UserId::new(row.maker_id),
             kind: LinkKind::parse(&row.kind),
+            allows_upload: row.allows_upload,
             password_hash: row.password_hash,
             expires_at: row.expires_at,
             views: row.views,
@@ -90,9 +104,9 @@ impl Database {
     pub async fn create_link(&self, link: &NewLink<'_>) -> Result<LinkRecord, DatabaseError> {
         let row = sqlx::query!(
             r#"INSERT INTO share_links
-                   (token, library_id, scope_id, node_id, maker_id, kind, password_hash, expires_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, to_timestamp($8::bigint))
-               RETURNING token, library_id, scope_id, node_id, maker_id, kind, password_hash,
+                   (token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash, expires_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $9, $7, to_timestamp($8::bigint))
+               RETURNING token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash,
                          extract(epoch FROM expires_at)::bigint AS expires_at,
                          views, downloads,
                          extract(epoch FROM created_at)::bigint AS "created_at!""#,
@@ -104,6 +118,7 @@ impl Database {
             link.kind.as_str(),
             link.password_hash,
             link.expires_at,
+            link.allows_upload,
         )
         .fetch_one(self.pool())
         .await?;
@@ -113,7 +128,7 @@ impl Database {
     /// The link `token`, if there is one.
     pub async fn link(&self, token: &str) -> Result<Option<LinkRecord>, DatabaseError> {
         let row = sqlx::query!(
-            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, password_hash,
+            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash,
                       extract(epoch FROM expires_at)::bigint AS expires_at,
                       views, downloads,
                       extract(epoch FROM created_at)::bigint AS "created_at!"
@@ -134,7 +149,7 @@ impl Database {
         kind: LinkKind,
     ) -> Result<Option<LinkRecord>, DatabaseError> {
         let row = sqlx::query!(
-            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, password_hash,
+            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash,
                       extract(epoch FROM expires_at)::bigint AS expires_at,
                       views, downloads,
                       extract(epoch FROM created_at)::bigint AS "created_at!"
@@ -154,7 +169,7 @@ impl Database {
     /// All of `maker`'s links, newest first.
     pub async fn links_of_maker(&self, maker: UserId) -> Result<Vec<LinkRecord>, DatabaseError> {
         let rows = sqlx::query!(
-            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, password_hash,
+            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash,
                       extract(epoch FROM expires_at)::bigint AS expires_at,
                       views, downloads,
                       extract(epoch FROM created_at)::bigint AS "created_at!"
@@ -166,6 +181,38 @@ impl Database {
         .fetch_all(self.pool())
         .await?;
         Ok(rows.into_iter().map(|row| link_record!(row)).collect())
+    }
+
+    /// Changes `maker`'s link `token` (D-060): each `Some` replaces that
+    /// setting (`Some(None)` clears it). `None` if there is no such link.
+    pub async fn update_link(
+        &self,
+        maker: UserId,
+        token: &str,
+        change: &LinkChange<'_>,
+    ) -> Result<Option<LinkRecord>, DatabaseError> {
+        let row = sqlx::query!(
+            r#"UPDATE share_links SET
+                   password_hash = CASE WHEN $3 THEN $4 ELSE password_hash END,
+                   expires_at = CASE WHEN $5 THEN to_timestamp($6::bigint) ELSE expires_at END,
+                   allows_upload = coalesce($7, allows_upload)
+               WHERE token = $1 AND maker_id = $2
+               RETURNING token, library_id, scope_id, node_id, maker_id, kind, allows_upload,
+                         password_hash,
+                         extract(epoch FROM expires_at)::bigint AS expires_at,
+                         views, downloads,
+                         extract(epoch FROM created_at)::bigint AS "created_at!""#,
+            token,
+            maker.get(),
+            change.password_hash.is_some(),
+            change.password_hash.flatten(),
+            change.expires_at.is_some(),
+            change.expires_at.flatten(),
+            change.allows_upload,
+        )
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.map(|row| link_record!(row)))
     }
 
     /// Deletes `maker`'s link `token`; whether there was one.

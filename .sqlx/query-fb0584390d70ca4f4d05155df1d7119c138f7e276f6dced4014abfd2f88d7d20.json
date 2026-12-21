@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO share_links\n                   (token, library_id, scope_id, node_id, maker_id, kind, password_hash, expires_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, to_timestamp($8::bigint))\n               RETURNING token, library_id, scope_id, node_id, maker_id, kind, password_hash,\n                         extract(epoch FROM expires_at)::bigint AS expires_at,\n                         views, downloads,\n                         extract(epoch FROM created_at)::bigint AS \"created_at!\"",
+  "query": "SELECT token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash,\n                      extract(epoch FROM expires_at)::bigint AS expires_at,\n                      views, downloads,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\"\n               FROM share_links WHERE token = $1",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "allows_upload",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "allows_upload"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "password_hash",
         "type_info": "Text",
         "origin": {
@@ -81,13 +92,13 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "expires_at",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "views",
         "type_info": "Int8",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "downloads",
         "type_info": "Int8",
         "origin": {
@@ -109,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "created_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -117,17 +128,11 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Uuid",
-        "Uuid",
-        "Int8",
-        "Int8",
-        "Text",
-        "Text",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -141,5 +146,5 @@
       null
     ]
   },
-  "hash": "bffdd390a1fe2456e651878121d5a8dd6655b31c642cf1dd2a6be285f8b0c286"
+  "hash": "fb0584390d70ca4f4d05155df1d7119c138f7e276f6dced4014abfd2f88d7d20"
 }

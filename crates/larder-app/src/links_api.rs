@@ -12,6 +12,8 @@ pub struct LinkInfo {
     pub token: String,
     /// `"download"` or `"upload"`.
     pub kind: String,
+    /// A folder's download link that takes uploads too (D-060).
+    pub allows_upload: bool,
     pub has_password: bool,
     /// Seconds since 1970.
     pub expires_at: Option<i64>,
@@ -96,6 +98,8 @@ pub struct LinkedFolder {
     pub owner: String,
     /// This folder's path inside the link.
     pub path: String,
+    /// Visitors may add files here (D-060).
+    pub can_upload: bool,
     pub entries: Vec<LinkedEntry>,
 }
 
@@ -138,6 +142,7 @@ pub(crate) mod server {
         LinkInfo {
             token: link.token,
             kind: link.kind.as_str().to_owned(),
+            allows_upload: link.allows_upload,
             has_password: link.password_hash.is_some(),
             expires_at: link.expires_at,
             views: link.views,
@@ -171,9 +176,22 @@ pub async fn item_link(
     Ok(link.map(server::link_info))
 }
 
+/// `days` as typed: empty for none.
+#[cfg(feature = "ssr")]
+fn typed_days(days: &str) -> Result<Option<u32>, ServerFnError> {
+    match days.trim() {
+        "" => Ok(None),
+        days => days
+            .parse::<u32>()
+            .map(Some)
+            .map_err(|_| server::link_error(larder_service::LinkError::BadExpiry)),
+    }
+}
+
 /// Makes a link of `kind` (`"download"`, or `"upload"` for folders) to
 /// the item at `path`: `password` empty for none, `expire_days` empty for
-/// never.
+/// never; `allow_upload` (a checkbox, present when ticked) lets a folder's
+/// download link take uploads too (D-060).
 #[server(endpoint = "create_link")]
 pub async fn create_link(
     library_id: String,
@@ -181,19 +199,14 @@ pub async fn create_link(
     kind: String,
     password: String,
     expire_days: String,
+    #[server(default)] allow_upload: Option<String>,
 ) -> Result<LinkInfo, ServerFnError> {
     use crate::files_api::server as files;
     let (services, user) = crate::auth::signed_in()?;
-    let expire_days = match expire_days.trim() {
-        "" => None,
-        days => Some(
-            days.parse::<u32>()
-                .map_err(|_| server::link_error(larder_service::LinkError::BadExpiry))?,
-        ),
-    };
     let options = larder_service::LinkOptions {
         password: (!password.is_empty()).then_some(password),
-        expire_days,
+        expire_days: typed_days(&expire_days)?,
+        allow_upload: allow_upload.is_some(),
     };
     let (database, id, path) = (
         &services.database,
@@ -206,6 +219,42 @@ pub async fn create_link(
         larder_service::create_download_link(database, &user, id, &path, options).await
     }
     .map_err(server::link_error)?;
+    Ok(server::link_info(link))
+}
+
+/// Changes a link the signed-in user made (D-060): a typed `password`
+/// replaces the old one, `remove_password` takes it away; typed
+/// `expire_days` count from now, `never_expires` clears the expiry; with
+/// `upload_option` (the form showed the checkbox), `allow_upload` says
+/// whether the folder's download link takes uploads. Empty fields keep
+/// what was.
+#[server(endpoint = "edit_link")]
+pub async fn edit_link(
+    token: String,
+    password: String,
+    expire_days: String,
+    #[server(default)] remove_password: Option<String>,
+    #[server(default)] never_expires: Option<String>,
+    #[server(default)] upload_option: Option<String>,
+    #[server(default)] allow_upload: Option<String>,
+) -> Result<LinkInfo, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let edit = larder_service::LinkEdit {
+        password: if remove_password.is_some() {
+            Some(None)
+        } else {
+            (!password.is_empty()).then_some(Some(password))
+        },
+        expire_days: if never_expires.is_some() {
+            Some(None)
+        } else {
+            typed_days(&expire_days)?.map(Some)
+        },
+        allow_upload: upload_option.map(|_| allow_upload.is_some()),
+    };
+    let link = larder_service::edit_link(&services.database, &user, &token, edit)
+        .await
+        .map_err(server::link_error)?;
     Ok(server::link_info(link))
 }
 
@@ -286,6 +335,7 @@ pub async fn open_link(token: String, path: String) -> Result<LinkShown, ServerF
             .await
             .map_err(server::link_error)?;
     }
+    let can_upload = larder_service::takes_uploads(&link);
     match larder_service::list_folder(database, &link.maker, link.scope, &target).await {
         Ok(entries) => {
             return Ok(LinkShown::Folder(LinkedFolder {
@@ -293,6 +343,7 @@ pub async fn open_link(token: String, path: String) -> Result<LinkShown, ServerF
                 name: link.name,
                 owner,
                 path: inner.to_string(),
+                can_upload,
                 entries: entries
                     .into_iter()
                     .map(|entry| LinkedEntry {

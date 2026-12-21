@@ -814,6 +814,8 @@ async fn link_zip(
 struct LinkUploadQuery {
     /// The file's name (no folders).
     name: String,
+    /// The folder inside the link to add it to (D-060); its own by default.
+    path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -822,8 +824,9 @@ struct LinkUploaded {
     name: String,
 }
 
-/// `PUT /links/{token}/upload?name=`: streams one file into an upload
-/// link's folder (D-037); nothing there is ever replaced.
+/// `PUT /links/{token}/upload?name=[&path=]`: streams one file into an
+/// upload link's folder (D-037), or a folder of a download link that takes
+/// uploads (D-060); nothing there is ever replaced.
 async fn link_upload(
     State(state): State<AppState>,
     Path(token): Path<String>,
@@ -835,11 +838,19 @@ async fn link_upload(
         .name
         .parse()
         .map_err(|error| ApiError::from(FilesError::InvalidName(error)))?;
-    let link = unlocked_link(&state, &token, &headers, LinkKind::Upload).await?;
+    let inside = entry_path(query.path.as_deref().unwrap_or("/"))?;
+    let link = larder_service::open_link(&state.services.database, &token).await?;
+    if !larder_service::takes_uploads(&link) {
+        return Err(LinkError::NotFound.into());
+    }
+    if !larder_service::is_unlocked(&link, &headers) {
+        return Err(LinkError::PasswordNeeded.into());
+    }
     let name = larder_service::upload_through_link(
         &state.services.database,
         &state.services.chunks,
         &link,
+        &inside,
         &name,
         body.into_data_stream(),
     )

@@ -383,7 +383,7 @@ A warning when a user's space is nearly or fully used (user menu and upload
 panel), clear errors when an upload fails for space; library sizes in the
 libraries list; folder sizes and item counts in the details panel.
 
-### 13.5 Links
+### 13.5 Links (done, D-060)
 Links that allow both download and upload; editing a link's expiry and
 password after it is made; copy the link with its password.
 

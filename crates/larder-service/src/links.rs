@@ -74,6 +74,19 @@ pub struct LinkOptions {
     pub password: Option<String>,
     /// The link stops working after this many days.
     pub expire_days: Option<u32>,
+    /// A download link to a folder: visitors may add files too (D-060).
+    pub allow_upload: bool,
+}
+
+/// What to change in a link (D-060); `None` keeps a setting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkEdit {
+    /// A new password, or `Some(None)` for none.
+    pub password: Option<Option<String>>,
+    /// Days from now until it expires, or `Some(None)` for never.
+    pub expire_days: Option<Option<u32>>,
+    /// Whether a folder's download link takes uploads.
+    pub allow_upload: Option<bool>,
 }
 
 fn now() -> i64 {
@@ -137,7 +150,7 @@ async fn create_link(
         .resolve_path(scope.id(), scope.real(path)?.names())
         .await?
         .ok_or(FilesError::NotFound)?;
-    if kind == LinkKind::Upload && !entry.is_folder {
+    if (kind == LinkKind::Upload || options.allow_upload) && !entry.is_folder {
         return Err(FilesError::NotAFolder.into());
     }
     if database
@@ -147,24 +160,10 @@ async fn create_link(
     {
         return Err(LinkError::Exists);
     }
-    let expires_at = match options.expire_days {
-        None => None,
-        Some(days @ 1..=MAX_LINK_DAYS) => Some(now() + i64::from(days) * 86_400),
-        Some(_) => return Err(LinkError::BadExpiry),
-    };
+    let expires_at = expiry(options.expire_days)?;
     let password_hash = match options.password {
         None => None,
-        Some(password) => {
-            let length = password.chars().count();
-            if length < MIN_PASSWORD_LENGTH || password.len() > MAX_PASSWORD_LENGTH {
-                return Err(LinkError::BadPassword);
-            }
-            Some(
-                tokio::task::spawn_blocking(move || hash_password(&password))
-                    .await
-                    .map_err(|_| FilesError::Storage("hashing the password failed".to_owned()))?,
-            )
-        }
+        Some(password) => Some(link_password_hash(password).await?),
     };
     let token = new_token();
     Ok(database
@@ -175,10 +174,90 @@ async fn create_link(
             node: entry.node_id,
             maker: user.id,
             kind,
+            allows_upload: options.allow_upload && kind == LinkKind::Download,
             password_hash: password_hash.as_deref(),
             expires_at,
         })
         .await?)
+}
+
+/// When a link made now for `days` expires.
+fn expiry(days: Option<u32>) -> Result<Option<i64>, LinkError> {
+    match days {
+        None => Ok(None),
+        Some(days @ 1..=MAX_LINK_DAYS) => Ok(Some(now() + i64::from(days) * 86_400)),
+        Some(_) => Err(LinkError::BadExpiry),
+    }
+}
+
+/// The stored hash of a link's new `password`, if it is long enough.
+async fn link_password_hash(password: String) -> Result<String, LinkError> {
+    let length = password.chars().count();
+    if length < MIN_PASSWORD_LENGTH || password.len() > MAX_PASSWORD_LENGTH {
+        return Err(LinkError::BadPassword);
+    }
+    Ok(
+        tokio::task::spawn_blocking(move || hash_password(&password))
+            .await
+            .map_err(|_| FilesError::Storage("hashing the password failed".to_owned()))?,
+    )
+}
+
+/// Changes a link the user made (D-060). A new password (or none) ends
+/// the unlocking of browsers that gave the old one. Uploads can be
+/// allowed only on a folder's download link.
+pub async fn edit_link(
+    database: &Database,
+    user: &UserRecord,
+    token: &str,
+    edit: LinkEdit,
+) -> Result<LinkRecord, LinkError> {
+    if !is_token(token) {
+        return Err(LinkError::NotFound);
+    }
+    let link = database
+        .link(token)
+        .await?
+        .filter(|link| link.maker == user.id)
+        .ok_or(LinkError::NotFound)?;
+    if edit.allow_upload == Some(true) && !link.allows_upload {
+        if link.kind != LinkKind::Download {
+            return Err(LinkError::NotFound);
+        }
+        // Uploading needs write access, as making the link did.
+        scope(database, user, link.scope, Access::ReadWrite).await?;
+        let real = path_in(database, link.library, link.node).await?;
+        let entry = database
+            .resolve_path(link.library, real.names())
+            .await?
+            .ok_or(FilesError::NotFound)?;
+        if !entry.is_folder {
+            return Err(FilesError::NotAFolder.into());
+        }
+    }
+    let expires_at = match edit.expire_days {
+        None => None,
+        Some(days) => Some(expiry(days)?),
+    };
+    let password_hash = match edit.password {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(password)) => Some(Some(link_password_hash(password).await?)),
+    };
+    database
+        .update_link(
+            user.id,
+            token,
+            &larder_db::LinkChange {
+                password_hash: password_hash.as_ref().map(Option::as_deref),
+                expires_at,
+                allows_upload: edit
+                    .allow_upload
+                    .map(|allow| allow && link.kind == LinkKind::Download),
+            },
+        )
+        .await?
+        .ok_or(LinkError::NotFound)
 }
 
 /// The user's download link to the item at `path`, if they made one.
@@ -360,13 +439,21 @@ async fn link_place(
     }))
 }
 
-/// Uploads a file called `name` through an upload link into its folder,
-/// as the link's maker; a taken name gets a number, so nothing is ever
-/// replaced. Returns the name it got.
+/// Whether visitors may add files through the link: an upload link, or a
+/// folder's download link that allows it (D-060).
+pub fn takes_uploads(link: &OpenLink) -> bool {
+    link.is_folder && (link.link.kind == LinkKind::Upload || link.link.allows_upload)
+}
+
+/// Uploads a file called `name` through a link, as the link's maker, into
+/// the folder `inside` the linked folder (`/` for the folder itself; an
+/// upload link takes files there only); a taken name gets a number, so
+/// nothing is ever replaced. Returns the name it got.
 pub async fn upload_through_link<S, B, E>(
     database: &Database,
     writer: &crate::ChunkWriter,
     link: &OpenLink,
+    inside: &EntryPath,
     name: &larder_core::EntryName,
     body: S,
 ) -> Result<larder_core::EntryName, LinkError>
@@ -375,7 +462,7 @@ where
     B: AsRef<[u8]>,
     E: std::fmt::Display,
 {
-    if link.link.kind != LinkKind::Upload || !link.is_folder {
+    if !takes_uploads(link) || (link.link.kind == LinkKind::Upload && !inside.is_root()) {
         return Err(LinkError::NotFound);
     }
     let committed = crate::uploads::upload_stream_as(
@@ -383,7 +470,7 @@ where
         writer,
         &link.maker,
         link.scope,
-        &link.path.join(name.clone()),
+        &link.path.concat(inside).join(name.clone()),
         body,
         larder_db::SaveAs::NewFile,
     )

@@ -1781,6 +1781,7 @@ async fn download_links_open_as_their_maker(pool: PgPool) {
     let short = LinkOptions {
         password: Some("short".to_owned()),
         expire_days: None,
+        allow_upload: false,
     };
     assert_eq!(
         link_error(
@@ -1798,6 +1799,7 @@ async fn download_links_open_as_their_maker(pool: PgPool) {
     let forever = LinkOptions {
         password: None,
         expire_days: Some(0),
+        allow_upload: false,
     };
     assert_eq!(
         link_error(
@@ -1822,6 +1824,7 @@ async fn download_links_open_as_their_maker(pool: PgPool) {
         LinkOptions {
             password: Some("link password".to_owned()),
             expire_days: Some(7),
+            allow_upload: false,
         },
     )
     .await
@@ -2375,5 +2378,176 @@ async fn encrypted_trees_hold_only_name_hashes(pool: PgPool) {
         )
         .await,
         Err(larder_service::LinkError::Files(FilesError::Encrypted))
+    ));
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn links_are_changed_by_their_maker(pool: PgPool) {
+    use larder_service::LinkEdit;
+    use larder_service::LinkError;
+    use larder_service::LinkOptions;
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("the folder can be made");
+    larder_service::create_file(&database, &alice, id, &path("/a.txt"))
+        .await
+        .expect("the file can be made");
+    let file_link = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &path("/a.txt"),
+        LinkOptions {
+            password: Some("first password".to_owned()),
+            expire_days: Some(7),
+            allow_upload: false,
+        },
+    )
+    .await
+    .expect("the link can be made");
+    let edit = |token: String, who: UserRecord, edit: LinkEdit| {
+        let database = database.clone();
+        async move { larder_service::edit_link(&database, &who, &token, edit).await }
+    };
+    let error = |result: Result<larder_db::LinkRecord, LinkError>| match result {
+        Err(error) => format!("{error:?}"),
+        Ok(_) => "Ok".to_owned(),
+    };
+
+    // Only its maker changes it, and only to what is allowed.
+    let nothing = LinkEdit::default;
+    assert_eq!(
+        error(edit(file_link.token.clone(), bob.clone(), nothing()).await),
+        "NotFound"
+    );
+    assert_eq!(
+        error(edit("not a token".to_owned(), alice.clone(), nothing()).await),
+        "NotFound"
+    );
+    let uploads = LinkEdit {
+        allow_upload: Some(true),
+        ..nothing()
+    };
+    assert_eq!(
+        error(edit(file_link.token.clone(), alice.clone(), uploads.clone()).await),
+        "Files(NotAFolder)"
+    );
+    let short = LinkEdit {
+        password: Some(Some("short".to_owned())),
+        ..nothing()
+    };
+    assert_eq!(
+        error(edit(file_link.token.clone(), alice.clone(), short).await),
+        "BadPassword"
+    );
+    let zero = LinkEdit {
+        expire_days: Some(Some(0)),
+        ..nothing()
+    };
+    assert_eq!(
+        error(edit(file_link.token.clone(), alice.clone(), zero).await),
+        "BadExpiry"
+    );
+
+    // Nothing asked, nothing changes.
+    let same = edit(file_link.token.clone(), alice.clone(), nothing())
+        .await
+        .expect("changed");
+    assert_eq!(same, file_link);
+
+    // A new password and expiry; then neither.
+    let changed = edit(
+        file_link.token.clone(),
+        alice.clone(),
+        LinkEdit {
+            password: Some(Some("second password".to_owned())),
+            expire_days: Some(Some(30)),
+            allow_upload: None,
+        },
+    )
+    .await
+    .expect("changed");
+    assert!(changed.password_hash.is_some());
+    assert_ne!(changed.password_hash, file_link.password_hash);
+    let expires = changed.expires_at.expect("it expires");
+    let expected = file_link.expires_at.expect("it expired") + 23 * 86_400;
+    assert!(
+        (expected - 5..=expected + 5).contains(&expires),
+        "30 days from now"
+    );
+    let cleared = edit(
+        file_link.token.clone(),
+        alice.clone(),
+        LinkEdit {
+            password: Some(None),
+            expire_days: Some(None),
+            allow_upload: None,
+        },
+    )
+    .await
+    .expect("changed");
+    assert_eq!((cleared.password_hash, cleared.expires_at), (None, None));
+    assert_eq!(cleared.views, file_link.views);
+
+    // A folder's download link may take uploads; an upload link has no
+    // such setting.
+    let folder_link = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        LinkOptions {
+            allow_upload: true,
+            ..LinkOptions::default()
+        },
+    )
+    .await
+    .expect("the link can be made");
+    assert!(folder_link.allows_upload);
+    let closed = edit(
+        folder_link.token.clone(),
+        alice.clone(),
+        LinkEdit {
+            allow_upload: Some(false),
+            ..nothing()
+        },
+    )
+    .await
+    .expect("changed");
+    assert!(!closed.allows_upload);
+    let upload_link = larder_service::create_upload_link(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        LinkOptions::default(),
+    )
+    .await
+    .expect("the link can be made");
+    assert!(!upload_link.allows_upload);
+    assert_eq!(
+        error(edit(upload_link.token.clone(), alice.clone(), uploads).await),
+        "NotFound"
+    );
+    assert!(matches!(
+        larder_service::create_download_link(
+            &database,
+            &alice,
+            id,
+            &path("/a.txt"),
+            LinkOptions {
+                allow_upload: true,
+                ..LinkOptions::default()
+            },
+        )
+        .await,
+        Err(LinkError::Files(FilesError::NotAFolder))
     ));
 }

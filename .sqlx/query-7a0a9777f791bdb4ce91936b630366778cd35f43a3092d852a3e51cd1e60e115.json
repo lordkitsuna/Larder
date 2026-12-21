@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT token, library_id, scope_id, node_id, maker_id, kind, password_hash,\n                      extract(epoch FROM expires_at)::bigint AS expires_at,\n                      views, downloads,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\"\n               FROM share_links WHERE token = $1",
+  "query": "SELECT token, library_id, scope_id, node_id, maker_id, kind, allows_upload, password_hash,\n                      extract(epoch FROM expires_at)::bigint AS expires_at,\n                      views, downloads,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\"\n               FROM share_links\n               WHERE maker_id = $1 AND library_id = $2 AND node_id = $3 AND kind = $4\n               ORDER BY created_at DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "allows_upload",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "share_links",
+            "name": "allows_upload"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "password_hash",
         "type_info": "Text",
         "origin": {
@@ -81,13 +92,13 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "expires_at",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "views",
         "type_info": "Int8",
         "origin": {
@@ -98,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "downloads",
         "type_info": "Int8",
         "origin": {
@@ -109,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "created_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -117,10 +128,14 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
+        "Uuid",
+        "Int8",
         "Text"
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -134,5 +149,5 @@
       null
     ]
   },
-  "hash": "fd1db2b2fae57ed803598ef8fd83cd40782c51d1d679bbae41baf7d234787d85"
+  "hash": "7a0a9777f791bdb4ce91936b630366778cd35f43a3092d852a3e51cd1e60e115"
 }

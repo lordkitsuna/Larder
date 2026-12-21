@@ -53,7 +53,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   shares included (D-044); entries moved and copied with a decrypted folder
   picker (D-045); trash, history and snapshots with opened names (D-046).
 
-Decisions: docs/DECISIONS.md D-001 to D-059.
+Decisions: docs/DECISIONS.md D-001 to D-060.
 
 ## Next
-Phase 13 (UX improvements), step 13.5 links (PLAN.md "13.5").
+Phase 13 (UX improvements), step 13.6 history, icons and the file page (PLAN.md "13.6").

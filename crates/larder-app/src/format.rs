@@ -164,11 +164,16 @@ pub fn link_file_href(token: &str, path: &str, what: &str) -> String {
     href
 }
 
-/// Where a file called `name` is uploaded through the upload link `token`
+/// Where a file called `name` is uploaded through the link `token`: into
+/// the folder `path` inside it (D-060), or its own folder when `/`
 /// (D-037).
-pub fn link_upload_href(token: &str, name: &str) -> String {
+pub fn link_upload_href(token: &str, path: &str, name: &str) -> String {
     let mut href = format!("/api/v1/links/{token}/upload?name=");
     push_query_value(&mut href, name);
+    if path != "/" {
+        href.push_str("&path=");
+        push_query_value(&mut href, path);
+    }
     href
 }
 

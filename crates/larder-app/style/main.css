@@ -1881,3 +1881,33 @@ tr.selected .star,
   color: #7a4100;
 }
 
+
+/* Link settings and uploads into a link's folders (D-060). */
+.check-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 12px;
+  cursor: pointer;
+}
+
+.link-edit {
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--side-bg);
+}
+
+.link-password-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.link-upload-button {
+  position: relative;
+  cursor: pointer;
+}

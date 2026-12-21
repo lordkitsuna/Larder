@@ -357,6 +357,7 @@ async fn admins_manage_libraries(pool: PgPool) {
         larder_service::LinkOptions {
             password: None,
             expire_days: None,
+            allow_upload: false,
         },
     )
     .await

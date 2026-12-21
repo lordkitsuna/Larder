@@ -49,6 +49,7 @@ pub use history::VersionRecord;
 pub use libraries::LibraryError;
 pub use libraries::LibraryKeyRecord;
 pub use libraries::LibraryRecord;
+pub use links::LinkChange;
 pub use links::LinkKind;
 pub use links::LinkRecord;
 pub use links::NewLink;

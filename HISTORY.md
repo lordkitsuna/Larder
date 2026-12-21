@@ -848,3 +848,8 @@ Warnings when space is nearly or fully used, in the user menu and the
 upload panel; 507 for out-of-space uploads with advice; library sizes in
 My Libraries and folder sizes and counts in the details panel (D-059).
 
+## 13.5 Links (2026-12-21)
+Folder download links that take uploads into any of their folders;
+changing a link's password, expiry and uploads after it is made; copying
+a new link together with its password (D-060).
+
