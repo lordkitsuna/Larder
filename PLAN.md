@@ -246,12 +246,13 @@ opens behind an unlock dialog (with "Remember this device"); the owner can
 change the password (the library key is re-wrapped, nothing re-encrypted).
 The server refuses its plaintext operations for encrypted libraries.
 
-### 10.2 Encrypted names and the tree
-Entries of encrypted libraries store the sealed name and its keyed hash;
-uniqueness and lookups use the hash. The browser decrypts and sorts
-listings, and addresses entries by name hashes, so plaintext names never
-reach the server (nor its logs through URLs). Create, rename, move, delete,
-trash and history work on hashes.
+### 10.2 Encrypted names and the tree (done, D-040)
+Entries of encrypted libraries are named by keyed name hashes, with a
+dictionary of sealed names; uniqueness and lookups use the hash. The
+browser decrypts, checks and sorts listings, and addresses entries by name
+hashes, so plaintext names never reach the server (nor its logs through
+URLs). Create, rename and delete in the browser; moves, trash and history
+work on hashes on the server (their dialogs and pages come in 10.5).
 
 ### 10.3 Encrypted upload
 The upload worker seals chunks in WASM with keyed-BLAKE3 ids (dedup only
@@ -266,8 +267,9 @@ downloads are zipped in WASM and streamed the same way.
 
 ### 10.5 Sharing and the rest
 Shares of encrypted libraries (recipients unlock with the password),
-"Share link" hidden, folder shares inside encrypted libraries, history and
-snapshots, and end-to-end tests across it all.
+"Share link" hidden, folder shares inside encrypted libraries, move and
+copy with a decrypted folder picker, trash, history and snapshots with
+decrypted names, and end-to-end tests across it all.
 
 ## Phase 11: Admin and quotas
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;

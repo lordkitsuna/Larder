@@ -564,20 +564,35 @@ pub(crate) async fn free_name(
         parent.get(),
         stem,
     )
-    .fetch_all(connection)
+    .fetch_all(&mut *connection)
     .await?
     .into_iter()
     .collect();
     if !taken.contains(wanted.as_str()) {
         return Ok(wanted.clone());
     }
-    if on_conflict == OnConflict::Fail {
+    // Numbering an encrypted library's name hash would store a name that
+    // is neither a hash nor readable (D-040): the browser picks names there.
+    if on_conflict == OnConflict::Fail || library_is_encrypted(connection, library_id).await? {
         return Err(TreeError::NameTaken);
     }
     (1..=u32::MAX)
         .map(|n| wanted.numbered(n, is_folder))
         .find(|candidate| !taken.contains(candidate.as_str()))
         .ok_or(TreeError::NameTaken)
+}
+
+async fn library_is_encrypted(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+) -> Result<bool, DatabaseError> {
+    let encrypted = sqlx::query_scalar!(
+        "SELECT encrypted FROM libraries WHERE id = $1",
+        library_id.get(),
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(encrypted.unwrap_or(false))
 }
 
 /// The ids without repeats, in their first order.

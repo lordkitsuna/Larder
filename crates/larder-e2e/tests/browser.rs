@@ -1938,6 +1938,11 @@ async fn encrypted_libraries_unlock_in_the_browser() {
 
     // Alice makes an encrypted library; it opens unlocked in this tab.
     click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
     type_into(page, ".modal input[name=name]", "Vault").await;
     click(page, ".modal .check input").await;
     wait_until(
@@ -1969,12 +1974,66 @@ async fn encrypted_libraries_unlock_in_the_browser() {
         "a lock marks it"
     );
     click_text(page, "a.item-name", "Vault").await;
-    wait_for_text(
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
+
+    // Folders with encrypted names: made, renamed, opened, deleted.
+    click_text(page, ".encrypted-bar button", "+ New Folder").await;
+    wait_until(
         page,
-        ".empty-state p",
-        "This library is unlocked in this browser.",
+        "document.querySelector('.modal input[name=name]') !== null",
     )
     .await;
+    type_into(page, ".modal input[name=name]", "Plans").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Plans").await;
+    page.evaluate("document.querySelector('.sealed-table .row-action').click()")
+        .await
+        .expect("rename opens");
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    page.evaluate("document.querySelector('.modal input[name=name]').value = ''")
+        .await
+        .expect("cleared");
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Plans 2026").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Plans 2026").await;
+    click_text(page, ".sealed-table a.item-name", "Plans 2026").await;
+    wait_for_text(page, ".breadcrumbs .crumb.current", "Plans 2026").await;
+    let search: String = page
+        .evaluate("decodeURIComponent(location.search)")
+        .await
+        .expect("read")
+        .into_value()
+        .expect("a string");
+    assert!(
+        !search.contains("Plans") && search.len() > 64,
+        "only the name hash travels: {search}"
+    );
+    click_text(page, ".encrypted-bar button", "+ New Folder").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Drafts").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Drafts").await;
+    screenshot(page, "encrypted-folder").await;
+    click_text(page, ".breadcrumbs a.crumb", "Vault").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Plans 2026").await;
+    page.evaluate("[...document.querySelectorAll('.sealed-table .row-action')].find(b => b.textContent === 'Delete').click()")
+        .await
+        .expect("delete opens");
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
 
     // Locked again: a wrong password, then the right one, remembered.
     click_text(page, ".pane-title .toolbar button", "Lock").await;
@@ -1993,12 +2052,7 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     type_into(page, ".unlock-form input[type=password]", "vault password").await;
     click(page, ".unlock-form .check input").await;
     click(page, ".unlock-form button[type=submit]").await;
-    wait_for_text(
-        page,
-        ".empty-state p",
-        "This library is unlocked in this browser.",
-    )
-    .await;
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
     let remembered: bool = page
         .evaluate("Object.keys(localStorage).some(name => name.startsWith('larder-library-key-'))")
         .await
@@ -2058,12 +2112,7 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     )
     .await;
     click(page, ".unlock-form button[type=submit]").await;
-    wait_for_text(
-        page,
-        ".empty-state p",
-        "This library is unlocked in this browser.",
-    )
-    .await;
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
     harness.finish().await;
 }
 

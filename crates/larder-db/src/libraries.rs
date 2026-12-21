@@ -207,6 +207,47 @@ impl Database {
         Ok(result.rows_affected() > 0)
     }
 
+    /// Stores sealed names of an encrypted library by name hash; a hash
+    /// already known keeps its sealed name (D-040).
+    pub async fn add_sealed_names(
+        &self,
+        id: LibraryId,
+        names: &[(String, Vec<u8>)],
+    ) -> Result<(), DatabaseError> {
+        let (hashes, sealed): (Vec<String>, Vec<Vec<u8>>) = names.iter().cloned().unzip();
+        sqlx::query!(
+            "INSERT INTO sealed_names (library_id, name_hash, sealed)
+             SELECT $1, hash, sealed FROM UNNEST($2::text[], $3::bytea[]) AS n (hash, sealed)
+             ON CONFLICT DO NOTHING",
+            id.get(),
+            &hashes,
+            &sealed,
+        )
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
+    /// The sealed names of the name hashes given, as far as known.
+    pub async fn sealed_names(
+        &self,
+        id: LibraryId,
+        hashes: &[String],
+    ) -> Result<Vec<(String, Vec<u8>)>, DatabaseError> {
+        let rows = sqlx::query!(
+            "SELECT name_hash, sealed FROM sealed_names
+             WHERE library_id = $1 AND name_hash = ANY($2)",
+            id.get(),
+            hashes,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.name_hash, row.sealed))
+            .collect())
+    }
+
     /// A live library by id.
     pub async fn library(&self, id: LibraryId) -> Result<Option<LibraryRecord>, DatabaseError> {
         let row = sqlx::query!(

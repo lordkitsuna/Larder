@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sealed_names (library_id, name_hash, sealed)\n             SELECT $1, hash, sealed FROM UNNEST($2::text[], $3::bytea[]) AS n (hash, sealed)\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d6935ac1b2ce883c10534ae72f94467ef1834955aad665ac0230790a16f8c0b"
+}

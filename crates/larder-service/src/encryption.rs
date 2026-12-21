@@ -3,6 +3,7 @@
 //! the key's fingerprint) and hands it to readers; the browser does the rest.
 
 use larder_core::Access;
+use larder_core::EntryName;
 use larder_core::LibraryId;
 use larder_db::Database;
 use larder_db::LibraryKeyRecord;
@@ -67,6 +68,50 @@ pub async fn change_library_password(
     } else {
         Err(FilesError::BadLibraryKey)
     }
+}
+
+/// Most names in one request.
+const MAX_NAMES: usize = 10_000;
+/// Sizes of a sealed name: nonce, one to sixteen 16-byte blocks, tag.
+const SEALED_NAME: std::ops::RangeInclusive<usize> = 56..=296;
+
+/// Stores the sealed names of name hashes in an encrypted library the user
+/// can write to (D-040); hashes already known keep theirs.
+pub async fn add_sealed_names(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    names: Vec<(String, Vec<u8>)>,
+) -> Result<(), FilesError> {
+    let scope = scope(database, user, id, Access::ReadWrite).await?;
+    if !scope.library.encrypted {
+        return Err(FilesError::NotFound);
+    }
+    let valid = names.len() <= MAX_NAMES
+        && names.iter().all(|(hash, sealed)| {
+            hash.parse::<EntryName>()
+                .is_ok_and(|name| name.is_name_hash())
+                && SEALED_NAME.contains(&sealed.len())
+        });
+    if !valid {
+        return Err(FilesError::BadLibraryKey);
+    }
+    Ok(database.add_sealed_names(scope.id(), &names).await?)
+}
+
+/// The sealed names of the name hashes given, in an encrypted library the
+/// user can read.
+pub async fn sealed_names(
+    database: &Database,
+    user: &UserRecord,
+    id: LibraryId,
+    hashes: Vec<String>,
+) -> Result<Vec<(String, Vec<u8>)>, FilesError> {
+    let scope = scope(database, user, id, Access::Read).await?;
+    if !scope.library.encrypted || hashes.len() > MAX_NAMES {
+        return Err(FilesError::NotFound);
+    }
+    Ok(database.sealed_names(scope.id(), &hashes).await?)
 }
 
 fn check(key: &LibraryKeyRecord) -> Result<(), FilesError> {

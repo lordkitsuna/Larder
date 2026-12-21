@@ -32,6 +32,16 @@ impl EntryName {
         &self.0
     }
 
+    /// Whether this is the keyed hash of a name (64 lowercase hex digits),
+    /// as entries of encrypted libraries are named on the server (D-040).
+    pub fn is_name_hash(&self) -> bool {
+        self.0.len() == 64
+            && self
+                .0
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+
     /// The `n`th name to try when this one is taken: "report (1).pdf". The
     /// number goes before the last extension of a file, at the end of a
     /// folder's name and of names that only start with a dot. The stem is
@@ -77,6 +87,23 @@ impl fmt::Display for EntryName {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn name_hashes_are_64_lowercase_hex_digits() {
+        let hash = "0123456789abcdef".repeat(4);
+        assert!(hash.parse::<EntryName>().expect("valid").is_name_hash());
+        for not_hash in [
+            "0123456789ABCDEF".repeat(4),
+            "0123456789abcdef".repeat(4)[1..].to_owned(),
+            format!("{}g", "0".repeat(63)),
+            "notes.txt".to_owned(),
+        ] {
+            assert!(
+                !not_hash.parse::<EntryName>().expect("valid").is_name_hash(),
+                "{not_hash}"
+            );
+        }
+    }
 
     #[test]
     fn numbered_names() {

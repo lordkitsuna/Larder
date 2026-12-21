@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name_hash, sealed FROM sealed_names\n             WHERE library_id = $1 AND name_hash = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sealed_names",
+            "name": "name_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "sealed_names",
+            "name": "sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5ac098226205839508eded0e640873fba9b97942ad9194fb2832d9c0995fa6a5"
+}

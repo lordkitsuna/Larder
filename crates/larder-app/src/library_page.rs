@@ -81,11 +81,21 @@ pub fn LibraryPage() -> impl IntoView {
     let delete_many = ServerAction::<DeleteEntries>::new();
     let create_file = ServerAction::<CreateFile>::new();
     let uploads = expect_context::<Uploads>();
+    // The id of the library shown, once known to be encrypted: its view
+    // follows the path itself, so this listing mustn't reload (and rebuild
+    // that view, open dialogs and all) on every folder change (D-040).
+    let encrypted_library = RwSignal::new(None::<String>);
     let listing = Resource::new(
         move || {
+            let id = library_id();
+            let path = if encrypted_library.get().as_ref() == Some(&id) {
+                "/".to_owned()
+            } else {
+                path()
+            };
             (
-                library_id(),
-                path(),
+                id,
+                path,
                 [
                     create.version().get(),
                     delete.version().get(),
@@ -99,6 +109,15 @@ pub fn LibraryPage() -> impl IntoView {
         },
         |(id, path, ..)| list_folder(id, path),
     );
+    Effect::new(move |_| {
+        listing.with(|result| {
+            if let Some(Ok(folder)) = result
+                && folder.library.encrypted
+            {
+                encrypted_library.set(Some(folder.library.id.clone()));
+            }
+        });
+    });
     // Drags over the page that carry files; a counter because entering a child
     // element leaves its parent.
     let drag_depth = RwSignal::new(0_i32);

@@ -154,6 +154,9 @@ pub(crate) async fn commit_file_as(
 ) -> Result<CommittedFile, FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
     let scope = writable(database, user, library_id).await?;
+    // Encrypted uploads seal their chunks in the browser (step 10.3).
+    scope.plain()?;
+    scope.real(path)?;
     let (library_id, parent_path) = (scope.id(), scope.real(&parent_path)?);
     let parent = database
         .resolve_path(library_id, parent_path.names())

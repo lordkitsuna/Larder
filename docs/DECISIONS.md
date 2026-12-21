@@ -1021,3 +1021,31 @@ Refines D-007 for phase 10.
   encrypted routes of steps 10.2 to 10.4 replace them; the listing is empty
   and the page shows the lock or unlocked state.
 
+## D-040 Encrypted names: hash-named entries and a sealed-name dictionary (2026-12-20)
+Refines D-007's two columns per entry.
+- An encrypted library's entries are named by the hex keyed hash of their
+  name (64 lowercase hex digits, a valid `EntryName`). Every existing tree
+  operation (lookups, uniqueness, move, delete, trash, history, snapshots)
+  works on those names unchanged; paths in URLs and requests carry hashes
+  only, so plaintext names never reach the server or its logs.
+- `sealed_names (library, name_hash, sealed)` holds one sealed copy of each
+  name ever used in the library. Equal names have equal hashes, so one
+  copy serves live entries, trash and history, and no tree code had to
+  carry a second column. The first sealing of a hash stays; later ones are
+  ignored.
+- The browser opens each sealed name and recomputes its hash: a name that
+  doesn't match (damaged, or swapped by the server) shows as "(unreadable
+  name)". Name rules are checked in the browser.
+- The server enforces the form: `Scope::real` refuses any non-hash name in
+  an encrypted library (new folders, renames, upload targets included),
+  and `free_name` never numbers a name there (a taken name fails instead of
+  becoming "hash (1)").
+- Change descriptions name entries by hash; the browser can show them
+  decrypted (step 10.5). Contents stay closed (`Scope::plain`: downloads,
+  zips, previews, thumbnails, links, plaintext uploads).
+- Small leaks accepted: the number of distinct names ever used, the tree's
+  shape, sizes and times (as D-007 says).
+- In the app, `LibraryPage`'s listing stops following the path once a
+  library is known to be encrypted; the encrypted view loads its folders
+  itself (otherwise every folder change rebuilt it, closing dialogs).
+

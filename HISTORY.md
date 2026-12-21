@@ -605,3 +605,27 @@ Tests:
   opens it. The thumbnail test's waits now return `false` rather than
   `null` before the image exists (they failed once under load).
 
+## 10.2 Encrypted names and the tree (2026-12-20)
+`EntryName::is_name_hash`; migration 0013 (`sealed_names`);
+`Database::add_sealed_names`/`sealed_names`; `free_name` refuses to number
+in encrypted libraries. The service: `Scope::real` takes hash-only paths
+in encrypted libraries, `Scope::plain` guards contents (downloads, zips,
+thumbnails, links, uploads until 10.3), `create_folder`, `rename_path` and
+upload commits check the new name, `add_sealed_names`/`sealed_names`. The
+app: `sealed_folder`, `create_sealed_folder`, `rename_sealed` server fns;
+`seal_new_name`, `open_names` (checks each name against its hash);
+`EncryptedFolder` with decrypted breadcrumbs, New Folder, Rename, Delete;
+`LibraryPage` no longer reloads its listing on folder changes inside an
+encrypted library.
+
+Tests:
+- core: name hashes are 64 lowercase hex digits;
+- service (DB): hash-named folders and sealed names (unknown hashes left
+  out, the first sealing stays), moves on hashes, a taken name refused
+  rather than numbered, plaintext renames, bad sealed names, plain
+  libraries and links refused; the 10.1 test now expects plaintext paths
+  refused and the root to list;
+- e2e: the encrypted-library test makes, renames, opens and deletes
+  folders (only hashes in the URL, names decrypted in the breadcrumbs),
+  and waits for dialog fields before typing.
+

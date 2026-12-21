@@ -131,6 +131,8 @@ async fn create_link(
     kind: LinkKind,
 ) -> Result<LinkRecord, LinkError> {
     let scope = scope(database, user, id, Access::ReadWrite).await?;
+    // The server can't serve what it can't read (D-039).
+    scope.plain()?;
     let entry = database
         .resolve_path(scope.id(), scope.real(path)?.names())
         .await?

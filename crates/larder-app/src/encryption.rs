@@ -47,6 +47,21 @@ mod server {
         })
     }
 
+    /// Stores the sealed name of `hash` before an entry takes the name.
+    pub async fn keep_name(
+        services: &larder_service::Services,
+        user: &larder_service::UserRecord,
+        id: larder_core::LibraryId,
+        hash: String,
+        sealed: &str,
+    ) -> Result<(), ServerFnError> {
+        let sealed =
+            super::from_hex(sealed).ok_or_else(|| ServerFnError::new("The name is not valid."))?;
+        larder_service::add_sealed_names(&services.database, user, id, vec![(hash, sealed)])
+            .await
+            .map_err(crate::files_api::server::files_error)
+    }
+
     pub fn info(record: larder_service::LibraryKeyRecord) -> LibraryKeyInfo {
         LibraryKeyInfo {
             salt: super::to_hex(&record.salt),
@@ -103,6 +118,116 @@ pub async fn change_library_password(
         &user,
         files::library_id(&library_id)?,
         server::record(key)?,
+    )
+    .await
+    .map_err(files::files_error)
+}
+
+/// An entry of an encrypted folder: named by its name hash (D-040).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedEntry {
+    pub hash: String,
+    pub is_folder: bool,
+    pub size: Option<i64>,
+    /// Seconds since 1970.
+    pub changed_at: i64,
+}
+
+/// An encrypted folder as the server sees it, with the sealed names of its
+/// entries and of the folders on its path (hash, sealed name in hex).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedListing {
+    pub now: i64,
+    pub library: crate::files_api::LibraryInfo,
+    pub path: String,
+    pub entries: Vec<SealedEntry>,
+    pub names: Vec<(String, String)>,
+}
+
+/// The folder at `path` (of name hashes) in an encrypted library.
+#[server(endpoint = "sealed_folder")]
+pub async fn sealed_folder(
+    library_id: String,
+    path: String,
+) -> Result<SealedListing, ServerFnError> {
+    use crate::files_api::server as files;
+    let (services, user) = crate::auth::signed_in()?;
+    let id = files::library_id(&library_id)?;
+    let path = files::entry_path(&path)?;
+    let scope = larder_service::library_access(&services.database, &user, id)
+        .await
+        .map_err(files::files_error)?;
+    let entries = larder_service::list_folder(&services.database, &user, id, &path)
+        .await
+        .map_err(files::files_error)?;
+    let hashes = entries
+        .iter()
+        .map(|entry| entry.name.to_string())
+        .chain(path.names().iter().map(ToString::to_string))
+        .collect();
+    let names = larder_service::sealed_names(&services.database, &user, id, hashes)
+        .await
+        .map_err(files::files_error)?;
+    Ok(SealedListing {
+        now: files::now(),
+        library: files::scope_info(id, &scope),
+        path: path.to_string(),
+        entries: entries
+            .into_iter()
+            .map(|entry| SealedEntry {
+                hash: entry.name,
+                is_folder: entry.is_folder,
+                size: entry.size,
+                changed_at: entry.changed_at,
+            })
+            .collect(),
+        names: names
+            .into_iter()
+            .map(|(hash, sealed)| (hash, to_hex(&sealed)))
+            .collect(),
+    })
+}
+
+/// Makes a folder named by `hash` in the folder `parent`, keeping its
+/// sealed name.
+#[server(endpoint = "create_sealed_folder")]
+pub async fn create_sealed_folder(
+    library_id: String,
+    parent: String,
+    hash: String,
+    sealed: String,
+) -> Result<(), ServerFnError> {
+    use crate::files_api::server as files;
+    let (services, user) = crate::auth::signed_in()?;
+    let id = files::library_id(&library_id)?;
+    let path = files::entry_path(&crate::format::join_path(&parent, &hash))?;
+    server::keep_name(&services, &user, id, hash, &sealed).await?;
+    larder_service::create_folder(&services.database, &user, id, &path)
+        .await
+        .map_err(files::files_error)
+}
+
+/// Renames the entry at `path` to the name `hash`, keeping its sealed name.
+#[server(endpoint = "rename_sealed")]
+pub async fn rename_sealed(
+    library_id: String,
+    path: String,
+    hash: String,
+    sealed: String,
+) -> Result<(), ServerFnError> {
+    use crate::files_api::server as files;
+    let (services, user) = crate::auth::signed_in()?;
+    let id = files::library_id(&library_id)?;
+    let name: larder_core::EntryName = hash
+        .parse()
+        .map_err(|_| ServerFnError::new("The name is not valid."))?;
+    server::keep_name(&services, &user, id, hash, &sealed).await?;
+    larder_service::rename_path(
+        &services.database,
+        &user,
+        id,
+        &files::entry_path(&path)?,
+        &name,
     )
     .await
     .map_err(files::files_error)
@@ -235,6 +360,35 @@ pub fn forget_key(id: &str) {
     for storage in storages() {
         let _ = storage.remove_item(&format!("{STORAGE_PREFIX}{id}"));
     }
+}
+
+/// The subkeys of library `id`, if it is unlocked here.
+pub fn library_keys(id: &str) -> Option<larder_crypto::LibraryKeys> {
+    stored_key(id).map(|key| larder_crypto::LibraryKeys::new(&key))
+}
+
+/// The name hash (hex) and sealed name (hex) of a new name.
+pub fn seal_new_name(keys: &larder_crypto::LibraryKeys, name: &str) -> (String, String) {
+    (
+        to_hex(&keys.name_hash(name)),
+        to_hex(&keys.seal_name(name, &random::<{ larder_crypto::NONCE_LEN }>())),
+    )
+}
+
+/// The names behind name hashes, from their sealed forms; a name that
+/// doesn't open or doesn't match its hash (damaged, or swapped by the
+/// server) is left out.
+pub fn open_names(
+    keys: &larder_crypto::LibraryKeys,
+    names: &[(String, String)],
+) -> std::collections::HashMap<String, String> {
+    names
+        .iter()
+        .filter_map(|(hash, sealed)| {
+            let name = keys.open_name(&from_hex(sealed)?).ok()?;
+            (to_hex(&keys.name_hash(&name)) == *hash).then(|| (hash.clone(), name))
+        })
+        .collect()
 }
 
 /// Locks every library again in this browser: on logging out.

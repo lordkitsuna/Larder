@@ -2075,9 +2075,16 @@ async fn encrypted_libraries_keep_only_wrapped_keys(pool: PgPool) {
         Err(FilesError::Encrypted)
     ));
     assert!(matches!(
-        larder_service::list_folder(&database, &alice, library.id, &path("/")).await,
+        larder_service::list_folder(&database, &alice, library.id, &path("/Docs")).await,
         Err(FilesError::Encrypted)
     ));
+    assert!(
+        larder_service::list_folder(&database, &alice, library.id, &path("/"))
+            .await
+            .expect("the root lists")
+            .is_empty(),
+        "nothing in it yet"
+    );
     assert!(matches!(
         larder_service::library_key(&database, &bob, library.id).await,
         Err(FilesError::LibraryNotFound)
@@ -2113,4 +2120,155 @@ async fn encrypted_libraries_keep_only_wrapped_keys(pool: PgPool) {
         larder_crypto::unwrap_key(&kek, &stored.wrapped_key).expect("the new password opens it"),
         key
     );
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn encrypted_trees_hold_only_name_hashes(pool: PgPool) {
+    use larder_service::FilesError;
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let key = larder_crypto::Key::from_bytes([9; 32]);
+    let keys = larder_crypto::LibraryKeys::new(&key);
+    let id =
+        larder_service::create_encrypted_library(&database, &alice, "Vault", key_record(&key, 1))
+            .await
+            .expect("created")
+            .id;
+    let hash = |name: &str| {
+        keys.name_hash(name)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let (docs, old, notes) = (hash("Docs"), hash("Old"), hash("notes.txt"));
+
+    // Folders named by hashes, their sealed names kept beside.
+    for folder in [&docs, &old] {
+        larder_service::create_folder(&database, &alice, id, &path(&format!("/{folder}")))
+            .await
+            .expect("a hash-named folder");
+    }
+    larder_service::add_sealed_names(
+        &database,
+        &alice,
+        id,
+        vec![
+            (docs.clone(), keys.seal_name("Docs", &[1; 24])),
+            (old.clone(), keys.seal_name("Old", &[2; 24])),
+        ],
+    )
+    .await
+    .expect("stored");
+    // A second sealing of a known name changes nothing.
+    larder_service::add_sealed_names(
+        &database,
+        &alice,
+        id,
+        vec![(docs.clone(), keys.seal_name("Docs", &[3; 24]))],
+    )
+    .await
+    .expect("ignored");
+    let mut found = larder_service::sealed_names(
+        &database,
+        &alice,
+        id,
+        vec![docs.clone(), old.clone(), notes.clone()],
+    )
+    .await
+    .expect("read");
+    found.sort();
+    let mut opened: Vec<String> = found
+        .iter()
+        .map(|(_, sealed)| keys.open_name(sealed).expect("opens"))
+        .collect();
+    opened.sort();
+    assert_eq!(opened, ["Docs", "Old"], "unknown hashes are left out");
+    assert!(
+        found
+            .iter()
+            .any(|(hash, sealed)| *hash == docs && *sealed == keys.seal_name("Docs", &[1; 24])),
+        "the first sealing stays"
+    );
+
+    // Moves work on hashes; a taken name is refused, never numbered.
+    larder_service::move_path(
+        &database,
+        &alice,
+        id,
+        &path(&format!("/{old}")),
+        &path(&format!("/{docs}")),
+    )
+    .await
+    .expect("moved");
+    larder_service::create_folder(&database, &alice, id, &path(&format!("/{old}")))
+        .await
+        .expect("made again");
+    assert!(
+        matches!(
+            larder_service::copy_path(
+                &database,
+                &alice,
+                id,
+                &path(&format!("/{old}")),
+                &path(&format!("/{docs}")),
+            )
+            .await,
+            Err(FilesError::NameTaken)
+        ),
+        "no \"hash (1)\" names"
+    );
+    let listed = larder_service::list_folder(&database, &alice, id, &path(&format!("/{docs}")))
+        .await
+        .expect("listed");
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        [old.as_str()]
+    );
+
+    assert!(
+        matches!(
+            larder_service::rename_path(
+                &database,
+                &alice,
+                id,
+                &path(&format!("/{docs}")),
+                &"Docs".parse().expect("valid"),
+            )
+            .await,
+            Err(FilesError::Encrypted)
+        ),
+        "no plaintext names, renamed either"
+    );
+
+    // Bad sealed names, plain libraries and reading contents are refused.
+    for bad in [
+        vec![("Docs".to_owned(), keys.seal_name("Docs", &[1; 24]))],
+        vec![(docs.clone(), vec![0; 10])],
+    ] {
+        assert!(matches!(
+            larder_service::add_sealed_names(&database, &alice, id, bad).await,
+            Err(FilesError::BadLibraryKey)
+        ));
+    }
+    let plain = larder_service::create_library(&database, &alice, "Plain")
+        .await
+        .expect("created");
+    assert!(matches!(
+        larder_service::sealed_names(&database, &alice, plain.id, vec![docs.clone()]).await,
+        Err(FilesError::NotFound)
+    ));
+    assert!(matches!(
+        larder_service::create_download_link(
+            &database,
+            &alice,
+            id,
+            &path(&format!("/{docs}")),
+            larder_service::LinkOptions::default(),
+        )
+        .await,
+        Err(larder_service::LinkError::Files(FilesError::Encrypted))
+    ));
 }

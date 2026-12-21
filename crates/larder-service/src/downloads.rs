@@ -56,6 +56,7 @@ pub async fn file_download(
     at: Option<i64>,
 ) -> Result<FileDownload, FilesError> {
     let scope = scope(database, user, id, Access::Read).await?;
+    scope.plain()?;
     let entry = resolve(database, &scope, at, path).await?;
     let id = scope.id();
     let (false, Some(current)) = (entry.is_folder, entry.file_version_id) else {
@@ -183,6 +184,7 @@ pub async fn zip_download(
     at: Option<i64>,
 ) -> Result<ZipDownload, FilesError> {
     let scope = scope(database, user, id, Access::Read).await?;
+    scope.plain()?;
     let parent = resolve(database, &scope, at, folder).await?;
     let id = scope.id();
     if !parent.is_folder {

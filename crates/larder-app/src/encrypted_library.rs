@@ -4,20 +4,36 @@
 use leptos::html::Input;
 use leptos::prelude::*;
 use leptos_meta::Title;
+use leptos_router::hooks::use_query_map;
 
 use crate::auth::error_message;
 use crate::encryption::ChangeLibraryPassword;
 use crate::encryption::CreateEncryptedLibrary;
+use crate::encryption::CreateSealedFolder;
+use crate::encryption::RenameSealed;
+use crate::encryption::SealedEntry;
 use crate::encryption::forget_key;
 use crate::encryption::library_key;
+use crate::encryption::library_keys;
 use crate::encryption::new_library_key;
 use crate::encryption::open_library_key;
+use crate::encryption::open_names;
 use crate::encryption::rewrap_library_key;
+use crate::encryption::seal_new_name;
+use crate::encryption::sealed_folder;
 use crate::encryption::store_key;
 use crate::encryption::stored_key;
 use crate::encryption::yield_to_browser;
 use crate::files_api::CreateLibrary;
+use crate::files_api::DeleteEntry;
 use crate::files_api::LibraryInfo;
+use crate::format::folder_href;
+use crate::format::format_size;
+use crate::format::join_path;
+use crate::format::relative_time;
+use crate::format::utc_date_time;
+use crate::icons::FileIcon;
+use crate::icons::FolderIcon;
 use crate::icons::LockIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
@@ -51,16 +67,307 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
         {move || match unlocked.get() {
             None => view! { <p class="empty">"Loading…"</p> }.into_any(),
             Some(false) => view! { <UnlockForm id=id.get_value() name=name.clone() unlocked/> }.into_any(),
-            Some(true) => view! {
-                <div class="empty-state">
-                    <LockIcon/>
-                    <p>"This library is unlocked in this browser."</p>
-                    <p class="muted">"Its files are encrypted and decrypted here; the server never sees them."</p>
-                </div>
-            }
-            .into_any(),
+            Some(true) => view! { <EncryptedFolder id=id.get_value()/> }.into_any(),
         }}
     }
+}
+
+/// What a name hash shows as when its sealed name is missing or damaged.
+const UNREADABLE: &str = "(unreadable name)";
+
+/// An open dialog of the encrypted folder view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FolderDialog {
+    NewFolder,
+    /// The entry's path and shown name.
+    Rename(String, String),
+    Delete(String, String),
+}
+
+/// An unlocked encrypted library's folder: names decrypted and checked
+/// here, sorted folders first (D-040).
+#[component]
+fn EncryptedFolder(id: String) -> impl IntoView {
+    let id = StoredValue::new(id);
+    let query = use_query_map();
+    let path = move || query.read().get("p").unwrap_or_else(|| "/".to_owned());
+    let create = ServerAction::<CreateSealedFolder>::new();
+    let rename = ServerAction::<RenameSealed>::new();
+    let delete = ServerAction::<DeleteEntry>::new();
+    let folder = Resource::new(
+        move || {
+            (
+                path(),
+                create.version().get(),
+                rename.version().get(),
+                delete.version().get(),
+            )
+        },
+        move |(path, ..)| sealed_folder(id.get_value(), path),
+    );
+    let dialog = RwSignal::new(None::<FolderDialog>);
+    Effect::new(move |_| {
+        let done = create.value().with(|value| matches!(value, Some(Ok(()))))
+            || rename.value().with(|value| matches!(value, Some(Ok(()))))
+            || delete.value().with(|value| matches!(value, Some(Ok(()))));
+        if done {
+            dialog.set(None);
+        }
+    });
+    let open = move |next: FolderDialog| {
+        create.value().set(None);
+        rename.value().set(None);
+        delete.value().set(None);
+        dialog.set(Some(next));
+    };
+    view! {
+        <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
+            {move || folder.get().map(|result| match result {
+                Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                Ok(listing) => {
+                    let Some(keys) = library_keys(&id.get_value()) else {
+                        return view! { <p class="form-error">"The library is locked."</p> }.into_any();
+                    };
+                    let names = open_names(&keys, &listing.names);
+                    let shown = move |hash: &str| names.get(hash).cloned().unwrap_or_else(|| UNREADABLE.to_owned());
+                    let crumbs = sealed_crumbs(&id.get_value(), &listing.library.name, &listing.path, &shown);
+                    let mut entries: Vec<(String, SealedEntry)> = listing
+                        .entries
+                        .into_iter()
+                        .map(|entry| (shown(&entry.hash), entry))
+                        .collect();
+                    entries.sort_by(|(a_name, a), (b_name, b)| {
+                        b.is_folder.cmp(&a.is_folder).then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
+                    });
+                    let (now, here, writable) = (listing.now, listing.path.clone(), listing.library.can_write());
+                    let rows = entries
+                        .into_iter()
+                        .map(|(name, entry)| {
+                            let entry_path = join_path(&here, &entry.hash);
+                            view! { <SealedRow name entry entry_path now id=id.get_value() writable open/> }
+                        })
+                        .collect_view();
+                    let empty = rows.is_empty();
+                    view! {
+                        <div class="encrypted-bar">
+                            <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
+                            {writable.then(|| view! {
+                                <button type="button" class="button subtle" on:click=move |_| open(FolderDialog::NewFolder)>
+                                    "+ New Folder"
+                                </button>
+                            })}
+                        </div>
+                        {if empty {
+                            view! {
+                                <div class="empty-state">
+                                    <LockIcon/>
+                                    <p>"This folder is empty."</p>
+                                    <p class="muted">"Names are encrypted in this browser; the server only sees them sealed."</p>
+                                </div>
+                            }
+                            .into_any()
+                        } else {
+                            view! {
+                                <table class="item-table sealed-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="icon-cell"></th>
+                                            <th>"Name"</th>
+                                            <th class="actions-cell"></th>
+                                            <th class="size-cell">"Size"</th>
+                                            <th class="time-cell">"Modified"</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>{rows}</tbody>
+                                </table>
+                            }
+                            .into_any()
+                        }}
+                    }
+                    .into_any()
+                }
+            })}
+        </Transition>
+        {move || dialog.get().map(|current| {
+            let close = Callback::new(move |()| dialog.set(None));
+            match current {
+                FolderDialog::NewFolder => view! {
+                    <NameDialog title="New Folder".to_owned() submit="Create" initial=String::new()
+                        pending=create.pending()
+                        error=Signal::derive(move || create.value().get())
+                        on_close=close
+                        on_name=Callback::new(move |name: String| {
+                            if let Some(keys) = library_keys(&id.get_value()) {
+                                let (hash, sealed) = seal_new_name(&keys, &name);
+                                create.dispatch(CreateSealedFolder {
+                                    library_id: id.get_value(),
+                                    parent: path(),
+                                    hash,
+                                    sealed,
+                                });
+                            }
+                        })/>
+                }
+                .into_any(),
+                FolderDialog::Rename(target, name) => view! {
+                    <NameDialog title=format!("Rename {name}") submit="Rename" initial=name
+                        pending=rename.pending()
+                        error=Signal::derive(move || rename.value().get())
+                        on_close=close
+                        on_name=Callback::new(move |name: String| {
+                            if let Some(keys) = library_keys(&id.get_value()) {
+                                let (hash, sealed) = seal_new_name(&keys, &name);
+                                rename.dispatch(RenameSealed {
+                                    library_id: id.get_value(),
+                                    path: target.clone(),
+                                    hash,
+                                    sealed,
+                                });
+                            }
+                        })/>
+                }
+                .into_any(),
+                FolderDialog::Delete(target, name) => view! {
+                    <Modal title="Delete".to_owned() on_close=close>
+                        <ActionForm action=delete>
+                            <input type="hidden" name="library_id" value=id.get_value()/>
+                            <input type="hidden" name="path" value=target/>
+                            <p>"Delete " <strong>{name}</strong> "?"</p>
+                            <ActionError value=delete.value()/>
+                            <DialogButtons submit="Delete" on_cancel=close pending=delete.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
+            }
+        })}
+    }
+}
+
+#[component]
+fn SealedRow(
+    name: String,
+    entry: SealedEntry,
+    entry_path: String,
+    now: i64,
+    id: String,
+    writable: bool,
+    open: impl Fn(FolderDialog) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let target = StoredValue::new((entry_path.clone(), name.clone()));
+    let link = entry.is_folder.then(|| folder_href(&id, &entry_path));
+    view! {
+        <tr>
+            <td class="icon-cell">
+                {if entry.is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+            </td>
+            <td>
+                {match link {
+                    Some(href) => view! { <a class="item-name" href=href>{name}</a> }.into_any(),
+                    None => view! { <span class="item-name">{name}</span> }.into_any(),
+                }}
+            </td>
+            <td class="actions-cell">
+                {writable.then(|| view! {
+                    <button type="button" class="row-action" on:click=move |_| {
+                        let (path, name) = target.get_value();
+                        open(FolderDialog::Rename(path, name));
+                    }>"Rename"</button>
+                    <button type="button" class="row-action" on:click=move |_| {
+                        let (path, name) = target.get_value();
+                        open(FolderDialog::Delete(path, name));
+                    }>"Delete"</button>
+                })}
+            </td>
+            <td class="size-cell">{entry.size.map(format_size).unwrap_or_default()}</td>
+            <td class="time-cell" title=utc_date_time(entry.changed_at)>{relative_time(now, entry.changed_at)}</td>
+        </tr>
+    }
+}
+
+/// A dialog asking for one name; the name goes to `on_name`.
+#[component]
+fn NameDialog(
+    title: String,
+    submit: &'static str,
+    initial: String,
+    #[prop(into)] pending: Signal<bool>,
+    #[prop(into)] error: Signal<Option<Result<(), ServerFnError>>>,
+    on_close: Callback<()>,
+    on_name: Callback<String>,
+) -> impl IntoView {
+    let field = NodeRef::<Input>::new();
+    let problem = RwSignal::new(None::<String>);
+    view! {
+        <Modal title on_close>
+            <form on:submit=move |event: leptos::ev::SubmitEvent| {
+                event.prevent_default();
+                let Some(name) = field.get().map(|input| input.value()) else { return };
+                match name.parse::<NameCheck>() {
+                    Ok(_) => {
+                        problem.set(None);
+                        on_name.run(name);
+                    }
+                    Err(message) => problem.set(Some(message)),
+                }
+            }>
+                <label class="field">
+                    <span>"Name"</span>
+                    <input type="text" name="name" node_ref=field required autofocus value=initial/>
+                </label>
+                {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
+                <ActionError value=error/>
+                <DialogButtons submit on_cancel=on_close pending/>
+            </form>
+        </Modal>
+    }
+}
+
+/// The rules of entry names, checked in the browser for encrypted
+/// libraries since the server only sees hashes (same as `EntryName`).
+struct NameCheck;
+
+impl std::str::FromStr for NameCheck {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        if name.is_empty() || name == "." || name == ".." {
+            Err("Please enter a name.".to_owned())
+        } else if name.contains('/') || name.chars().any(char::is_control) {
+            Err("A name can't contain \"/\" or control characters.".to_owned())
+        } else if name.len() > 255 {
+            Err("A name can be at most 255 bytes long.".to_owned())
+        } else {
+            Ok(Self)
+        }
+    }
+}
+
+/// Breadcrumbs of an encrypted folder, names shown decrypted.
+fn sealed_crumbs(
+    id: &str,
+    root: &str,
+    path: &str,
+    shown: &impl Fn(&str) -> String,
+) -> Vec<AnyView> {
+    let hashes: Vec<&str> = path.split('/').filter(|hash| !hash.is_empty()).collect();
+    let mut items = Vec::with_capacity(hashes.len() * 2 + 1);
+    items.push(if hashes.is_empty() {
+        view! { <span class="crumb current">{root.to_owned()}</span> }.into_any()
+    } else {
+        view! { <a class="crumb" href=folder_href(id, "/")>{root.to_owned()}</a> }.into_any()
+    });
+    let mut walked = String::new();
+    for (index, hash) in hashes.iter().enumerate() {
+        walked = join_path(&walked, hash);
+        items.push(view! { <span class="crumb-separator">"/"</span> }.into_any());
+        items.push(if index + 1 == hashes.len() {
+            view! { <span class="crumb current">{shown(hash)}</span> }.into_any()
+        } else {
+            view! { <a class="crumb" href=folder_href(id, &walked)>{shown(hash)}</a> }.into_any()
+        });
+    }
+    items
 }
 
 #[component]

@@ -141,13 +141,24 @@ impl Scope {
         self.root.names().last()
     }
 
-    /// The path in the library of `path` as the user gave it. Refused in
-    /// encrypted libraries, whose names the server can't read (D-039).
+    /// The path in the library of `path` as the user gave it. In an
+    /// encrypted library every name must be a name hash, so no plaintext
+    /// name is ever stored (D-040).
     pub(crate) fn real(&self, path: &EntryPath) -> Result<EntryPath, FilesError> {
-        if self.library.encrypted {
+        if self.library.encrypted && !path.names().iter().all(EntryName::is_name_hash) {
             return Err(FilesError::Encrypted);
         }
         Ok(self.root.concat(path))
+    }
+
+    /// Fails for an encrypted library: for what needs the server to read
+    /// contents (previews, zips, links) or that the browser does itself.
+    pub(crate) fn plain(&self) -> Result<(), FilesError> {
+        if self.library.encrypted {
+            Err(FilesError::Encrypted)
+        } else {
+            Ok(())
+        }
     }
 
     /// The path inside this scope of the library path `real`, if it is
@@ -289,6 +300,8 @@ pub async fn create_folder(
 ) -> Result<(), FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::NameTaken)?;
     let scope = writable(database, user, id).await?;
+    // The whole path, so the new name is checked too.
+    scope.real(path)?;
     let (id, parent_path) = (scope.id(), scope.real(&parent_path)?);
     let parent = database
         .resolve_path(id, parent_path.names())
@@ -309,6 +322,7 @@ pub async fn rename_path(
     name: &EntryName,
 ) -> Result<(), FilesError> {
     let (scope, entry, parent) = entry_and_parent(database, user, id, path).await?;
+    scope.real(&EntryPath::root().join(name.clone()))?;
     database
         .move_entry(
             scope.id(),

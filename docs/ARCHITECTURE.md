@@ -20,7 +20,9 @@ browser ──HTTP──▶ larder (one binary)
 - `users`, `sessions`, `groups`, `group_members`.
 - `libraries` (owner, name, head_seq, root_node_id, deleted_at, `encrypted`;
   quota bookkeeping in phase 11); `library_keys` holds an encrypted library's
-  salt, Argon2id costs, wrapped key and key fingerprint (D-039). Deleting sets `deleted_at`; a purge
+  salt, Argon2id costs, wrapped key and key fingerprint (D-039); entries there
+  are named by keyed name hashes, and `sealed_names` maps each hash to its
+  sealed name (D-040). Deleting sets `deleted_at`; a purge
   removes the rows later.
 - `library_changes` (library_id, seq, author, time, description): the history list.
 - `node_ids`: a sequence giving each file or folder a stable id (no table, D-015).

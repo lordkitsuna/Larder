@@ -1413,3 +1413,11 @@ tr.checked {
   max-width: 360px;
   margin: 24px 0;
 }
+
+.encrypted-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0;
+}
