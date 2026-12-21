@@ -125,6 +125,13 @@ impl Harness {
             BrowserConfig::builder()
                 .chrome_executable(chrome_executable())
                 .user_data_dir(work_dir.join("chromium-profile"))
+                // A desktop window; phone tests set their own size.
+                .window_size(1280, 800)
+                .viewport(chromiumoxide::handler::viewport::Viewport {
+                    width: 1280,
+                    height: 800,
+                    ..Default::default()
+                })
                 .build()
                 .expect("the browser configuration is valid"),
         )
@@ -3140,4 +3147,139 @@ async fn wait_until(page: &Page, expression: &str) {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// Sets the page's viewport, as a phone (`mobile`) or a desktop window.
+async fn set_viewport(page: &Page, width: i64, height: i64, mobile: bool) {
+    use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
+    page.execute(
+        SetDeviceMetricsOverrideParams::builder()
+            .width(width)
+            .height(height)
+            .device_scale_factor(1.0)
+            .mobile(mobile)
+            .build()
+            .expect("valid metrics"),
+    )
+    .await
+    .expect("the viewport is set");
+}
+
+/// Whether the page or its main pane is wider than the window (something
+/// sticks out).
+async fn overflows(page: &Page) -> bool {
+    page.evaluate(
+        "document.documentElement.scrollWidth > window.innerWidth \
+           || [...document.querySelectorAll('.main-pane')].some(pane => pane.scrollWidth > pane.clientWidth)",
+    )
+        .await
+        .expect("measured")
+        .into_value::<bool>()
+        .expect("a boolean")
+}
+
+#[tokio::test]
+async fn phone_layout() {
+    let harness = Harness::start("phone").await;
+    set_viewport(&harness.page, 390, 844, true).await;
+    harness.log_in().await;
+    let page = &harness.page;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // The side nav is a drawer: hidden, opened by the menu button, closed
+    // by going to a page.
+    let nav_shown = "document.querySelector('.side-nav').getBoundingClientRect().right > 10";
+    wait_until(page, &format!("!({nav_shown})")).await;
+    click(page, ".nav-toggle").await;
+    wait_until(page, &format!("{nav_shown} && document.querySelector('.nav-toggle').getAttribute('aria-expanded') === 'true'")).await;
+    screenshot(page, "phone-nav").await;
+    click_text(page, ".side-nav-item", "Favorites").await;
+    wait_until(page, "location.pathname === '/favorites'").await;
+    wait_until(page, &format!("!({nav_shown})")).await;
+    click(page, ".nav-toggle").await;
+    wait_until(page, nav_shown).await;
+    // Tapping the page beside the drawer closes it.
+    page.click(chromiumoxide::layout::Point::new(375.0, 600.0))
+        .await
+        .expect("the backdrop can be tapped");
+    wait_until(page, &format!("!({nav_shown})")).await;
+    click(page, ".nav-toggle").await;
+    wait_until(page, nav_shown).await;
+    click_text(page, ".side-nav-item", "My Libraries").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, &format!("!({nav_shown})")).await;
+
+    // A library with a long name and a file: nothing sticks out, and the
+    // row actions show without hovering.
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(
+        page,
+        ".modal input[name=name]",
+        "Quarterly reports and other documents",
+    )
+    .await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Quarterly reports and other documents").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    assert!(!overflows(page).await, "the libraries page fits");
+    let action_shown = "[...document.querySelectorAll('.item-table .row-action')] \
+        .some(action => action.innerText.trim() === '{}' && getComputedStyle(action).visibility === 'visible' \
+          && action.getBoundingClientRect().right <= window.innerWidth)";
+    wait_until(page, &action_shown.replace("{}", "Rename")).await;
+    screenshot(page, "phone-libraries").await;
+
+    click_text(page, "a.item-name", "Quarterly reports and other documents").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [new File(['some text'], \
+           'a-file-with-a-rather-long-name-for-a-phone-screen.txt')])",
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(
+        page,
+        "a.item-name",
+        "a-file-with-a-rather-long-name-for-a-phone-screen.txt",
+    )
+    .await;
+    page.evaluate("document.querySelector('.upload-header-button[aria-label=Close]')?.click()")
+        .await
+        .expect("the upload panel closes");
+    wait_until(page, &action_shown.replace("{}", "Download")).await;
+    wait_until(page, "document.querySelector('.row-menu summary').getBoundingClientRect().right <= window.innerWidth").await;
+    // The title and the toolbar share the width instead of squeezing the
+    // title into a word per line.
+    wait_until(page, "document.querySelector('.pane-title').firstElementChild.getBoundingClientRect().width > 150").await;
+    assert!(!overflows(page).await, "the folder page fits");
+    screenshot(page, "phone-folder").await;
+
+    // A tablet held upright gets the same layout, and it fits too.
+    set_viewport(page, 820, 1180, true).await;
+    wait_until(
+        page,
+        "getComputedStyle(document.querySelector('.nav-toggle')).display !== 'none'",
+    )
+    .await;
+    assert!(!overflows(page).await, "the folder page fits a tablet");
+
+    // Back at desktop size the nav is beside the page again.
+    set_viewport(page, 1280, 800, false).await;
+    wait_until(
+        page,
+        "getComputedStyle(document.querySelector('.nav-toggle')).display === 'none'",
+    )
+    .await;
+    wait_until(page, nav_shown).await;
+    assert!(!overflows(page).await, "the folder page fits a desktop");
+    screenshot(page, "desktop-folder").await;
+    harness.finish().await;
 }

@@ -828,3 +828,8 @@ named `larder`; the e2e suite and the benchmark run against the binary
 alone (D-054). `share_with_all_and_share_admin` checks the saved
 permission after a reload.
 
+## 13.1 Phone layout (2026-12-21)
+Drawer side nav, wrapping title bars and stacked table rows up to 900 px;
+the desktop icon-name gap fixed; e2e at a desktop window size plus a phone
+test (D-056).
+

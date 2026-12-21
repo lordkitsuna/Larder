@@ -1387,3 +1387,24 @@ compile-time macro Leptos uses: accepted.
   session; the test now checks the saved permission after a reload (its
   old check passed trivially), which also lets the request finish.
 
+## D-056 Phone and narrow-window layout (2026-12-21)
+- Up to 900 px wide (phones, upright tablets, half-screen windows) the
+  side nav is a drawer: a menu button in the top bar opens it, the page
+  beside it or going to a page closes it (`aria-expanded`, `aria-controls`).
+- Title bars wrap: the title keeps its width and the toolbar moves under
+  it instead of squeezing the title to a word per line.
+- Every table stacks with the same CSS and no markup change: each row is a
+  line of checkbox, icon, name and size, then the row's actions on a line of
+  their own, always visible. Lists of files drop the time; history tables
+  keep it (no icon column) and drop their header.
+- No `hover: none` rule: headless Chromium reports itself as a touch device,
+  and the width rule already covers phones. On wide touch screens, tapping
+  a row selects it, which shows its actions and star.
+- The name column's minimum width was on the second cell, which in tables
+  with checkboxes is the icon: the 180 px gap between icons and names on
+  desktop. It now applies to the cell after the icon.
+- e2e: the harness opens a 1280 by 800 window (Chromium's default was
+  800 by 600, which hid the overflow); `phone_layout` checks the drawer,
+  that nothing sticks out at 390 and 820 px or on desktop, and that row
+  actions show without hovering.
+

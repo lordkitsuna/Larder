@@ -359,7 +359,7 @@ which order, and a restore tried end to end.
 From a headless-browser tour of every page and Seafile's most common
 forum and issue-tracker requests (owner's order, 2026-12-21).
 
-### 13.1 Phone layout
+### 13.1 Phone layout (done, D-056)
 Below tablet width: the side nav becomes a drawer behind a menu button,
 toolbars wrap or collapse into a menu, tables drop secondary columns, row
 actions reachable without hover (a menu button per row), titles don't wrap

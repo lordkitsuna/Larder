@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 use leptos_router::components::Outlet;
+use leptos_router::hooks::use_location;
 
 use crate::auth::LogOut;
 use crate::auth::current_user;
@@ -23,10 +24,30 @@ pub fn Frame() -> impl IntoView {
         }
     });
     on_cleanup(move || listener.remove());
+    // On phones the side nav is a drawer (D-056); going to a page closes it.
+    let nav_open = RwSignal::new(false);
+    let location = use_location();
+    Effect::watch(
+        move || location.pathname.get(),
+        move |_, _, _| nav_open.set(false),
+        false,
+    );
 
     view! {
-        <div class="frame">
+        <div class="frame" class:nav-open=move || nav_open.get()>
             <header class="top-bar">
+                <button
+                    type="button"
+                    class="nav-toggle"
+                    aria-label="Menu"
+                    aria-controls="side-nav"
+                    aria-expanded=move || nav_open.get().to_string()
+                    on:click=move |_| nav_open.update(|open| *open = !*open)
+                >
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                </button>
                 <a class="logo" href="/">"Larder"</a>
                 <Transition fallback=|| ()>
                     {move || {
@@ -37,7 +58,8 @@ pub fn Frame() -> impl IntoView {
                     }}
                 </Transition>
             </header>
-            <nav class="side-nav" aria-label="Main">
+            <div class="nav-backdrop" on:click=move |_| nav_open.set(false)></div>
+            <nav class="side-nav" id="side-nav" aria-label="Main">
                 <h2 class="side-nav-heading">"Files"</h2>
                 // `A` marks the link of the current page with aria-current="page".
                 <A href="/" exact=true attr:class="side-nav-item">"My Libraries"</A>
