@@ -22,6 +22,8 @@ pub struct LibraryInfo {
     pub folder: bool,
     /// Encrypted in the browser (D-039).
     pub encrypted: bool,
+    /// Starred by the user (D-050); set in library lists only.
+    pub starred: bool,
 }
 
 impl LibraryInfo {
@@ -47,6 +49,8 @@ pub struct EntryInfo {
     pub size: Option<i64>,
     /// Whether the server makes thumbnails of it (D-030).
     pub thumbnail: bool,
+    /// Starred by the user (D-050).
+    pub starred: bool,
 }
 
 /// The user's libraries, with the server's clock for relative times.
@@ -94,7 +98,26 @@ pub(crate) mod server {
             owner: None,
             folder: false,
             encrypted: library.encrypted,
+            starred: false,
         }
+    }
+
+    /// Sets `starred` on each of `libraries` the user starred (D-050).
+    pub async fn mark_starred(
+        services: &larder_service::Services,
+        user: &larder_service::UserRecord,
+        libraries: &mut [LibraryInfo],
+    ) -> Result<(), ServerFnError> {
+        let starred = larder_service::starred_libraries(&services.database, user)
+            .await
+            .map_err(files_error)?;
+        for library in libraries {
+            library.starred = library
+                .id
+                .parse()
+                .is_ok_and(|id: larder_core::LibraryId| starred.contains(&id));
+        }
+        Ok(())
     }
 
     /// A folder shared with the user, listed among libraries (D-033).
@@ -227,13 +250,15 @@ pub async fn list_libraries() -> Result<LibraryList, ServerFnError> {
     let libraries = larder_service::list_libraries(&services.database, &user)
         .await
         .map_err(server::files_error)?;
-    Ok(LibraryList {
+    let mut list = LibraryList {
         now: server::now(),
         libraries: libraries
             .iter()
             .map(|library| server::library_info(library, larder_core::Access::Owner))
             .collect(),
-    })
+    };
+    server::mark_starred(&services, &user, &mut list.libraries).await?;
+    Ok(list)
 }
 
 /// Creates a library for the signed-in user.
@@ -285,6 +310,9 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
     let entries = larder_service::list_folder(&services.database, &user, id, &path)
         .await
         .map_err(server::files_error)?;
+    let starred = larder_service::favorite_nodes(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?;
     Ok(FolderListing {
         now: server::now(),
         library: server::scope_info(id, &scope),
@@ -298,6 +326,7 @@ pub async fn list_folder(library_id: String, path: String) -> Result<FolderListi
                         u64::try_from(size)
                             .is_ok_and(|size| size <= larder_service::THUMBNAIL_SOURCE_LIMIT)
                     }),
+                starred: starred.contains(&entry.node_id),
                 name: entry.name,
                 is_folder: entry.is_folder,
                 changed_at: entry.changed_at,
@@ -730,6 +759,7 @@ pub async fn list_snapshot(
                 changed_at: entry.changed_at,
                 // Thumbnails are of the current version only.
                 thumbnail: false,
+                starred: false,
             })
             .collect(),
     })

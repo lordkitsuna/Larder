@@ -131,6 +131,8 @@ pub struct SealedEntry {
     pub size: Option<i64>,
     /// Seconds since 1970.
     pub changed_at: i64,
+    /// Starred by the user (D-050).
+    pub starred: bool,
 }
 
 /// An encrypted folder as the server sees it, with the sealed names of its
@@ -177,6 +179,9 @@ pub async fn sealed_folder(
     let sizes = larder_service::plain_sizes(&services.database, &files)
         .await
         .map_err(files::files_error)?;
+    let starred = larder_service::favorite_nodes(&services.database, &user, id)
+        .await
+        .map_err(files::files_error)?;
     Ok(SealedListing {
         now: files::now(),
         library: files::scope_info(id, &scope),
@@ -187,6 +192,7 @@ pub async fn sealed_folder(
                 size: entry
                     .file_version_id
                     .and_then(|version| sizes.get(&version).copied()),
+                starred: starred.contains(&entry.node_id),
                 hash: entry.name,
                 is_folder: entry.is_folder,
                 changed_at: entry.changed_at,

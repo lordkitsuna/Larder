@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-10 and steps 11.1-11.3 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-11 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -53,7 +53,8 @@ startup, and opens the chunk store in `data_dir`. What works:
   shares included (D-044); entries moved and copied with a decrypted folder
   picker (D-045); trash, history and snapshots with opened names (D-046).
 
-Decisions: docs/DECISIONS.md D-001 to D-049.
+Decisions: docs/DECISIONS.md D-001 to D-050.
 
 ## Next
-Step 11.4, favorites (PLAN.md "11.4"), committed to `main`.
+Phase 12, release hardening (PLAN.md "Phase 12"): plan it in steps first,
+committed to `main`.

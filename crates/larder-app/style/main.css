@@ -1507,3 +1507,26 @@ tr.checked {
   font-size: 22px;
   font-weight: 500;
 }
+
+/* Favorites (D-050): the star shows on hover, and always once set. */
+.star {
+  margin-left: 6px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+tr:hover .star,
+.star:focus-visible,
+.star.starred {
+  visibility: visible;
+}
+
+.star.starred {
+  color: var(--accent);
+}

@@ -2671,6 +2671,103 @@ async fn administer_libraries_and_storage() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn star_favorites() {
+    let harness = Harness::start("favorites").await;
+    harness.log_in().await;
+    let page = &harness.page;
+
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Work").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Work").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    star(page, "Work").await;
+
+    click_text(page, "a.item-name", "Work").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "+ New Folder").await;
+    type_into(page, ".modal input[name=name]", "Docs").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Docs").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    star(page, "Docs").await;
+
+    // The stars stay after a reload, and the Favorites page lists both.
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, "a.item-name", "Docs").await;
+    wait_until(page, "document.querySelector('.star.starred') !== null").await;
+    click_text(page, ".side-nav-item", "Favorites").await;
+    wait_until(page, "location.pathname === '/favorites'").await;
+    wait_for_text(page, ".favorites a.item-name", "Docs").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let rows = page
+        .evaluate(
+            "[...document.querySelectorAll('.favorites tbody tr')] \
+               .map(row => [row.children[1].innerText.trim(), row.children[2].innerText.trim()])",
+        )
+        .await
+        .expect("the rows are read")
+        .into_value::<Vec<(String, String)>>()
+        .expect("pairs");
+    let mut rows = rows;
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("Docs★".to_owned(), "Work".to_owned()),
+            ("Work★".to_owned(), String::new())
+        ]
+    );
+    screenshot(page, "favorites").await;
+
+    // Unstarring on the page keeps the row until the next visit.
+    star(page, "Work").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_until(page, "location.pathname.startsWith('/library/')").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, ".side-nav-item", "Favorites").await;
+    wait_for_text(page, ".favorites a.item-name", "Docs").await;
+    assert_eq!(texts(page, ".favorites a.item-name").await, ["Docs"]);
+    harness.finish().await;
+}
+
+/// Clicks the star in the row named `name` and waits until it is saved.
+async fn star(page: &Page, name: &str) {
+    let row = format!(
+        "[...document.querySelectorAll('.item-table tbody tr')] \
+           .find(row => row.querySelector('.item-name').textContent.trim() === {})",
+        js_string(name)
+    );
+    let before = page
+        .evaluate(format!(
+            "{row}.querySelector('.star').classList.contains('starred')"
+        ))
+        .await
+        .expect("the star is read")
+        .into_value::<bool>()
+        .expect("a boolean");
+    page.evaluate(format!("{row}.querySelector('.star').click()"))
+        .await
+        .expect("the star is clicked");
+    // Saved once the request has finished.
+    wait_until(
+        page,
+        &format!(
+            "{{ const star = {row}.querySelector('.star'); \
+               star.getAttribute('aria-busy') === 'false' && star.classList.contains('starred') === {} }}",
+            !before
+        ),
+    )
+    .await;
+}
+
 /// Sets the dialog's password fields in order (the dialogs read them on
 /// submit).
 async fn set_passwords(page: &Page, values: &[&str]) {

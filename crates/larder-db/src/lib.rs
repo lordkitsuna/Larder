@@ -4,6 +4,7 @@
 mod admin;
 mod database;
 mod database_url;
+mod favorites;
 mod files;
 mod folder_shares;
 mod gc;
@@ -27,6 +28,7 @@ pub use database::Database;
 pub use database::DatabaseError;
 pub use database::MIGRATOR;
 pub use database_url::DatabaseUrl;
+pub use favorites::FavoriteRecord;
 pub use files::CommittedFile;
 pub use files::NewFileVersion;
 pub use files::SaveAs;

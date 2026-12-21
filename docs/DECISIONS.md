@@ -1230,3 +1230,22 @@ Refines D-007's two columns per entry.
   as at least 0 (unused chunks wait for maintenance). Computed on demand
   with one query.
 
+## D-050 Favorites (2026-12-20)
+- A star beside the name of every file and folder (list view, plain and
+  encrypted libraries) and every library (My Libraries, Shared with me,
+  Shared with all) adds it to the user's favorites; it changes at once
+  and goes back if saving fails. Unset stars show on hover only. The grid
+  view has none yet.
+- Table `favorites (user, scope, node, library)`: the scope is what the
+  user reached the item through, a library or a folder share, as for
+  links (D-035), so a star follows its item through renames and moves.
+  A library's star is its scope's root node.
+- "Favorites" in the side nav lists what the user can still reach, newest
+  first: name, location (scope name and folder), when starred. Items in
+  the trash, moved out of a shared folder, or no longer shared are left
+  out but keep their row: restored or shared again, they come back.
+  Deleting the user or the library removes the rows.
+- Encrypted libraries: names in the list are opened in the browser
+  (`SealedText`); a starred encrypted file links to its folder, which can
+  decrypt it.
+

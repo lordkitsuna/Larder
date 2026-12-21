@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.scope_id AS \"scope_id!\" FROM favorites f\n               LEFT JOIN libraries l ON l.id = f.scope_id\n               LEFT JOIN folder_shares s ON s.id = f.scope_id\n               WHERE f.user_id = $1 AND f.node_id = coalesce(l.root_node_id, s.node_id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "scope_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c0d82a18a42472ec32dec3802e2199436cddeecfd50a576e390c9addba0a2adb"
+}

@@ -437,6 +437,7 @@ fn SealedRow(
                     .into_any(),
                     None => view! { <span class="item-name">{name}</span> }.into_any(),
                 }}
+                <crate::favorites::Star library_id=id path=entry_path.clone() starred=entry.starred/>
             </td>
             <td class="actions-cell">
                 <button type="button" class="row-action" on:click=move |_| {

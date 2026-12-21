@@ -155,6 +155,7 @@ pub fn LibrariesPage() -> impl IntoView {
                                                             <a class="item-name" href=folder_href(&library.id, "/")>
                                                                 {library.name.clone()}
                                                             </a>
+                                                            <crate::favorites::Star library_id=library.id.clone() path="/".to_owned() starred=library.starred/>
                                                         </td>
                                                         <td class="actions-cell">
                                                             <button

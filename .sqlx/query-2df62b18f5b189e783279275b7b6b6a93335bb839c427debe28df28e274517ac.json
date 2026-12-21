@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT f.scope_id, f.library_id, f.node_id,\n                      extract(epoch FROM f.created_at)::bigint AS \"created_at!\"\n               FROM favorites f JOIN libraries l ON l.id = f.library_id\n               WHERE f.user_id = $1 AND l.deleted_at IS NULL\n               ORDER BY f.created_at DESC, f.node_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "library_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "2df62b18f5b189e783279275b7b6b6a93335bb839c427debe28df28e274517ac"
+}

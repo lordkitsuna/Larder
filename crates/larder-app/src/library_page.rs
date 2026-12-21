@@ -647,6 +647,7 @@ fn ItemTable(
                                         }.into_any(),
                                         (None, None) => view! { <span class="item-name">{entry.name.clone()}</span> }.into_any(),
                                     }}
+                                    <crate::favorites::Star library_id=library_id.clone() path=entry_path.clone() starred=entry.starred/>
                                 </td>
                                 <td class="actions-cell">
                                     <a class="row-action" href=download download rel="external"

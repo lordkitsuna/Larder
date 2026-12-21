@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT node_id FROM favorites WHERE user_id = $1 AND scope_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "node_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "favorites",
+            "name": "node_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f829b934fd93886c48713614c5f11ad928d53279c9de262f7e9df43f1766f06e"
+}

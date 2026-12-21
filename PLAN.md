@@ -282,7 +282,7 @@ Trash, file history, library history and snapshots with decrypted names.
 Left for later: downloading files and zips from snapshots of encrypted
 libraries (restore works).
 
-## Phase 11: Admin and quotas
+## Phase 11: Admin and quotas (done)
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;
 favorites.
 
@@ -315,7 +315,7 @@ All libraries with owner, size, encrypted and files count; transfer and
 delete; storage stats (stored bytes, logical bytes, dedup and compression
 savings, counts).
 
-### 11.4 Favorites
+### 11.4 Favorites (done, D-050)
 Star files, folders and libraries; a Favorites page in the side nav.
 
 ## Phase 12: Release hardening

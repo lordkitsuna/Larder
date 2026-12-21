@@ -69,7 +69,7 @@ pub async fn shared_libraries() -> Result<LibraryList, ServerFnError> {
     let folders = larder_service::folders_shared_with_me(&services.database, &user)
         .await
         .map_err(server::files_error)?;
-    Ok(LibraryList {
+    let mut list = LibraryList {
         now: server::now(),
         libraries: shared
             .into_iter()
@@ -80,7 +80,9 @@ pub async fn shared_libraries() -> Result<LibraryList, ServerFnError> {
             })
             .chain(folders.into_iter().map(server::folder_info))
             .collect(),
-    })
+    };
+    server::mark_starred(&services, &user, &mut list.libraries).await?;
+    Ok(list)
 }
 
 #[cfg(feature = "ssr")]
@@ -340,7 +342,7 @@ pub async fn shared_with_all() -> Result<LibraryList, ServerFnError> {
     let shared = larder_service::shared_with_all(&services.database, &user)
         .await
         .map_err(server::files_error)?;
-    Ok(LibraryList {
+    let mut list = LibraryList {
         now: server::now(),
         libraries: shared
             .into_iter()
@@ -350,7 +352,9 @@ pub async fn shared_with_all() -> Result<LibraryList, ServerFnError> {
                 info
             })
             .collect(),
-    })
+    };
+    server::mark_starred(&services, &user, &mut list.libraries).await?;
+    Ok(list)
 }
 
 /// One share the signed-in user has made, for Share Admin.

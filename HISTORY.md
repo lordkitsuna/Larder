@@ -773,3 +773,19 @@ storage counts with a shared chunk, transfer with rename, share and link
 removal, delete); e2e `administer_libraries_and_storage` (no admin nav for
 members, storage figures, libraries table, transfer, delete).
 
+## 11.4 Favorites (2026-12-20); phase 11 done
+Migration `0015_favorites.sql`; larder-db `favorites.rs` (`add_favorite`,
+`remove_favorite`, `favorites_of`, `favorite_nodes`, `starred_scopes`);
+service `favorites.rs` (`set_favorite`, `favorites`, `favorite_nodes`,
+`starred_libraries`); app `favorites.rs` (server fns `set_favorite`,
+`list_favorites`, the `Star` button, `FavoritesPage` at `/favorites`),
+`starred` on `EntryInfo`, `SealedEntry` and `LibraryInfo` (with
+`mark_starred` for library lists), stars in folder, encrypted folder,
+library and shared rows, "Favorites" in the side nav.
+
+Tests: service (DB) `favorites_follow_their_items` (library and folder
+stars, twice is once, missing and foreign items refused, rename and move
+followed, trash hides, folder-share stars and unsharing); e2e
+`star_favorites` (stars kept over a reload, the Favorites page, unstarring
+there).
+
