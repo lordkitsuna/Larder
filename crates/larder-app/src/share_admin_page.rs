@@ -295,6 +295,12 @@ fn ShareRow(share: MadeShareInfo, actions: Actions) -> impl IntoView {
         Some(path) => format!("{}{path}", share.library_name),
         None => format!("{} (a deleted folder)", share.library_name),
     };
+    let name = if share.encrypted {
+        view! { <crate::encrypted_library::SealedText library_id=share.library_id.clone() text=name/> }
+            .into_any()
+    } else {
+        name.into_any()
+    };
     let link = share
         .path
         .as_deref()

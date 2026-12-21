@@ -372,6 +372,8 @@ pub struct MadeShareInfo {
     /// What to show for whom it is shared with.
     pub target_label: String,
     pub permission: String,
+    /// The library is encrypted: folder paths are name hashes (D-044).
+    pub encrypted: bool,
 }
 
 /// Everything the signed-in user has shared.
@@ -382,6 +384,14 @@ pub async fn my_shares() -> Result<Vec<MadeShareInfo>, ServerFnError> {
     let made = larder_service::my_shares(&services.database, &user)
         .await
         .map_err(server::files_error)?;
+    let encrypted: std::collections::HashSet<String> =
+        larder_service::list_libraries(&services.database, &user)
+            .await
+            .map_err(server::files_error)?
+            .into_iter()
+            .filter(|library| library.encrypted)
+            .map(|library| library.id.to_string())
+            .collect();
     Ok(made
         .into_iter()
         .map(|made| {
@@ -406,6 +416,7 @@ pub async fn my_shares() -> Result<Vec<MadeShareInfo>, ServerFnError> {
                 }
             };
             MadeShareInfo {
+                encrypted: encrypted.contains(&share.library.to_string()),
                 library_id: share.library.to_string(),
                 library_name: share.library_name,
                 path: made.path.map(|path| path.to_string()),

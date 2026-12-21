@@ -269,11 +269,16 @@ plaintext sizes (stored size less 40 bytes per chunk).
 Folder downloads are zipped in the browser (names opened, files decrypted
 one after another) and streamed the same way.
 
-### 10.5 Sharing and the rest
+### 10.5a Encrypted sharing (done, D-044)
 Shares of encrypted libraries (recipients unlock with the password),
-"Share link" hidden, folder shares inside encrypted libraries, move and
-copy with a decrypted folder picker, trash, history and snapshots with
-decrypted names, and end-to-end tests across it all.
+"Share link" hidden, folder shares inside encrypted libraries, their names
+opened where the key is known.
+
+### 10.5b Encrypted move and copy
+Move and copy with a decrypted folder picker.
+
+### 10.5c Encrypted trash, history and snapshots
+Trash, file history, library history and snapshots with decrypted names.
 
 ## Phase 11: Admin and quotas
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;

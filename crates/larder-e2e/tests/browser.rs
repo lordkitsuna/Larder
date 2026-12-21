@@ -630,8 +630,11 @@ async fn rename_move_and_copy() {
     wait_for_text(page, "a.item-name", "A (1)").await;
 
     click_text(page, "a.item-name", "B").await;
+    // The root lists an "A" too: wait for B's own listing.
+    wait_for_text(page, ".crumb.current", "B").await;
     wait_for_text(page, "a.item-name", "A").await;
     click_text(page, "a.item-name", "A").await;
+    wait_for_text(page, ".crumb.current", "A").await;
     wait_for_text(page, ".item-name", "memo.txt").await;
     assert_eq!(texts(page, ".crumb").await, ["Files", "B", "A"]);
     harness.finish().await;
@@ -2205,6 +2208,120 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     .await;
     click(page, ".unlock-form button[type=submit]").await;
     wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn share_an_encrypted_folder() {
+    let harness = Harness::start("encrypted_share").await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Vault").await;
+    click(page, ".modal .check input").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.modal input[type=password]').length === 2",
+    )
+    .await;
+    set_passwords(page, &["vault password", "vault password"]).await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Vault").await;
+    click_text(page, "a.item-name", "Vault").await;
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
+    click_text(page, ".encrypted-bar button", "+ New Folder").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Plans").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Plans").await;
+
+    // Alice shares the folder with Bob, read-write.
+    page.evaluate(
+        "[...document.querySelectorAll('.sealed-table .row-action')] \
+           .find(button => button.textContent === 'Share').click()",
+    )
+    .await
+    .expect("the share dialog opens");
+    wait_for_text(page, ".modal h2", "Share Plans").await;
+    type_into(page, ".modal input[name=username]", "bob").await;
+    page.evaluate(
+        "document.querySelector('.modal .share-form select[name=permission]').value = 'rw'",
+    )
+    .await
+    .expect("the permission can be chosen");
+    click(page, ".modal .share-form button[type=submit]").await;
+    wait_for_text(page, ".share-row .share-user", "Bob (bob)").await;
+    click_text(page, ".modal .dialog-buttons button", "Done").await;
+
+    // Share Admin shows the folder's name, opened with the key here.
+    click(page, ".side-nav a[href='/share-admin']").await;
+    wait_for_text(page, ".item-name", "Vault/Plans").await;
+    screenshot(page, "encrypted-share-admin").await;
+    log_out(page).await;
+
+    // Bob sees an encrypted folder until he unlocks it with the password.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "bob", "bob's password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click(page, ".side-nav a[href='/shared']").await;
+    wait_for_text(page, "a.item-name", "Encrypted folder").await;
+    click_text(page, "a.item-name", "Encrypted folder").await;
+    wait_until(
+        page,
+        "document.querySelector('.unlock-form input[type=password]') !== null",
+    )
+    .await;
+    type_into(page, ".unlock-form input[type=password]", "vault password").await;
+    click(page, ".unlock-form button[type=submit]").await;
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
+    wait_for_text(page, ".encrypted-title", "Plans").await;
+    wait_for_text(page, ".breadcrumbs .crumb.current", "Plans").await;
+    click_text(page, ".encrypted-bar button", "+ New Folder").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "From Bob").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".sealed-table a.item-name", "From Bob").await;
+    screenshot(page, "encrypted-shared-folder").await;
+    click(page, ".side-nav a[href='/shared']").await;
+    wait_for_text(page, "a.item-name", "Plans").await;
+    log_out(page).await;
+
+    // Alice finds Bob's folder inside Plans.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+    click_text(page, "a.item-name", "Vault").await;
+    wait_until(
+        page,
+        "document.querySelector('.unlock-form input[type=password]') !== null",
+    )
+    .await;
+    type_into(page, ".unlock-form input[type=password]", "vault password").await;
+    click(page, ".unlock-form button[type=submit]").await;
+    click_text(page, ".sealed-table a.item-name", "Plans").await;
+    wait_for_text(page, ".sealed-table a.item-name", "From Bob").await;
     harness.finish().await;
 }
 

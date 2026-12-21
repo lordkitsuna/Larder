@@ -164,6 +164,8 @@ pub async fn sealed_folder(
         .iter()
         .map(|entry| entry.name.to_string())
         .chain(path.names().iter().map(ToString::to_string))
+        // A shared folder's own name, shown as the root.
+        .chain(scope.folder_name().map(ToString::to_string))
         .collect();
     let names = larder_service::sealed_names(&services.database, &user, id, hashes)
         .await
@@ -313,6 +315,38 @@ pub async fn sealed_tree(
             .map(|(hash, sealed)| (hash, to_hex(&sealed)))
             .collect(),
     })
+}
+
+/// The sealed names (hex) of `hashes` in an encrypted library, for names
+/// shown outside its folder view (D-044).
+#[server(endpoint = "sealed_names_of")]
+pub async fn sealed_names_of(
+    library_id: String,
+    hashes: Vec<String>,
+) -> Result<Vec<(String, String)>, ServerFnError> {
+    use crate::files_api::server as files;
+    let (services, user) = crate::auth::signed_in()?;
+    let names = larder_service::sealed_names(
+        &services.database,
+        &user,
+        files::library_id(&library_id)?,
+        hashes,
+    )
+    .await
+    .map_err(files::files_error)?;
+    Ok(names
+        .into_iter()
+        .map(|(hash, sealed)| (hash, to_hex(&sealed)))
+        .collect())
+}
+
+/// Whether `text` is a name hash (64 lowercase hex digits), as entries of
+/// encrypted libraries are named.
+pub fn is_name_hash(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Stores sealed names before entries take them: `names` has one

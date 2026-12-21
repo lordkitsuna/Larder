@@ -51,10 +51,22 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
     let unlocked = RwSignal::new(None::<bool>);
     Effect::new(move |_| unlocked.set(Some(stored_key(&id.get_value()).is_some())));
     let name = library.name;
+    let title = if crate::encryption::is_name_hash(&name) {
+        LOCKED_NAME.to_owned()
+    } else {
+        name.clone()
+    };
     view! {
-        <Title text=format!("{name} · Larder")/>
+        <Title text=format!("{title} · Larder")/>
         <div class="pane-title">
-            <h1 class="encrypted-title"><LockIcon/> {name.clone()}</h1>
+            <h1 class="encrypted-title">
+                <LockIcon/>
+                // Again once unlocked: a shared folder's name opens then.
+                {move || {
+                    unlocked.track();
+                    view! { <SealedText library_id=id.get_value() text=name.clone()/> }
+                }}
+            </h1>
             <div class="toolbar">
                 {move || (unlocked.get() == Some(true)).then(|| view! {
                     <button type="button" class="button subtle" on:click=move |_| {
@@ -66,7 +78,7 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
         </div>
         {move || match unlocked.get() {
             None => view! { <p class="empty">"Loading…"</p> }.into_any(),
-            Some(false) => view! { <UnlockForm id=id.get_value() name=name.clone() unlocked/> }.into_any(),
+            Some(false) => view! { <UnlockForm id=id.get_value() name=title.clone() unlocked/> }.into_any(),
             Some(true) => view! { <EncryptedFolder id=id.get_value()/> }.into_any(),
         }}
     }
@@ -74,6 +86,51 @@ pub fn EncryptedLibrary(library: LibraryInfo) -> impl IntoView {
 
 /// What a name hash shows as when its sealed name is missing or damaged.
 const UNREADABLE: &str = "(unreadable name)";
+/// What a name hash shows as while the library is locked here.
+const LOCKED_NAME: &str = "Encrypted folder";
+
+/// `text` with each `/`-separated name hash in it replaced by its name,
+/// opened here if this browser has the library's key, else "Encrypted
+/// folder" (D-044). Other text shows as it is.
+#[component]
+pub fn SealedText(library_id: String, text: String) -> impl IntoView {
+    let hashes: Vec<String> = text
+        .split('/')
+        .filter(|piece| crate::encryption::is_name_hash(piece))
+        .map(str::to_owned)
+        .collect();
+    let shown = |text: &str, names: &std::collections::HashMap<String, String>, fallback: &str| {
+        text.split('/')
+            .map(|piece| {
+                if crate::encryption::is_name_hash(piece) {
+                    names
+                        .get(piece)
+                        .cloned()
+                        .unwrap_or_else(|| fallback.to_owned())
+                } else {
+                    piece.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let display = RwSignal::new(shown(&text, &Default::default(), LOCKED_NAME));
+    if !hashes.is_empty() {
+        Effect::new(move |_| {
+            let Some(keys) = library_keys(&library_id) else {
+                return;
+            };
+            let (library_id, hashes, text) = (library_id.clone(), hashes.clone(), text.clone());
+            leptos::task::spawn_local(async move {
+                if let Ok(sealed) = crate::encryption::sealed_names_of(library_id, hashes).await {
+                    let names = open_names(&keys, &sealed);
+                    display.set(shown(&text, &names, UNREADABLE));
+                }
+            });
+        });
+    }
+    move || display.get()
+}
 
 /// An open dialog of the encrypted folder view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +141,8 @@ enum FolderDialog {
     Delete(String, String),
     /// A file's path, shown name and plaintext size.
     Preview(String, String, i64),
+    /// Sharing a folder: the library, the folder's path and shown name.
+    Share(LibraryInfo, String, String),
 }
 
 /// An unlocked encrypted library's folder: names decrypted and checked
@@ -156,7 +215,12 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                     };
                     let names = open_names(&keys, &listing.names);
                     let shown = move |hash: &str| names.get(hash).cloned().unwrap_or_else(|| UNREADABLE.to_owned());
-                    let crumbs = sealed_crumbs(&id.get_value(), &listing.library.name, &listing.path, &shown);
+                    let root = if crate::encryption::is_name_hash(&listing.library.name) {
+                        shown(&listing.library.name)
+                    } else {
+                        listing.library.name.clone()
+                    };
+                    let crumbs = sealed_crumbs(&id.get_value(), &root, &listing.path, &shown);
                     let mut entries: Vec<(String, SealedEntry)> = listing
                         .entries
                         .into_iter()
@@ -166,11 +230,14 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                         b.is_folder.cmp(&a.is_folder).then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
                     });
                     let (now, here, writable) = (listing.now, listing.path.clone(), listing.library.can_write());
+                    // Owners share folders, as in plain libraries.
+                    let sharing = (listing.library.is_owner() && !listing.library.folder).then(|| listing.library.clone());
                     let rows = entries
                         .into_iter()
                         .map(|(name, entry)| {
                             let entry_path = join_path(&here, &entry.hash);
-                            view! { <SealedRow name entry entry_path now id=id.get_value() writable open download/> }
+                            let sharing = sharing.clone().filter(|_| entry.is_folder);
+                            view! { <SealedRow name entry entry_path now id=id.get_value() writable sharing open download/> }
                         })
                         .collect_view();
                     let empty = rows.is_empty();
@@ -261,6 +328,10 @@ fn EncryptedFolder(id: String) -> impl IntoView {
                     <SealedPreview id=id.get_value() path=target name size on_close=close download/>
                 }
                 .into_any(),
+                FolderDialog::Share(library, target, name) => view! {
+                    <crate::share_dialog::ShareDialog library path=target name on_close=close/>
+                }
+                .into_any(),
                 FolderDialog::Delete(target, name) => view! {
                     <Modal title="Delete".to_owned() on_close=close>
                         <ActionForm action=delete>
@@ -286,6 +357,8 @@ fn SealedRow(
     now: i64,
     id: String,
     writable: bool,
+    /// The library, if this row's folder can be shared.
+    sharing: Option<LibraryInfo>,
     open: impl Fn(FolderDialog) + Copy + Send + Sync + 'static,
     download: impl Fn(String, String, Option<i64>) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
@@ -319,6 +392,15 @@ fn SealedRow(
                     let (path, name) = target.get_value();
                     download(path, name, (!is_folder).then_some(size));
                 }>"Download"</button>
+                {sharing.map(|library| {
+                    let library = StoredValue::new(library);
+                    view! {
+                        <button type="button" class="row-action" on:click=move |_| {
+                            let (path, name) = target.get_value();
+                            open(FolderDialog::Share(library.get_value(), path, name));
+                        }>"Share"</button>
+                    }
+                })}
                 {writable.then(|| view! {
                     <button type="button" class="row-action" on:click=move |_| {
                         let (path, name) = target.get_value();

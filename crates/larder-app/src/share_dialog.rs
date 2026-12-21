@@ -33,11 +33,17 @@ pub fn permission_label(permission: &str) -> &'static str {
 pub fn ShareDialog(
     library: LibraryInfo,
     #[prop(optional, into)] path: Option<String>,
+    /// The folder's name, when the path doesn't show it (encrypted
+    /// libraries name entries by hashes).
+    #[prop(optional, into)]
+    name: Option<String>,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let path = StoredValue::new(path.unwrap_or_else(|| "/".to_owned()));
     let is_folder = path.with_value(|path| !path.trim_matches('/').is_empty());
-    let title = if is_folder {
+    let title = if let Some(name) = name.filter(|_| is_folder) {
+        format!("Share {name}")
+    } else if is_folder {
         let name = path.with_value(|path| {
             path.rsplit('/')
                 .find(|piece| !piece.is_empty())

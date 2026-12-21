@@ -1112,3 +1112,23 @@ Refines D-007's two columns per entry.
 - The library root has no zip yet (no row to click); one file failing
   fails the whole zip.
 
+## D-044 Sharing encrypted libraries (2026-12-20)
+- Library and folder shares work as for plain libraries (D-031, D-033);
+  the server already gives the wrapped key to anyone with read access, so
+  recipients unlock with the library's password, which the owner passes on
+  outside Larder. The key is kept under the id the recipient opened (the
+  library's, or the folder share's).
+- Links stay off for encrypted libraries (the owner's choice): the folder
+  view offers none and the service refuses them (D-040).
+- Owners share folders from the encrypted folder view (a Share row
+  action); the share dialog takes the folder's opened name for its title.
+- A folder share's name is its name hash. Wherever it shows outside the
+  folder view (Shared with me, the view's title and first crumb, Share
+  Admin paths) `SealedText` swaps each hash for its name, opened with a
+  key this browser holds, else "Encrypted folder"; the server fn
+  `sealed_names_of` gives the sealed names. It is used for encrypted
+  libraries only, so plain names that look like hashes stay as they are.
+- A recipient who knows the password can read the whole library's sealed
+  names dictionary but no entries outside the share: names of other
+  folders are no more than they could learn from the owner anyway.
+

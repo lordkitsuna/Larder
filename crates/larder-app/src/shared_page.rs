@@ -76,7 +76,13 @@ fn SharedList(
                                                 {if library.folder { view! { <FolderIcon/> }.into_any() } else { view! { <LibraryIcon/> }.into_any() }}
                                             </td>
                                             <td>
-                                                <a class="item-name" href=folder_href(&library.id, "/")>{library.name.clone()}</a>
+                                                <a class="item-name" href=folder_href(&library.id, "/")>
+                                                    {if library.encrypted {
+                                                        view! { <crate::encrypted_library::SealedText library_id=library.id.clone() text=library.name.clone()/> }.into_any()
+                                                    } else {
+                                                        library.name.clone().into_any()
+                                                    }}
+                                                </a>
                                             </td>
                                             <td class="muted">{library.owner.clone().unwrap_or_default()}</td>
                                             <td class="muted">{permission_label(&library.access)}</td>

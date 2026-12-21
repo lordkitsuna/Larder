@@ -679,3 +679,18 @@ Tests:
   uploads a folder, catches its zip and reads it back; its rename step
   picks "Rename" by text, as folder rows now start with "Download".
 
+## 10.5a Encrypted sharing (2026-12-20)
+Share row action for folders in the encrypted folder view (owners, not in
+folder shares); `ShareDialog` takes an optional `name`; `SealedText`
+component and the `sealed_names_of` server fn, used on Shared with me,
+Share Admin (`MadeShareInfo.encrypted`) and the encrypted view's title and
+root crumb (`sealed_folder` also returns the share root's sealed name);
+`is_name_hash` in the app. PLAN 10.5 split into 10.5a-c.
+
+Tests:
+- e2e `share_an_encrypted_folder`: Alice shares an encrypted folder with
+  Bob; Share Admin shows its name; Bob sees "Encrypted folder", unlocks it
+  with the password, sees its name and adds a folder Alice then finds;
+- e2e `rename_move_and_copy`: waits for B's own listing before opening
+  its "A" (the root lists an "A" too, so it could open the wrong one).
+
