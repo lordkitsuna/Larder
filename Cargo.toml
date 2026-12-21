@@ -82,6 +82,8 @@ missing_panics_doc = "deny"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+# Symbols only make the shipped binary bigger (D-054).
+strip = true
 
 # Profile cargo-leptos uses for the browser bundle (lib-profile-release).
 # opt-level 3, not "z": the upload worker chunks and hashes in WASM, so speed

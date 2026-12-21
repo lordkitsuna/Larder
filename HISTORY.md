@@ -822,3 +822,9 @@ extended (a streamed upload past the quota stops after one piece).
 `docs/INSTALL.md`, `docs/BACKUP.md`, `dist/larder.service`; a backup and
 restore tried end to end (D-055).
 
+## 12.3 Static release build (2026-12-21); phase 12 done
+`scripts/release.sh`, mimalloc for musl targets, `strip = true`, the CLI
+named `larder`; the e2e suite and the benchmark run against the binary
+alone (D-054). `share_with_all_and_share_admin` checks the saved
+permission after a reload.
+

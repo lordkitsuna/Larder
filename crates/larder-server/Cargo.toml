@@ -31,6 +31,11 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# The static release build (D-054): musl's own allocator is slow under
+# many threads, so musl builds use mimalloc.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1.52"
+
 [dev-dependencies]
 blake3.workspace = true
 futures.workspace = true

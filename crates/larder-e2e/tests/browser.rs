@@ -1571,11 +1571,29 @@ async fn share_with_all_and_share_admin() {
     )
     .await
     .expect("the permission can be changed");
-    wait_until(
-        page,
-        "document.querySelector('.share-admin-table select')?.value === 'rw'",
-    )
-    .await;
+    // Saved: the page shows it after a reload. (Waiting here also lets the
+    // list's refetch finish before logging out, which would fail it.)
+    let saved = "document.querySelector('.share-admin-table select')?.value === 'rw'";
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        page.reload().await.expect("the page reloads");
+        wait_for_text(page, ".share-admin-table td:nth-child(3)", "Everyone").await;
+        wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+        let done = page
+            .evaluate(saved)
+            .await
+            .ok()
+            .and_then(|value| value.into_value::<bool>().ok())
+            .unwrap_or(false);
+        if done {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the new permission was not saved"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     screenshot(page, "share-admin").await;
     log_out(page).await;
 

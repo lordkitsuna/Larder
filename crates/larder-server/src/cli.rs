@@ -7,7 +7,7 @@ use clap::Subcommand;
 
 /// Larder: self-hosted file sync and share.
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(name = "larder", version)]
 pub struct Cli {
     /// Configuration file. Without it, `larder.toml` in the working directory is
     /// used if present, otherwise built-in defaults; `LARDER_*` environment

@@ -1365,3 +1365,25 @@ compile-time macro Leptos uses: accepted.
   restored into a new database and data directory (`pg_restore
   --no-owner`); the file downloaded identical.
 
+## D-054 Static release build (2026-12-21)
+- The owner chose a static musl binary, and nothing published yet.
+- `scripts/release.sh`: cargo-leptos builds the site only
+  (`--frontend-only`, release, precompressed), then cargo builds
+  `larder` for `x86_64-unknown-linux-musl` with `musl-gcc` for the C parts
+  (ring, mimalloc); the script checks `--version` and that the result is
+  static. Needs the `rust-musl` and `musl` packages (this machine's Rust is
+  the distribution's, without rustup).
+- musl builds use mimalloc as the global allocator (musl's own is slow
+  with many threads); glibc builds keep the system allocator.
+- Release profile: fat LTO, one codegen unit, and now `strip = true`.
+  Result: a 36 MiB static-pie binary, `larder 0.1.0` (the CLI is now named
+  `larder`, not after the package).
+- Checked by copying the binary alone into an empty directory and running
+  the e2e suite against it (`LARDER_BIN`): 23 of 23, four times. The D-051
+  benchmark against it matches the glibc build (108 small files/s on the
+  shared disk; listing 20 ms; rename and move 7-8 ms).
+- Found meanwhile: `share_with_all_and_share_admin` could log out while
+  Share Admin refetched its list, which then answered 500 for want of a
+  session; the test now checks the saved permission after a reload (its
+  old check passed trivially), which also lets the request finish.
+

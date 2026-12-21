@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Phases 1-11 are done. One `larder` binary server-renders the Seafile-style UI
+Phases 1-12 are done. One `larder` binary server-renders the Seafile-style UI
 with its embedded WASM bundle, connects to PostgreSQL 19 and migrates at
 startup, and opens the chunk store in `data_dir`. What works:
 - Accounts and sessions (D-014).
@@ -53,12 +53,8 @@ startup, and opens the chunk store in `data_dir`. What works:
   shares included (D-044); entries moved and copied with a decrypted folder
   picker (D-045); trash, history and snapshots with opened names (D-046).
 
-Decisions: docs/DECISIONS.md D-001 to D-050.
+Decisions: docs/DECISIONS.md D-001 to D-055.
 
 ## Next
-Finish step 12.3, release build (PLAN.md "12.3"; owner chose a static musl
-binary, nothing published yet). In the working tree: mimalloc for musl
-targets, `#[global_allocator]` in main.rs, `scripts/release.sh`. Waiting for
-the owner to install `rust-musl` and `musl` (sudo); then run the script,
-run the e2e suite with `LARDER_BIN` set to the musl binary, write D-054,
-commit. After that, phase 12 is done.
+Every phase of PLAN.md is done. Ask the owner what comes next (publishing
+a release, the open items in D-051/D-052/D-053, new features).

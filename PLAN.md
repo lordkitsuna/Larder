@@ -318,7 +318,7 @@ savings, counts).
 ### 11.4 Favorites (done, D-050)
 Star files, folders and libraries; a Favorites page in the side nav.
 
-## Phase 12: Release hardening
+## Phase 12: Release hardening (done)
 Benchmarks against targets; security review; static release build; install docs and
 a systemd unit; backup/restore guide (Postgres dump + chunk dir).
 
@@ -344,7 +344,7 @@ content types of served files), rate limits, logging of secrets. Fix
 findings with tests; `cargo audit` for known advisories. Record in a
 decision.
 
-### 12.3 Release build
+### 12.3 Release build (done, D-054)
 Release profile (LTO, one codegen unit, stripped); a static binary if
 the owner wants one (musl, with a fast allocator); `larder --version`;
 check that the binary alone serves the site.

@@ -9,6 +9,12 @@ use larder_server::Command;
 use larder_server::Config;
 use tracing_subscriber::EnvFilter;
 
+/// musl's allocator is slow under many threads; the static build uses
+/// mimalloc (D-054).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> ExitCode {
     use clap::Parser;

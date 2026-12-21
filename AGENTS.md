@@ -72,6 +72,9 @@ call it as `~/.cargo/bin/cargo-leptos` or add it to PATH), `sqlx-cli` 0.9.1 in
   change that affects pages; don't ask the owner to check what headless Chromium
   can check. Add `LARDER_E2E_SCREENSHOTS=<dir>` (e.g. the session scratchpad) to
   save PNGs of each page and look at them after a styling change.
+- Static release build: `scripts/release.sh` (needs the `rust-musl` and `musl`
+  packages; D-054). Check a release by pointing the e2e suite at the binary
+  copied alone: `LARDER_BIN=<copy> DATABASE_URL=... cargo test -p larder-e2e --features e2e --test browser`.
 - Known advisories: `~/.cargo/bin/cargo-audit audit` (before a release and after
   dependency changes; D-053 lists what is accepted).
 - Benchmarks against the performance targets (after the release build; minutes
