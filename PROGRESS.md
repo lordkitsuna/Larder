@@ -34,5 +34,5 @@ startup, and opens the chunk store in `data_dir`. What works:
 Decisions: docs/DECISIONS.md D-001 to D-030.
 
 ## Next
-Plan phase 8 (groups and sharing, PLAN.md) in steps, as was done for
-phases 6 and 7, then build them one at a time, committed to `main`.
+Step 8.1, access rules and sharing a library with users (PLAN.md "8.1"),
+committed to `main`.

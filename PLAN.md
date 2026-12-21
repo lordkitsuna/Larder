@@ -149,6 +149,41 @@ Groups and members; share libraries/folders to users and groups with r/rw;
 Shared with me, Shared with all, Share Admin pages; permission checks centralised in
 larder-core.
 
+Defaults chosen like Seafile's: any user may create groups; a share is
+read-only or read-write; only a library's owner shares it or its folders
+(recipients never re-share); the owner alone renames, deletes, changes
+history settings or restores the whole library.
+
+### 8.1 Access rules and sharing a library with users
+One place decides what a user may do with a library: `larder_core::Access`
+(`Read`, `ReadWrite`, `Owner`) and the rules for each operation, with the
+service's `library()` check replaced by an access lookup that every read
+and write goes through (the HTTP API, server functions, downloads, zips,
+uploads, history, snapshots, trash, previews, thumbnails). A `shares` table
+(library, optional folder node, user or group, permission). A Share dialog
+on the libraries page (find users by name, pick read-only or read-write,
+change or remove), a "Shared with me" page, and read-only libraries
+showing no write actions. Tests for every write being refused read-only.
+
+### 8.2 Groups
+Groups with an owner, admins and members; pages to create groups, list
+mine, manage members (add by name, set admin, remove, leave), rename and
+delete. Libraries can be shared with a group; members get the access, and
+the group's page lists its libraries.
+
+### 8.3 Sharing a folder
+Share a folder (not just a whole library) with users or groups. Recipients
+see it in "Shared with me" as its own root: the folder's contents, with
+paths inside the share, never anything outside it. Moving or renaming the
+folder keeps the share (it names the folder's node, not its path);
+deleting it ends the share until it is restored.
+
+### 8.4 Shared with all and Share Admin
+An owner can share a library with every user of the instance, read-only or
+read-write ("Shared with all" page). "Share Admin" lists everything the
+user has shared (libraries and folders, to whom, which permission) and
+changes or removes it in place.
+
 ## Phase 9: Share links
 Download links (password, expiry, view of folder), upload links (plain streaming
 upload), link management pages.
