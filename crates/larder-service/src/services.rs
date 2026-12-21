@@ -2,6 +2,7 @@
 
 use larder_db::Database;
 
+use crate::attempts::Attempts;
 use crate::chunk_writer::ChunkWriter;
 use crate::session_cookie::CookieScheme;
 use crate::thumbnails::Thumbnails;
@@ -16,4 +17,6 @@ pub struct Services {
     pub chunks: ChunkWriter,
     /// The thumbnail cache (D-030).
     pub thumbnails: Thumbnails,
+    /// Wrong-password counters (D-038).
+    pub attempts: Attempts,
 }

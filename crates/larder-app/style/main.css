@@ -1376,3 +1376,17 @@ tr.checked {
 .link-options .field {
   flex: 1;
 }
+
+/* Links in Share Admin (D-038). */
+.links-empty {
+  margin: 8px 0;
+}
+
+.links-table .actions-cell,
+.links-table .link-used {
+  white-space: nowrap;
+}
+
+.links-table .row-action {
+  visibility: visible;
+}

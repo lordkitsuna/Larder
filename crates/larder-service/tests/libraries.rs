@@ -1793,24 +1793,39 @@ async fn download_links_open_as_their_maker(pool: PgPool) {
     // The password: no cookie, a wrong one, then the cookie unlock sets.
     let mut headers = http::HeaderMap::new();
     assert!(!larder_service::is_unlocked(&open, &headers));
+    let attempts = larder_service::Attempts::default();
+    let address = |text: &str| Some(larder_service::ClientAddress(text.parse().expect("valid")));
+    let unlock = |password: &str, from: &str| {
+        larder_service::unlock(
+            &open,
+            password.to_owned(),
+            larder_service::CookieScheme::Http,
+            &attempts,
+            address(from),
+        )
+    };
     assert_eq!(
-        link_error(
-            larder_service::unlock(
-                &open,
-                "wrong password".to_owned(),
-                larder_service::CookieScheme::Http
-            )
-            .await
-        ),
+        link_error(unlock("wrong password", "192.0.2.1").await),
         "WrongPassword"
     );
-    let cookie = larder_service::unlock(
-        &open,
-        "link password".to_owned(),
-        larder_service::CookieScheme::Http,
-    )
-    .await
-    .expect("the right password unlocks");
+    let cookie = unlock("link password", "192.0.2.1")
+        .await
+        .expect("the right password unlocks");
+    // Guessing is cut off: after ten wrong tries even the right password
+    // is refused from that address for a while, but not from others.
+    for _ in 0..larder_service::TARGET_FAILURES {
+        assert_eq!(
+            link_error(unlock("guess", "192.0.2.9").await),
+            "WrongPassword"
+        );
+    }
+    assert!(
+        link_error(unlock("link password", "192.0.2.9").await).starts_with("TooManyAttempts"),
+        "the guesser is held back"
+    );
+    unlock("link password", "192.0.2.10")
+        .await
+        .expect("others still unlock");
     let pair = cookie
         .to_str()
         .expect("ASCII")
@@ -1904,4 +1919,104 @@ async fn download_links_open_as_their_maker(pool: PgPool) {
     larder_service::delete_link(&database, &alice, &again.token)
         .await
         .expect("the maker deletes it");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn links_are_listed_for_their_maker(pool: PgPool) {
+    use larder_core::Permission;
+    use larder_service::FolderRecipient;
+    use larder_service::LinkOptions;
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Docs"))
+        .await
+        .expect("the folder can be made");
+    larder_service::create_file(&database, &alice, id, &path("/Docs/a.txt"))
+        .await
+        .expect("the file can be made");
+    let docs = larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Docs"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::ReadWrite,
+    )
+    .await
+    .expect("shared");
+    let file = larder_service::create_download_link(
+        &database,
+        &alice,
+        id,
+        &path("/Docs/a.txt"),
+        LinkOptions::default(),
+    )
+    .await
+    .expect("alice's link");
+    let inbox = larder_service::create_upload_link(
+        &database,
+        &bob,
+        docs,
+        &path("/"),
+        LinkOptions::default(),
+    )
+    .await
+    .expect("bob's link through the folder share");
+    let places = |links: Vec<larder_service::MadeLink>| {
+        links
+            .into_iter()
+            .map(|made| {
+                let place = made.place.map(|place| {
+                    (
+                        place.scope,
+                        place.scope_name,
+                        place.path.to_string(),
+                        place.is_folder,
+                    )
+                });
+                (made.link.token, place)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Each sees their own, as they reach it.
+    let mine = larder_service::my_links(&database, &alice)
+        .await
+        .expect("listed");
+    assert_eq!(
+        places(mine),
+        [(
+            file.token.clone(),
+            Some((id, "Work".to_owned(), "/Docs/a.txt".to_owned(), false))
+        )]
+    );
+    let bobs = larder_service::my_links(&database, &bob)
+        .await
+        .expect("listed");
+    assert_eq!(
+        places(bobs),
+        [(
+            inbox.token.clone(),
+            Some((docs, "Docs".to_owned(), "/".to_owned(), true))
+        )]
+    );
+
+    // A deleted item or a lost share leaves the link listed, placeless.
+    larder_service::delete_path(&database, &alice, id, &path("/Docs/a.txt"))
+        .await
+        .expect("deleted");
+    larder_service::unshare_folder(&database, &alice, id, docs)
+        .await
+        .expect("unshared");
+    for (who, token) in [(&alice, &file.token), (&bob, &inbox.token)] {
+        let links = larder_service::my_links(&database, who)
+            .await
+            .expect("listed");
+        assert_eq!(places(links), [(token.clone(), None)]);
+    }
 }

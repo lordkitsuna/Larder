@@ -32,6 +32,11 @@ pub struct Config {
     pub public_url: Option<String>,
     /// How chunk writes are made durable (`LARDER_CHUNK_SYNC`, D-013).
     pub chunk_sync: ChunkSync,
+    /// Whether a reverse proxy in front sets `X-Forwarded-For`
+    /// (`LARDER_TRUST_PROXY`, D-038): then the client's address is the last
+    /// one in it. Leave off when clients reach Larder directly, or they could
+    /// claim any address.
+    pub trust_proxy: bool,
 }
 
 /// How chunk writes are made durable (D-013).
@@ -66,6 +71,7 @@ impl Default for Config {
             database_max_connections: 16,
             public_url: None,
             chunk_sync: ChunkSync::Filesystem,
+            trust_proxy: false,
         }
     }
 }
@@ -170,6 +176,18 @@ impl Config {
                 _ => {
                     return Err(ConfigError::Env {
                         variable: "LARDER_CHUNK_SYNC",
+                        value,
+                    });
+                }
+            };
+        }
+        if let Some(value) = lookup("LARDER_TRUST_PROXY") {
+            self.trust_proxy = match value.as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => {
+                    return Err(ConfigError::Env {
+                        variable: "LARDER_TRUST_PROXY",
                         value,
                     });
                 }

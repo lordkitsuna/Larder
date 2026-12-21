@@ -11,7 +11,16 @@ pub async fn log_in(username: String, password: String) -> Result<(), ServerFnEr
     use larder_service::Services;
 
     let services = expect_context::<Services>();
-    match larder_service::log_in(&services.database, &username, &password).await {
+    let from = crate::auth::client_address();
+    match larder_service::log_in_limited(
+        &services.database,
+        &services.attempts,
+        from,
+        &username,
+        &password,
+    )
+    .await
+    {
         Ok((token, _)) => {
             let cookie = larder_service::session_cookie(
                 &token,
@@ -26,6 +35,7 @@ pub async fn log_in(username: String, password: String) -> Result<(), ServerFnEr
         Err(AuthError::InvalidCredentials) => {
             Err(ServerFnError::new("Wrong username or password."))
         }
+        Err(AuthError::TooManyAttempts(wait)) => Err(ServerFnError::new(too_many(wait))),
         Err(error) => {
             leptos::logging::error!("login failed: {error}");
             Err(ServerFnError::new(
@@ -33,6 +43,25 @@ pub async fn log_in(username: String, password: String) -> Result<(), ServerFnEr
             ))
         }
     }
+}
+
+/// Where the current request came from, as the server recorded it (D-038).
+#[cfg(feature = "ssr")]
+pub fn client_address() -> Option<larder_service::ClientAddress> {
+    use_context::<http::request::Parts>().and_then(|parts| {
+        parts
+            .extensions
+            .get::<larder_service::ClientAddress>()
+            .copied()
+    })
+}
+
+/// The message for too many wrong passwords.
+#[cfg(feature = "ssr")]
+pub fn too_many(wait: larder_service::TooManyAttempts) -> String {
+    let minutes = wait.0.as_secs().div_ceil(60).max(1);
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    format!("Too many wrong passwords. Please try again in {minutes} {unit}.")
 }
 
 /// Ends the session, clears the cookie and redirects to the login page.

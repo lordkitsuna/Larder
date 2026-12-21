@@ -1,14 +1,20 @@
 //! "Share Admin": everything the user has shared, changed or removed in
-//! place (D-034).
+//! place (D-034), and their share links (D-038).
 
 use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::auth::error_message;
+use crate::format::file_href;
 use crate::format::folder_href;
+use crate::format::utc_date_time;
+use crate::icons::FileIcon;
 use crate::icons::FolderIcon;
 use crate::icons::LibraryIcon;
 use crate::libraries_page::ActionError;
+use crate::links_api::DeleteLink;
+use crate::links_api::MadeLinkInfo;
+use crate::links_api::my_links;
 use crate::sharing_api::MadeShareInfo;
 use crate::sharing_api::ShareLibrary;
 use crate::sharing_api::ShareLibraryWithGroup;
@@ -120,6 +126,7 @@ pub fn ShareAdminPage() -> impl IntoView {
         <ActionError value=actions.unshare_group.value()/>
         <ActionError value=actions.all.value()/>
         <ActionError value=actions.unshare_folder.value()/>
+        <h2 class="section-heading">"Shares"</h2>
         <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
             {move || shares.get().map(|result| match result {
                 Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
@@ -150,6 +157,133 @@ pub fn ShareAdminPage() -> impl IntoView {
                 .into_any(),
             })}
         </Transition>
+        <h2 class="section-heading">"Links"</h2>
+        <LinkList/>
+    }
+}
+
+/// The user's download and upload links: where they lead, copied or
+/// deleted in place (D-038).
+#[component]
+fn LinkList() -> impl IntoView {
+    let delete = ServerAction::<DeleteLink>::new();
+    let links = Resource::new(move || delete.version().get(), |_| my_links());
+    // The page's own address, for full links; known in the browser only.
+    let origin = RwSignal::new(String::new());
+    Effect::new(move |_| {
+        origin.set(window().location().origin().unwrap_or_default());
+    });
+    view! {
+        <ActionError value=delete.value()/>
+        <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
+            {move || links.get().map(|result| match result {
+                Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                Ok(list) if list.is_empty() => view! {
+                    <p class="muted links-empty">"You haven't made any links yet. Make one with \"Share link\" in a file's or folder's menu."</p>
+                }
+                .into_any(),
+                Ok(list) => view! {
+                    <table class="item-table links-table">
+                        <thead>
+                            <tr>
+                                <th class="icon-cell"></th>
+                                <th>"File or folder"</th>
+                                <th>"Kind"</th>
+                                <th>"Expires"</th>
+                                <th>"Used"</th>
+                                <th class="actions-cell"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {list.into_iter().map(|made| view! { <LinkRow made origin delete/> }).collect_view()}
+                        </tbody>
+                    </table>
+                }
+                .into_any(),
+            })}
+        </Transition>
+    }
+}
+
+#[component]
+fn LinkRow(
+    made: MadeLinkInfo,
+    origin: RwSignal<String>,
+    delete: ServerAction<DeleteLink>,
+) -> impl IntoView {
+    let MadeLinkInfo { link, place } = made;
+    let upload = link.kind == "upload";
+    let is_folder = place.as_ref().is_none_or(|place| place.is_folder);
+    let (name, href) = match &place {
+        Some(place) => {
+            let name = match place.path.as_str() {
+                "/" => place.scope_name.clone(),
+                path => format!("{}{path}", place.scope_name),
+            };
+            let href = if place.is_folder {
+                folder_href(&place.scope_id, &place.path)
+            } else {
+                file_href(&place.scope_id, &place.path)
+            };
+            (name, Some(href))
+        }
+        None => ("A deleted or unreachable item".to_owned(), None),
+    };
+    let expires = match link.expires_at {
+        Some(at) => utc_date_time(at),
+        None => "Never".to_owned(),
+    };
+    let used = if upload {
+        count(link.views, "visit")
+    } else {
+        format!(
+            "{} · {}",
+            count(link.views, "view"),
+            count(link.downloads, "download")
+        )
+    };
+    let page = StoredValue::new(link.href());
+    let token = StoredValue::new(link.token);
+    let copied = RwSignal::new(false);
+    view! {
+        <tr>
+            <td class="icon-cell">
+                {if is_folder { view! { <FolderIcon/> }.into_any() } else { view! { <FileIcon/> }.into_any() }}
+            </td>
+            <td>
+                {match href {
+                    Some(href) => view! { <a class="item-name" href=href>{name}</a> }.into_any(),
+                    None => view! { <span class="item-name muted">{name}</span> }.into_any(),
+                }}
+                {link.has_password.then(|| view! { <span class="muted">" · password"</span> })}
+            </td>
+            <td>{if upload { "Upload" } else { "Download" }}</td>
+            <td>{expires}</td>
+            <td class="muted link-used">{used}</td>
+            <td class="actions-cell">
+                <button type="button" class="row-action"
+                    on:click=move |_| {
+                        let url = format!("{}{}", origin.get_untracked(), page.get_value());
+                        let _ = window().navigator().clipboard().write_text(&url);
+                        copied.set(true);
+                    }>
+                    {move || if copied.get() { "Copied" } else { "Copy" }}
+                </button>
+                <button type="button" class="row-action"
+                    on:click=move |_| { delete.dispatch(DeleteLink { token: token.get_value() }); }>
+                    "Delete"
+                </button>
+            </td>
+        </tr>
+    }
+}
+
+/// "1 view", "2 views".
+fn count(number: i64, noun: &str) -> String {
+    if number == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{number} {noun}s")
     }
 }
 

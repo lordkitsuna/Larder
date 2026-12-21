@@ -45,6 +45,8 @@ pub enum AuthError {
     #[error("the username is already taken")]
     UsernameTaken,
     #[error(transparent)]
+    TooManyAttempts(#[from] crate::attempts::TooManyAttempts),
+    #[error(transparent)]
     Database(#[from] DatabaseError),
 }
 
@@ -164,6 +166,26 @@ pub async fn log_in(
         .create_session(&token.hash(), user.id, SESSION_LIFETIME)
         .await?;
     Ok((token, user))
+}
+
+/// [`log_in`], refused after too many wrong passwords for the account from
+/// the same address, or from that address at all (D-038).
+pub async fn log_in_limited(
+    database: &Database,
+    attempts: &crate::attempts::Attempts,
+    from: Option<crate::attempts::ClientAddress>,
+    username: &str,
+    password: &str,
+) -> Result<(SessionToken, UserRecord), AuthError> {
+    let target = format!("login:{}", username.trim().to_lowercase());
+    attempts.check(&target, from)?;
+    let result = log_in(database, username, password).await;
+    match &result {
+        Ok(_) => attempts.succeeded(&target, from),
+        Err(AuthError::InvalidCredentials) => attempts.failed(&target, from),
+        Err(_) => {}
+    }
+    result
 }
 
 /// The user a session token belongs to, if the session is live.

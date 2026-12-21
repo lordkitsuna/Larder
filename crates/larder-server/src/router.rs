@@ -35,6 +35,7 @@ pub fn router(config: &Config, services: Services) -> Router {
         leptos_options,
         services,
         public_origin: config.public_origin().map(Arc::from),
+        trust_proxy: config.trust_proxy,
     };
     let context_services = state.services.clone();
 

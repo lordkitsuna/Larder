@@ -967,3 +967,24 @@ Carries out D-022.
   maker (who needs write access when uploading, so a maker who lost it
   stops the link).
 
+## D-038 Wrong-password limits and link management (2026-12-20)
+- Wrong passwords for logging in and for share links are counted in
+  memory (`larder_service::Attempts`, in `Services`) per target
+  (`login:<username>` or `link:<token>`) and client address, and per
+  address over all targets. After 10 failures against one target, or 50
+  from one address, within 15 minutes, further tries are refused (even
+  with the right password) until the window from the first failure ends;
+  the right password clears that target's count. Others are not locked
+  out of an account by someone else's guessing.
+- Memory, not the database: no writes on the login path, nothing to
+  clean up; a restart forgets the counts, which is acceptable for slowing
+  guessing. Old counters are swept when there are 10,000.
+- The client address is the TCP peer (`ConnectInfo`), or with
+  `trust_proxy` (`LARDER_TRUST_PROXY`) the last `X-Forwarded-For` entry,
+  the one the proxy itself added. The session middleware records it in
+  the request as `ClientAddress`; server functions read it from the
+  request parts.
+- Share Admin gains a Links section: each link with its item (as the
+  maker reaches it, or "a deleted or unreachable item"), kind, expiry and
+  counts; Copy and Delete stay visible (a short list, unlike file rows).
+

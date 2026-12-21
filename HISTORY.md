@@ -555,3 +555,25 @@ Tests:
   two (1).txt"; Alice sees all three. The folder-link test now picks the
   dialog's download section (it raced with the new upload section).
 
+## 9.4 Link management and attempt limits (2026-12-20)
+`larder_service::Attempts` (in-memory counters per target and address,
+and per address), `ClientAddress`, `TooManyAttempts`; `log_in_limited`;
+`unlock` takes the counters; `AuthError` and `LinkError` gain
+`TooManyAttempts` (429 in the API). The server serves with
+`ConnectInfo`, records the client address in the session middleware, and
+has `trust_proxy` (`LARDER_TRUST_PROXY`). `Database::links_of_maker`,
+`my_links` (`MadeLink`, `LinkPlace`), the `my_links` server fn, and a
+Links section in Share Admin. Phase 9 is done.
+
+Tests:
+- unit: limits per target and address, per address over all targets, the
+  window passing, success clearing a target; the client address from the
+  peer or a trusted proxy's last `X-Forwarded-For` entry;
+- service (DB): links listed per maker as they reach them (library or
+  folder share), placeless once the item is deleted or the share is gone;
+  link passwords cut off after ten wrong tries from one address, not from
+  others;
+- server (DB): ten wrong logins hold back even the right password;
+- e2e: the upload-link test goes on to Share Admin, finds the link,
+  deletes it, and the link then shows as removed.
+

@@ -43,6 +43,7 @@ async fn setup(pool: PgPool) -> (Router, String, String, tempfile::TempDir) {
         cookie_scheme: CookieScheme::Http,
         chunks: ChunkWriter::start(store),
         thumbnails: Thumbnails::open(dir.path()).expect("the thumbnail cache opens"),
+        attempts: larder_service::Attempts::default(),
     };
     let cookie = format!("larder_session={}", token.to_cookie_value());
     (
@@ -955,6 +956,8 @@ async fn share_links_serve_files_without_a_session(pool: PgPool) {
         &link,
         "link password".to_owned(),
         larder_service::CookieScheme::Http,
+        &larder_service::Attempts::default(),
+        None,
     )
     .await
     .expect("unlocks");

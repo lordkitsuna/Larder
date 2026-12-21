@@ -29,6 +29,7 @@ fn unreachable_services() -> (Services, tempfile::TempDir) {
         cookie_scheme: CookieScheme::Http,
         chunks,
         thumbnails: Thumbnails::open(store.path()).expect("the thumbnail cache opens"),
+        attempts: larder_service::Attempts::default(),
     };
     (services, store)
 }

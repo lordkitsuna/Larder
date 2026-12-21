@@ -609,6 +609,7 @@ impl From<LinkError> for ApiError {
             LinkError::PasswordNeeded | LinkError::WrongPassword => StatusCode::FORBIDDEN,
             LinkError::BadPassword | LinkError::BadExpiry => StatusCode::BAD_REQUEST,
             LinkError::Exists => StatusCode::CONFLICT,
+            LinkError::TooManyAttempts(_) => StatusCode::TOO_MANY_REQUESTS,
             LinkError::Files(_) => {
                 let LinkError::Files(error) = error else {
                     unreachable!("matched above")

@@ -1,4 +1,4 @@
-//! Server functions for share links (D-035).
+//! Server functions for share links (D-035, D-037, D-038).
 
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -17,6 +17,27 @@ pub struct LinkInfo {
     pub expires_at: Option<i64>,
     pub views: i64,
     pub downloads: i64,
+    /// Seconds since 1970.
+    pub created_at: i64,
+}
+
+/// One of the user's links in Share Admin (D-038).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MadeLinkInfo {
+    pub link: LinkInfo,
+    /// Where its item is; `None` when it no longer works.
+    pub place: Option<LinkPlaceInfo>,
+}
+
+/// Where a link's item is, as its maker reaches it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPlaceInfo {
+    /// The library's or folder share's id.
+    pub scope_id: String,
+    pub scope_name: String,
+    /// The item's path inside the scope.
+    pub path: String,
+    pub is_folder: bool,
 }
 
 impl LinkInfo {
@@ -100,6 +121,7 @@ pub(crate) mod server {
     pub fn link_error(error: LinkError) -> ServerFnError {
         match error {
             LinkError::Files(error) => crate::files_api::server::files_error(error),
+            LinkError::TooManyAttempts(wait) => ServerFnError::new(crate::auth::too_many(wait)),
             other => {
                 let message = other.to_string();
                 let mut chars = message.chars();
@@ -120,6 +142,7 @@ pub(crate) mod server {
             expires_at: link.expires_at,
             views: link.views,
             downloads: link.downloads,
+            created_at: link.created_at,
         }
     }
 }
@@ -184,6 +207,27 @@ pub async fn create_link(
     }
     .map_err(server::link_error)?;
     Ok(server::link_info(link))
+}
+
+/// All links the signed-in user made, newest first.
+#[server(endpoint = "my_links")]
+pub async fn my_links() -> Result<Vec<MadeLinkInfo>, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let links = larder_service::my_links(&services.database, &user)
+        .await
+        .map_err(server::link_error)?;
+    Ok(links
+        .into_iter()
+        .map(|made| MadeLinkInfo {
+            link: server::link_info(made.link),
+            place: made.place.map(|place| LinkPlaceInfo {
+                scope_id: place.scope.to_string(),
+                scope_name: place.scope_name,
+                path: place.path.to_string(),
+                is_folder: place.is_folder,
+            }),
+        })
+        .collect())
 }
 
 /// Deletes a link the signed-in user made.
@@ -299,9 +343,15 @@ pub async fn unlock_link(token: String, password: String) -> Result<(), ServerFn
     let link = larder_service::open_link(&services.database, &token)
         .await
         .map_err(server::link_error)?;
-    let cookie = larder_service::unlock(&link, password, services.cookie_scheme)
-        .await
-        .map_err(server::link_error)?;
+    let cookie = larder_service::unlock(
+        &link,
+        password,
+        services.cookie_scheme,
+        &services.attempts,
+        crate::auth::client_address(),
+    )
+    .await
+    .map_err(server::link_error)?;
     expect_context::<leptos_axum::ResponseOptions>()
         .insert_header(http::header::SET_COOKIE, cookie);
     Ok(())

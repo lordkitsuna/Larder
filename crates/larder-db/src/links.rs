@@ -151,6 +151,23 @@ impl Database {
         Ok(row.map(|row| link_record!(row)))
     }
 
+    /// All of `maker`'s links, newest first.
+    pub async fn links_of_maker(&self, maker: UserId) -> Result<Vec<LinkRecord>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"SELECT token, library_id, scope_id, node_id, maker_id, kind, password_hash,
+                      extract(epoch FROM expires_at)::bigint AS expires_at,
+                      views, downloads,
+                      extract(epoch FROM created_at)::bigint AS "created_at!"
+               FROM share_links
+               WHERE maker_id = $1
+               ORDER BY created_at DESC, token"#,
+            maker.get(),
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows.into_iter().map(|row| link_record!(row)).collect())
+    }
+
     /// Deletes `maker`'s link `token`; whether there was one.
     pub async fn delete_link(&self, maker: UserId, token: &str) -> Result<bool, DatabaseError> {
         let result = sqlx::query!(

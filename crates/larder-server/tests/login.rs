@@ -33,6 +33,7 @@ async fn app(pool: PgPool) -> (Router, tempfile::TempDir) {
         cookie_scheme: CookieScheme::Http,
         chunks,
         thumbnails: Thumbnails::open(store.path()).expect("the thumbnail cache opens"),
+        attempts: larder_service::Attempts::default(),
     };
     (larder_server::router(&Config::default(), services), store)
 }
@@ -119,6 +120,20 @@ async fn wrong_password_sets_no_cookie(pool: PgPool) {
     assert!(
         headers.get(header::SET_COOKIE).is_none(),
         "no cookie for a failed login ({status})"
+    );
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn guessing_a_password_is_cut_off(pool: PgPool) {
+    let (app, _store) = app(pool).await;
+    for _ in 0..larder_service::TARGET_FAILURES {
+        let (_, headers) = post_login(&app, "guess").await;
+        assert!(headers.get(header::SET_COOKIE).is_none(), "a wrong guess");
+    }
+    let (status, headers) = post_login(&app, "correct%20horse").await;
+    assert!(
+        headers.get(header::SET_COOKIE).is_none(),
+        "even the right password waits after ten wrong ones ({status})"
     );
 }
 

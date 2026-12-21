@@ -23,3 +23,9 @@ database_max_connections = 16
 # "per_file" (fsync each file; slower for many small files, but flushes
 # nothing else on a shared filesystem).
 # chunk_sync = "filesystem"
+
+# Whether a reverse proxy in front of Larder sets X-Forwarded-For
+# (LARDER_TRUST_PROXY): then the client's address, used to limit wrong
+# passwords, is the last entry of that header. Leave false when clients
+# connect directly, or they could claim any address.
+# trust_proxy = false

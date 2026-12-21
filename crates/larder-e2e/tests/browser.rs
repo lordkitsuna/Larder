@@ -1901,6 +1901,31 @@ async fn upload_through_a_link() {
         texts(page, "a.item-name").await,
         ["one.txt", "two (1).txt", "two.txt"]
     );
+
+    // Share Admin lists the link; Alice deletes it there and it stops.
+    click(page, ".side-nav a[href='/share-admin']").await;
+    wait_for_text(page, ".links-table a.item-name", "Shared/Inbox").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let row = texts(page, ".links-table tbody td").await;
+    assert_eq!(row[2], "Upload", "{row:?}");
+    assert!(
+        row[4].ends_with(" visit") || row[4].ends_with(" visits"),
+        "{row:?}"
+    );
+    screenshot(page, "share-admin-links").await;
+    click_text(page, ".links-table .row-action", "Delete").await;
+    wait_until(
+        page,
+        "document.querySelector('.links-empty')?.innerText.startsWith('You haven\\'t made any links yet.') === true",
+    )
+    .await;
+    page.goto(link.as_str()).await.expect("the link opens");
+    wait_for_text(
+        page,
+        ".empty-state p",
+        "This link doesn't exist or was removed.",
+    )
+    .await;
     harness.finish().await;
 }
 

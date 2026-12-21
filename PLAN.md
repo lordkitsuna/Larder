@@ -184,7 +184,7 @@ read-write ("Shared with all" page). "Share Admin" lists everything the
 user has shared (libraries and folders, to whom, which permission) and
 changes or removes it in place.
 
-## Phase 9: Share links
+## Phase 9: Share links (done)
 Download links (password, expiry, view of folder), upload links (plain streaming
 upload), link management pages.
 
@@ -214,7 +214,7 @@ password, if set) upload files into that folder, streamed like ordinary
 uploads; existing files are never replaced (a taken name gets a number).
 The uploader can't see what is in the folder.
 
-### 9.4 Link management and attempt limits
+### 9.4 Link management and attempt limits (done, D-038)
 "Links" in Share Admin lists the user's download and upload links (item,
 created, expiry, counts), copies or deletes them. Wrong passwords for links
 and for logging in are limited (per link or account and per address), so

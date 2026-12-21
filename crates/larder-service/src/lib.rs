@@ -4,6 +4,7 @@
 
 pub use larder_db::UserRecord;
 
+mod attempts;
 mod auth;
 mod chunk_writer;
 mod current_user;
@@ -20,11 +21,18 @@ mod sharing;
 mod thumbnails;
 mod uploads;
 
+pub use attempts::ADDRESS_FAILURES;
+pub use attempts::ATTEMPT_WINDOW;
+pub use attempts::Attempts;
+pub use attempts::ClientAddress;
+pub use attempts::TARGET_FAILURES;
+pub use attempts::TooManyAttempts;
 pub use auth::AuthError;
 pub use auth::SESSION_LIFETIME;
 pub use auth::change_password;
 pub use auth::create_user;
 pub use auth::log_in;
+pub use auth::log_in_limited;
 pub use auth::log_out;
 pub use auth::session_user;
 pub use chunk_writer::ChunkWriter;
@@ -99,7 +107,9 @@ pub use libraries::restore_library;
 pub use libraries::set_history_days;
 pub use links::LinkError;
 pub use links::LinkOptions;
+pub use links::LinkPlace;
 pub use links::MAX_LINK_DAYS;
+pub use links::MadeLink;
 pub use links::OpenLink;
 pub use links::count_link_download;
 pub use links::count_link_view;
@@ -108,6 +118,7 @@ pub use links::create_upload_link;
 pub use links::delete_link;
 pub use links::download_link_of;
 pub use links::is_unlocked;
+pub use links::my_links;
 pub use links::open_link;
 pub use links::unlock;
 pub use links::upload_link_of;

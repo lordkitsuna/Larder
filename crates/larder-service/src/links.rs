@@ -4,6 +4,8 @@
 //! ordinary service functions then run as the maker, so every access rule
 //! (and the maker losing access) applies unchanged.
 
+use crate::attempts::Attempts;
+use crate::attempts::ClientAddress;
 use std::time::Duration;
 use std::time::SystemTime;
 
@@ -47,6 +49,8 @@ pub enum LinkError {
     PasswordNeeded,
     #[error("wrong password")]
     WrongPassword,
+    #[error(transparent)]
+    TooManyAttempts(#[from] crate::attempts::TooManyAttempts),
     #[error("a link password needs {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters")]
     BadPassword,
     #[error("a link lasts 1 to {MAX_LINK_DAYS} days")]
@@ -287,6 +291,73 @@ pub async fn open_link(database: &Database, token: &str) -> Result<OpenLink, Lin
     })
 }
 
+/// One of the user's links, for the Links list in Share Admin (D-038).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MadeLink {
+    pub link: LinkRecord,
+    /// Where its item is as the maker sees it; `None` while the item is
+    /// deleted or the maker can no longer read it (the link doesn't work).
+    pub place: Option<LinkPlace>,
+}
+
+/// Where a link's item is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPlace {
+    /// The library or folder share the link was made through.
+    pub scope: LibraryId,
+    /// The library's name, or the shared folder's.
+    pub scope_name: String,
+    /// The item's path inside the scope.
+    pub path: EntryPath,
+    pub is_folder: bool,
+}
+
+/// All links `user` has made, newest first.
+pub async fn my_links(database: &Database, user: &UserRecord) -> Result<Vec<MadeLink>, LinkError> {
+    let links = database.links_of_maker(user.id).await?;
+    let mut made = Vec::with_capacity(links.len());
+    for link in links {
+        let place = link_place(database, user, &link).await?;
+        made.push(MadeLink { link, place });
+    }
+    Ok(made)
+}
+
+async fn link_place(
+    database: &Database,
+    user: &UserRecord,
+    link: &LinkRecord,
+) -> Result<Option<LinkPlace>, LinkError> {
+    let found = async {
+        let scope = scope(database, user, link.scope, Access::Read).await?;
+        let real = path_in(database, link.library, link.node).await?;
+        Ok::<_, FilesError>((scope, real))
+    };
+    let (scope, real) = match found.await {
+        Ok(found) => found,
+        Err(error @ (FilesError::Database(_) | FilesError::Storage(_))) => {
+            return Err(LinkError::Files(error));
+        }
+        Err(_) => return Ok(None),
+    };
+    let Some(path) = scope.inside(&real) else {
+        return Ok(None);
+    };
+    let Some(entry) = database.resolve_path(link.library, real.names()).await? else {
+        return Ok(None);
+    };
+    let scope_name = match scope.folder_name() {
+        Some(name) => name.to_string(),
+        None => scope.library.name.to_string(),
+    };
+    Ok(Some(LinkPlace {
+        scope: link.scope,
+        scope_name,
+        path,
+        is_folder: entry.is_folder,
+    }))
+}
+
 /// Uploads a file called `name` through an upload link into its folder,
 /// as the link's maker; a taken name gets a number, so nothing is ever
 /// replaced. Returns the name it got.
@@ -362,7 +433,8 @@ pub fn is_unlocked(link: &OpenLink, headers: &HeaderMap) -> bool {
 }
 
 /// Checks the link's password; on success, the `Set-Cookie` value that
-/// unlocks the link in this browser for a day.
+/// unlocks the link in this browser for a day. Refused after too many
+/// wrong passwords from `from` (D-038).
 ///
 /// # Panics
 /// Never: the cookie is hex digits and fixed attributes.
@@ -370,20 +442,24 @@ pub async fn unlock(
     link: &OpenLink,
     password: String,
     scheme: CookieScheme,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
 ) -> Result<HeaderValue, LinkError> {
     let (Some(hash), Some(value)) = (link.link.password_hash.clone(), unlock_value(&link.link))
     else {
         return Err(LinkError::NotFound);
     };
-    if password.len() > MAX_PASSWORD_LENGTH {
-        return Err(LinkError::WrongPassword);
-    }
-    let matches = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
-        .await
-        .map_err(|_| FilesError::Storage("checking the password failed".to_owned()))?;
+    let target = format!("link:{}", link.link.token);
+    attempts.check(&target, from)?;
+    let matches = password.len() <= MAX_PASSWORD_LENGTH
+        && tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+            .await
+            .map_err(|_| FilesError::Storage("checking the password failed".to_owned()))?;
     if !matches {
+        attempts.failed(&target, from);
         return Err(LinkError::WrongPassword);
     }
+    attempts.succeeded(&target, from);
     let cookie = format!(
         "{}={}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
         cookie_name(&link.link.token),

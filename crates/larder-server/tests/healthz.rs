@@ -33,6 +33,7 @@ async fn healthz_is_ok_with_a_database(pool: PgPool) {
         cookie_scheme: CookieScheme::Http,
         chunks,
         thumbnails: Thumbnails::open(store.path()).expect("the thumbnail cache opens"),
+        attempts: larder_service::Attempts::default(),
     };
     let response = larder_server::router(&Config::default(), services)
         .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())

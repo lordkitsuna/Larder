@@ -14,6 +14,8 @@ pub struct AppState {
     /// `public_url`'s origin, accepted by the Origin check besides the request's
     /// own host.
     pub public_origin: Option<Arc<str>>,
+    /// Whether to take the client's address from `X-Forwarded-For` (D-038).
+    pub trust_proxy: bool,
 }
 
 impl FromRef<AppState> for LeptosOptions {

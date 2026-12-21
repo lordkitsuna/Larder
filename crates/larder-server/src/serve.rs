@@ -63,6 +63,7 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
             path: config.data_dir.join("thumbnails"),
             source,
         })?,
+        attempts: larder_service::Attempts::default(),
     };
     crate::jobs::spawn(
         services.database.clone(),
@@ -83,7 +84,10 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         );
     }
     tracing::info!("listening on http://{}", config.listen);
-    axum::serve(listener, router(&config, services))
+    // The peer's address feeds the wrong-password limits (D-038).
+    let app =
+        router(&config, services).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
