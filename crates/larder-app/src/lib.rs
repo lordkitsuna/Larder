@@ -1,6 +1,8 @@
 //! Larder's user interface: Leptos components rendered on the server (`ssr`)
 //! and hydrated in the browser (`hydrate`), plus the server functions they call.
 
+mod admin_api;
+mod admin_page;
 mod app;
 mod auth;
 mod encrypted_library;

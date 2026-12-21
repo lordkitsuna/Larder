@@ -1164,3 +1164,29 @@ Refines D-007's two columns per entry.
 - The encrypted folder view links to History and Trash (whole libraries
   only, as D-033) and offers History in file rows' menus.
 
+## D-047 Administering users (2026-12-20)
+- The owner's choices for phase 11 (PLAN.md): quotas count current files
+  of owned libraries at listed sizes; no quota until an admin sets one;
+  deleting a user transfers or deletes their libraries; admins see
+  metadata only.
+- An admin area at `/admin/users`, linked from the user menu for admins;
+  its server fns check the role (`AdminError::NotAdmin` otherwise).
+- Users: add (as `larder admin create-user` does), reset password (ends
+  all of their sessions), make admin or member, set quota, delete. The
+  last administrator can't be made a member or deleted: the admin rows are
+  locked (`FOR UPDATE`) while checking, so two changes can't both pass.
+  Admins can't delete themselves.
+- Quotas are `users.quota_bytes` (NULL: none). The dialog takes sizes such
+  as "10 GiB"; KB/MB/GB/TB mean the binary units the interface shows.
+  Usage is computed on demand: current files of live owned libraries,
+  less 40 bytes per chunk in encrypted ones (D-042). Enforcement is step
+  11.2.
+- Deleting with an heir moves every library (deleted ones too) to the heir
+  in one transaction; a live library whose name the heir uses becomes
+  "Name (from user)" (numbered, shortened to fit 255 bytes); shares of
+  those libraries with the heir go. Deleting without one marks and purges
+  the user's libraries at once (no 30-day wait: the admin chose to delete
+  them), then the user; chunk GC frees the space later. Either way the
+  user's links go (links act as their maker, D-035), as do their shares
+  and memberships (cascades); authorship in history becomes empty.
+

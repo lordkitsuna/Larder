@@ -4,6 +4,7 @@
 
 pub use larder_db::UserRecord;
 
+mod admin;
 mod attempts;
 mod auth;
 mod chunk_writer;
@@ -22,6 +23,14 @@ mod sharing;
 mod thumbnails;
 mod uploads;
 
+pub use admin::AdminError;
+pub use admin::AdminUser;
+pub use admin::admin_create_user;
+pub use admin::admin_delete_user;
+pub use admin::admin_reset_password;
+pub use admin::admin_set_quota;
+pub use admin::admin_set_role;
+pub use admin::admin_users;
 pub use attempts::ADDRESS_FAILURES;
 pub use attempts::ATTEMPT_WINDOW;
 pub use attempts::Attempts;

@@ -723,3 +723,25 @@ Tests:
   file from its history, and deletes and restores a folder from the trash,
   all with opened names.
 
+## 11.1 Admin: users (2026-12-20)
+Migration `0014_quotas.sql` (`users.quota_bytes`); larder-db `admin.rs`
+(`all_users`, `usage_by_owner`, `set_quota`, `set_admin`,
+`libraries_of_owner`, `delete_user_giving_libraries`, `delete_user`,
+`free_library_name`); service `admin.rs` (`AdminError`, `AdminUser`,
+`admin_users`, `admin_create_user`, `admin_reset_password`,
+`admin_set_role`, `admin_set_quota`, `admin_delete_user`) and
+`auth::set_password`; app `admin_api.rs` and `admin_page.rs`
+(`/admin/users`), "Admin" in the user menu for admins, `parse_size`.
+
+Tests:
+- larder-db: taken library names get " (from user)", numbered and
+  shortened;
+- larder-app: sizes parse in binary units;
+- service (DB) `admins_manage_users`: members refused, usage (old versions
+  not counted), quotas, the last admin, password reset ending sessions,
+  deletion with an heir (renamed clash, share with the heir gone) and
+  with libraries, no self-deletion;
+- e2e `administer_users` (helper `create_user_with` for admins): no admin
+  area for members; add a user, a refused and a set quota, a role, a
+  password reset, and deleting users both ways.
+

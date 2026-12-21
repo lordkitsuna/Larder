@@ -1,0 +1,187 @@
+//! Administration of users (D-047): only for administrators, who see
+//! metadata, not content.
+
+use larder_core::Role;
+use larder_core::UserId;
+use larder_core::Username;
+use larder_db::Database;
+use larder_db::DatabaseError;
+use larder_db::UserRecord;
+
+use crate::auth::AuthError;
+
+/// Why an administrative action failed.
+#[derive(Debug, thiserror::Error)]
+pub enum AdminError {
+    #[error("only administrators can do this")]
+    NotAdmin,
+    #[error("there is no such user")]
+    NotFound,
+    #[error("the last administrator can't be made a member or deleted")]
+    LastAdmin,
+    #[error("you can't delete your own account")]
+    Yourself,
+    #[error("the libraries can't go to the user being deleted")]
+    SameHeir,
+    #[error("a quota can't be negative")]
+    BadQuota,
+    #[error(transparent)]
+    Auth(#[from] AuthError),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+}
+
+/// A user on the admin pages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminUser {
+    pub user: UserRecord,
+    /// Seconds since 1970.
+    pub created_at: i64,
+    /// Bytes; `None` for no quota.
+    pub quota: Option<i64>,
+    /// Bytes of current files in the libraries they own (D-047).
+    pub usage: i64,
+}
+
+fn require_admin(user: &UserRecord) -> Result<(), AdminError> {
+    if user.role.is_admin() {
+        Ok(())
+    } else {
+        Err(AdminError::NotAdmin)
+    }
+}
+
+/// Every user, with quota and usage.
+pub async fn admin_users(
+    database: &Database,
+    admin: &UserRecord,
+) -> Result<Vec<AdminUser>, AdminError> {
+    require_admin(admin)?;
+    let usage = database.usage_by_owner().await?;
+    Ok(database
+        .all_users()
+        .await?
+        .into_iter()
+        .map(|record| AdminUser {
+            usage: usage.get(&record.user.id).copied().unwrap_or_default(),
+            user: record.user,
+            created_at: record.created_at,
+            quota: record.quota,
+        })
+        .collect())
+}
+
+/// Creates an account.
+pub async fn admin_create_user(
+    database: &Database,
+    admin: &UserRecord,
+    username: &Username,
+    display_name: &str,
+    password: &str,
+    role: Role,
+) -> Result<UserId, AdminError> {
+    require_admin(admin)?;
+    Ok(crate::auth::create_user(database, username, display_name, password, role).await?)
+}
+
+/// Gives user `id` a new password and ends their sessions.
+pub async fn admin_reset_password(
+    database: &Database,
+    admin: &UserRecord,
+    id: UserId,
+    password: &str,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    if database.user_by_id(id).await?.is_none() {
+        return Err(AdminError::NotFound);
+    }
+    Ok(crate::auth::set_password(database, id, password).await?)
+}
+
+/// Makes user `id` an administrator or a member.
+pub async fn admin_set_role(
+    database: &Database,
+    admin: &UserRecord,
+    id: UserId,
+    role: Role,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    if database.user_by_id(id).await?.is_none() {
+        return Err(AdminError::NotFound);
+    }
+    if database.set_admin(id, role.is_admin()).await? {
+        Ok(())
+    } else {
+        Err(AdminError::LastAdmin)
+    }
+}
+
+/// Sets user `id`'s quota in bytes; `None` removes it.
+pub async fn admin_set_quota(
+    database: &Database,
+    admin: &UserRecord,
+    id: UserId,
+    quota: Option<i64>,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    if quota.is_some_and(|bytes| bytes < 0) {
+        return Err(AdminError::BadQuota);
+    }
+    if database.set_quota(id, quota).await? {
+        Ok(())
+    } else {
+        Err(AdminError::NotFound)
+    }
+}
+
+/// Deletes user `id`: their libraries go to `heir`, or with `None` are
+/// deleted at once with them (D-047). Their links go too (links act as
+/// their maker, D-035).
+pub async fn admin_delete_user(
+    database: &Database,
+    admin: &UserRecord,
+    id: UserId,
+    heir: Option<UserId>,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    if id == admin.id {
+        return Err(AdminError::Yourself);
+    }
+    if database.user_by_id(id).await?.is_none() {
+        return Err(AdminError::NotFound);
+    }
+    let deleted = match heir {
+        Some(heir) if heir == id => return Err(AdminError::SameHeir),
+        Some(heir) => {
+            if database.user_by_id(heir).await?.is_none() {
+                return Err(AdminError::NotFound);
+            }
+            database.delete_user_giving_libraries(id, heir).await?
+        }
+        None => {
+            // The last administrator stays, libraries and all.
+            if database
+                .all_users()
+                .await?
+                .iter()
+                .filter(|record| record.user.role.is_admin())
+                .map(|record| record.user.id)
+                .eq([id])
+            {
+                return Err(AdminError::LastAdmin);
+            }
+            for library in database.libraries_of_owner(id).await? {
+                // Live libraries are marked deleted first; purging takes
+                // only deleted ones.
+                let _ = database.delete_library(library).await;
+                database.purge_library(library).await?;
+            }
+            database.delete_user(id).await?
+        }
+    };
+    if deleted {
+        Ok(())
+    } else {
+        Err(AdminError::LastAdmin)
+    }
+}

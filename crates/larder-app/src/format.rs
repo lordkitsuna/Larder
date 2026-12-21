@@ -72,6 +72,38 @@ pub fn format_size(bytes: i64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// Bytes in `text`, a size as an admin types it: a number (decimals
+/// allowed) and a unit, B, KiB, MiB, GiB or TiB, also written KB, MB, GB or
+/// TB, meaning the same binary units `format_size` shows (D-047). Empty text
+/// is `Ok(None)`: no quota.
+#[cfg(any(feature = "ssr", test))]
+pub fn parse_size(text: &str) -> Result<Option<i64>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let split = text
+        .find(|character: char| !(character.is_ascii_digit() || character == '.'))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let invalid = || "Enter a size such as 10 GiB, or nothing for no quota.".to_owned();
+    let number: f64 = number.parse().map_err(|_| invalid())?;
+    let power = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 0,
+        "k" | "kb" | "kib" => 1,
+        "m" | "mb" | "mib" => 2,
+        "g" | "gb" | "gib" => 3,
+        "t" | "tb" | "tib" => 4,
+        _ => return Err(invalid()),
+    };
+    let bytes = (number * 1024_f64.powi(power)).round();
+    if !(0.0..9.0e18).contains(&bytes) {
+        return Err(invalid());
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "checked to fit above")]
+    Ok(Some(bytes as i64))
+}
+
 /// Link to a folder of a library. The path goes in the query string (`p`),
 /// which the server and the browser decode the same way (D-016).
 pub fn folder_href(library_id: &str, path: &str) -> String {
@@ -206,6 +238,19 @@ pub fn join_path(parent: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sizes_parse_in_binary_units() {
+        use super::parse_size;
+        assert_eq!(parse_size(""), Ok(None));
+        assert_eq!(parse_size("512"), Ok(Some(512)));
+        assert_eq!(parse_size("10 GiB"), Ok(Some(10 << 30)));
+        assert_eq!(parse_size("10gb"), Ok(Some(10 << 30)));
+        assert_eq!(parse_size("1.5 MiB"), Ok(Some(3 << 19)));
+        assert!(parse_size("ten GiB").is_err());
+        assert!(parse_size("10 PB").is_err());
+        assert!(parse_size("99999999 TiB").is_err());
+    }
+
     use super::*;
 
     #[test]

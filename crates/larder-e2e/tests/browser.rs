@@ -2391,6 +2391,125 @@ async fn share_an_encrypted_folder() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn administer_users() {
+    let mut harness = Harness::start("admin_users").await;
+    create_user_with(
+        &harness.work_dir,
+        &harness.database.url,
+        "root",
+        "Root",
+        "root password",
+        true,
+    )
+    .await;
+    create_user(
+        &harness.work_dir,
+        &harness.database.url,
+        "bob",
+        "Bob",
+        "bob's password",
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+
+    // Members have no admin area.
+    open_user_menu(page).await;
+    let items = texts(page, ".user-menu .menu-item").await;
+    assert!(!items.iter().any(|item| item == "Admin"), "{items:?}");
+    click(page, ".user-menu summary").await;
+    wait_until(page, "!document.querySelector('.user-menu').open").await;
+    log_out(page).await;
+
+    // An administrator manages users from the user menu.
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "root", "root password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    open_user_menu(page).await;
+    click_text(page, ".user-menu .menu-item", "Admin").await;
+    wait_until(page, "location.pathname === '/admin/users'").await;
+    wait_for_text(page, ".admin-users .item-name", "Bob (bob)").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    click_text(page, ".pane-title .toolbar button", "+ Add User").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=username]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=username]", "carol").await;
+    type_into(page, ".modal input[name=display_name]", "Carol").await;
+    type_into(page, ".modal input[name=password]", "carol's password").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".admin-users .item-name", "Carol (carol)").await;
+
+    row_menu(page, "Bob (bob)", "Set quota").await;
+    type_into(page, ".modal input[name=quota]", "ten").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(
+        page,
+        ".modal .form-error",
+        "Enter a size such as 10 GiB, or nothing for no quota.",
+    )
+    .await;
+    // The refused quota answered 500, which the browser logs: expected.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let unexpected: Vec<String> = drain(&mut harness.problems)
+        .into_iter()
+        .filter(|problem| !(problem.contains("500") && problem.contains("/api/admin_set_quota")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+    page.evaluate("document.querySelector('.modal input[name=quota]').value = '1 GiB'")
+        .await
+        .expect("the quota is typed");
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".admin-users td", "0 B of 1.0 GiB").await;
+
+    page.evaluate(
+        "[...document.querySelectorAll('.admin-users tbody tr')] \
+           .find(row => row.querySelector('.item-name').textContent === 'Carol (carol)') \
+           .querySelector('details.row-menu').open = true",
+    )
+    .await
+    .expect("the menu opens");
+    click_text(page, ".row-menu[open] .menu-item", "Make admin").await;
+    wait_until(
+        page,
+        "[...document.querySelectorAll('.admin-users tbody tr')] \
+           .some(row => row.innerText.includes('Carol (carol)') && row.children[1].innerText === 'Admin')",
+    )
+    .await;
+
+    row_menu(page, "Bob (bob)", "Reset password").await;
+    type_into(page, ".modal input[name=password]", "bob's new password").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(
+        page,
+        ".notice",
+        "The password was changed; their sessions ended.",
+    )
+    .await;
+    screenshot(page, "admin-users").await;
+
+    // Carol goes with her libraries; Bob's go to Alice.
+    row_menu(page, "Carol (carol)", "Delete").await;
+    page.evaluate("document.querySelectorAll('.modal input[type=radio]')[1].click()")
+        .await
+        .expect("deleting the libraries is chosen");
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    row_menu(page, "Bob (bob)", "Delete").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    let names = texts(page, ".admin-users .item-name").await;
+    assert_eq!(names, ["Alice (alice)", "Root (root)"]);
+    harness.finish().await;
+}
+
 /// Sets the dialog's password fields in order (the dialogs read them on
 /// submit).
 async fn set_passwords(page: &Page, values: &[&str]) {
@@ -2626,16 +2745,40 @@ async fn create_user(
     display_name: &str,
     password: &str,
 ) {
+    create_user_with(
+        work_dir,
+        database_url,
+        username,
+        display_name,
+        password,
+        false,
+    )
+    .await;
+}
+
+/// `create_user`, making an administrator if `admin`.
+async fn create_user_with(
+    work_dir: &Path,
+    database_url: &str,
+    username: &str,
+    display_name: &str,
+    password: &str,
+    admin: bool,
+) {
     use tokio::io::AsyncWriteExt;
 
+    let mut args = vec![
+        "admin",
+        "create-user",
+        username,
+        "--display-name",
+        display_name,
+    ];
+    if admin {
+        args.push("--admin");
+    }
     let mut child = Command::new(larder_binary())
-        .args([
-            "admin",
-            "create-user",
-            username,
-            "--display-name",
-            display_name,
-        ])
+        .args(args)
         .env("LARDER_DATABASE_URL", database_url)
         .current_dir(work_dir)
         .stdin(Stdio::piped())

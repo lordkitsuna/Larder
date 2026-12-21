@@ -55,6 +55,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("groups") view=GroupsPage/>
                     <Route path=path!("groups/:id") view=GroupPage/>
                     <Route path=path!("settings") view=SettingsPage/>
+                    <Route path=path!("admin/users") view=crate::admin_page::AdminUsersPage/>
                 </ParentRoute>
             </Routes>
         </Router>

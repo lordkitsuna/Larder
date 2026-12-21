@@ -72,6 +72,22 @@ pub async fn create_user(
     }
 }
 
+/// Sets a new password for user `id` without the old one (an
+/// administrator's reset) and ends all of their sessions.
+///
+/// # Panics
+/// If the blocking hashing task panics, which would be a bug.
+pub(crate) async fn set_password(
+    database: &Database,
+    id: UserId,
+    password: &str,
+) -> Result<(), AuthError> {
+    let hash = hash_new_password(password).await?;
+    // No session's token hashes to all zeroes: every session ends.
+    database.replace_password(id, &hash, &[0; 32]).await?;
+    Ok(())
+}
+
 /// Checks the rules for a new password and hashes it on a blocking thread.
 async fn hash_new_password(password: &str) -> Result<String, AuthError> {
     if password.chars().count() < MIN_PASSWORD_LENGTH {

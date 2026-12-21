@@ -298,7 +298,7 @@ Decisions (the owner's, 2026-12-20):
   delete or transfer libraries, but can't browse or download content that
   isn't shared with them.
 
-### 11.1 Admin: users
+### 11.1 Admin: users (done, D-047)
 An admin area (only for admins, linked from the user menu): users with
 role, quota and usage; create users, reset passwords, change roles, set
 quotas, delete users (transfer or delete their libraries). The last admin

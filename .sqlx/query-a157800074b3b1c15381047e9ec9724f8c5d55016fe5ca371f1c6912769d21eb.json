@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM library_shares WHERE user_id = $1 AND library_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a157800074b3b1c15381047e9ec9724f8c5d55016fe5ca371f1c6912769d21eb"
+}
