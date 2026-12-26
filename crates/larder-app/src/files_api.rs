@@ -1035,6 +1035,8 @@ pub struct FileShown {
     /// The files before and after this one in its folder, by name.
     pub previous: Option<String>,
     pub next: Option<String>,
+    /// Starred by the user (D-050).
+    pub starred: bool,
 }
 
 /// Text shown in the viewer: at most this many bytes.
@@ -1070,6 +1072,10 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         })?;
     let entry = files[position];
     let size = entry.size.unwrap_or_default();
+    let starred = larder_service::favorite_nodes(&services.database, &user, id)
+        .await
+        .map_err(server::files_error)?
+        .contains(&entry.node_id);
     let (viewer, text, html, truncated) =
         server::preview(&services, &user, id, &path, name.as_str()).await?;
     Ok(FileShown {
@@ -1087,5 +1093,6 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
             .checked_sub(1)
             .map(|index| files[index].name.clone()),
         next: files.get(position + 1).map(|entry| entry.name.clone()),
+        starred,
     })
 }

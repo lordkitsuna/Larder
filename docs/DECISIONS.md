@@ -1521,3 +1521,21 @@ From the headless tour (phase 13):
 - On phones the day headings stay; the e2e harness waits for a save's
   request to answer before reloading (a reload could cancel it).
 
+## D-062 The file page acts on its file (2026-12-21)
+- The file page has the star next to the file's name, and for users who
+  may write: Share (the link dialog), Rename (the page follows the new
+  name) and Delete (back to the folder). Read-only users see History and
+  Download as before.
+- Images: "Actual size" (or a click on the image) shows the image at its
+  own size, scrolling; "Full screen" fills the screen with it (the
+  browser's Fullscreen API).
+- CSV and TSV files show as a table, the first row as its header (RFC
+  4180 quoting), at most 1,000 rows, with "Show as text". The preview
+  holds the first 1 MiB, so a cut-off last line is dropped. Share links'
+  file pages show tables the same way.
+- "Icons" in the plan were done in 13.2 (D-057, file kinds).
+- History Settings takes its choice from the setting it fetches, not
+  from the library list it was opened from: reopened straight after a
+  save, before the list reloaded, it showed the old choice (a rare e2e
+  failure under load).
+

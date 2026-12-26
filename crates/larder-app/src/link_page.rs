@@ -125,6 +125,7 @@ fn LinkedFileView(token: String, file: LinkedFile) -> impl IntoView {
         download.clone(),
         text,
         html,
+        truncated,
     );
     let trail = folder.map(|(root, path)| {
         let token = token.clone();

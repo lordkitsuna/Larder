@@ -1988,3 +1988,90 @@ tr.selected .star,
   text-decoration: line-through;
   color: var(--text-muted);
 }
+
+/* The file page (D-062). */
+.file-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.file-title .star {
+  visibility: visible;
+}
+
+.preview-image-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.preview-image-frame .preview-image {
+  cursor: zoom-in;
+}
+
+.preview-image-frame.zoomed {
+  display: block;
+  max-height: 80vh;
+  overflow: auto;
+}
+
+.preview-image-frame.zoomed .preview-image {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.preview-image-frame:fullscreen {
+  align-items: center;
+  padding: 0;
+  background: #111;
+}
+
+.preview-image-frame:fullscreen:not(.zoomed) .preview-image {
+  max-width: 100vw;
+  max-height: 100vh;
+}
+
+.csv-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0;
+}
+
+.csv-wrap {
+  width: fit-content;
+  max-width: 100%;
+  max-height: 75vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.csv-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.csv-table th,
+.csv-table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid #f0f0f0;
+  text-align: left;
+  white-space: pre-wrap;
+  vertical-align: top;
+}
+
+.csv-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--side-bg);
+  font-weight: 600;
+}
+
+.hidden {
+  display: none !important;
+}

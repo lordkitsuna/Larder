@@ -1,24 +1,41 @@
-//! A file's page: its details and a preview (D-028). The path is the `p`
+//! A file's page: its details and a preview (D-028), with what can be done
+//! to it there: star, share, rename, delete (D-062). The path is the `p`
 //! query parameter, as for folders.
 
 use leptos::prelude::*;
 use leptos_meta::Title;
+use leptos_router::hooks::use_navigate;
 use leptos_router::hooks::use_params_map;
 use leptos_router::hooks::use_query_map;
 
 use crate::auth::error_message;
+use crate::files_api::DeleteEntry;
 use crate::files_api::FileShown;
+use crate::files_api::RenameEntry;
 use crate::files_api::Viewer;
 use crate::files_api::file_preview;
 use crate::format::download_href;
 use crate::format::file_href;
+use crate::format::folder_href;
 use crate::format::format_size;
 use crate::format::history_href;
 use crate::format::join_path;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
 use crate::format::view_href;
+use crate::libraries_page::ActionError;
+use crate::libraries_page::DialogButtons;
 use crate::library_page::breadcrumbs;
+use crate::link_dialog::LinkDialog;
+use crate::modal::Modal;
+
+/// The dialog open on the file page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileDialog {
+    Link,
+    Rename,
+    Delete,
+}
 
 /// The file page.
 #[component]
@@ -56,11 +73,39 @@ fn FileView(preview: FileShown) -> impl IntoView {
         truncated,
         previous,
         next,
+        starred,
     } = preview;
-    let folder = match path.rsplit_once('/') {
-        Some(("", _)) | None => "/".to_owned(),
-        Some((folder, _)) => folder.to_owned(),
-    };
+    let can_write = library.access != "r";
+    let dialog = RwSignal::new(None::<FileDialog>);
+    let close = Callback::new(move |()| dialog.set(None));
+    let rename = ServerAction::<RenameEntry>::new();
+    let delete = ServerAction::<DeleteEntry>::new();
+    // Renamed or deleted: go to the file's new address, or its folder.
+    let new_name = RwSignal::new(name.clone());
+    let navigate = use_navigate();
+    let place = StoredValue::new((library.id.clone(), path.clone()));
+    {
+        let navigate = navigate.clone();
+        Effect::new(move |_| {
+            if matches!(rename.value().get(), Some(Ok(()))) {
+                let (id, path) = place.get_value();
+                let folder = parent_of(&path);
+                dialog.set(None);
+                navigate(
+                    &file_href(&id, &join_path(&folder, &new_name.get_untracked())),
+                    Default::default(),
+                );
+            }
+        });
+    }
+    Effect::new(move |_| {
+        if matches!(delete.value().get(), Some(Ok(()))) {
+            let (id, path) = place.get_value();
+            dialog.set(None);
+            navigate(&folder_href(&id, &parent_of(&path)), Default::default());
+        }
+    });
+    let folder = parent_of(&path);
     let crumbs = breadcrumbs(&library.id, &library.name, &path);
     let sibling = |name: Option<String>, label: &'static str, title: &'static str| {
         match name {
@@ -80,6 +125,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
         download_href(&library.id, &path),
         text,
         html,
+        truncated,
     );
     let more = truncated.then(|| {
         view! {
@@ -91,11 +137,19 @@ fn FileView(preview: FileShown) -> impl IntoView {
     view! {
         <Title text=format!("{name} · Larder")/>
         <div class="pane-title">
-            <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
+            <div class="file-title">
+                <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
+                <crate::favorites::Star library_id=library.id.clone() path=path.clone() starred/>
+            </div>
             <div class="toolbar">
                 {sibling(previous, "‹", "Previous file")}
                 {sibling(next, "›", "Next file")}
                 <a class="button subtle" href=history_href(&library.id, &path)>"History"</a>
+                {can_write.then(|| view! {
+                    <button type="button" class="button subtle" on:click=move |_| dialog.set(Some(FileDialog::Link))>"Share"</button>
+                    <button type="button" class="button subtle" on:click=move |_| dialog.set(Some(FileDialog::Rename))>"Rename"</button>
+                    <button type="button" class="button subtle" on:click=move |_| dialog.set(Some(FileDialog::Delete))>"Delete"</button>
+                })}
                 <a class="button" href=download_href(&library.id, &path) download rel="external">"Download"</a>
             </div>
         </div>
@@ -105,11 +159,60 @@ fn FileView(preview: FileShown) -> impl IntoView {
         </p>
         {body}
         {more}
+        {move || dialog.get().map(|which| {
+            let (id, path) = place.get_value();
+            let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+            match which {
+                FileDialog::Link => view! {
+                    <LinkDialog library_id=id path name is_folder=false on_close=close/>
+                }
+                .into_any(),
+                FileDialog::Rename => view! {
+                    <Modal title="Rename".to_owned() on_close=close>
+                        <ActionForm action=rename>
+                            <input type="hidden" name="library_id" value=id/>
+                            <input type="hidden" name="path" value=path/>
+                            <label class="field">
+                                <span>"New name"</span>
+                                <input type="text" name="name" required autofocus value=name
+                                    on:input=move |event| new_name.set(event_target_value(&event))/>
+                            </label>
+                            <ActionError value=rename.value()/>
+                            <DialogButtons submit="Rename" on_cancel=close pending=rename.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
+                FileDialog::Delete => view! {
+                    <Modal title="Delete".to_owned() on_close=close>
+                        <ActionForm action=delete>
+                            <input type="hidden" name="library_id" value=id/>
+                            <input type="hidden" name="path" value=path/>
+                            <p>"Delete the file " <strong>{name}</strong> "?"</p>
+                            <p class="muted">"It stays in the library's trash for 30 days."</p>
+                            <ActionError value=delete.value()/>
+                            <DialogButtons submit="Delete" danger=true on_cancel=close pending=delete.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
+            }
+        })}
+    }
+}
+
+/// The folder `path` is in (`/` for the root).
+fn parent_of(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some(("", _)) | None => "/".to_owned(),
+        Some((folder, _)) => folder.to_owned(),
     }
 }
 
 /// The viewer of a file: `source` serves it inline, `download` as a
-/// download; `text` and `html` are the content of text and Markdown files.
+/// download; `text` and `html` are the content of text and Markdown files,
+/// `truncated` if they stop early. Tables (CSV, TSV) show as tables
+/// (D-062).
 pub(crate) fn preview_body(
     viewer: Viewer,
     name: &str,
@@ -117,12 +220,16 @@ pub(crate) fn preview_body(
     download: String,
     text: Option<String>,
     html: Option<String>,
+    truncated: bool,
 ) -> AnyView {
+    if matches!(viewer, Viewer::Text)
+        && let Some(delimiter) = crate::csv_table::delimiter_of(name)
+    {
+        return view! { <crate::csv_table::CsvTable text=text.unwrap_or_default() delimiter truncated/> }
+            .into_any();
+    }
     match viewer {
-        Viewer::Image => view! {
-            <div class="preview-media"><img class="preview-image" src=source alt=name.to_owned()/></div>
-        }
-        .into_any(),
+        Viewer::Image => view! { <ImageView source name=name.to_owned()/> }.into_any(),
         Viewer::Audio => view! {
             <div class="preview-media"><audio controls preload="metadata" src=source></audio></div>
         }
@@ -144,5 +251,32 @@ pub(crate) fn preview_body(
             </div>
         }
         .into_any(),
+    }
+}
+
+/// An image fitted to the page; a click (or "Actual size") shows it at
+/// its own size, scrolling, and "Full screen" fills the screen (D-062).
+#[component]
+fn ImageView(source: String, name: String) -> impl IntoView {
+    let zoomed = RwSignal::new(false);
+    let frame = NodeRef::<leptos::html::Div>::new();
+    let toggle = move |_| zoomed.update(|value| *value = !*value);
+    view! {
+        <div class="preview-image-tools">
+            <button type="button" class="button subtle zoom-button" aria-pressed=move || zoomed.get().to_string()
+                on:click=toggle>
+                {move || if zoomed.get() { "Fit" } else { "Actual size" }}
+            </button>
+            <button type="button" class="button subtle" on:click=move |_| {
+                if let Some(frame) = frame.get() {
+                    // Refused (not allowed, or no full-screen support): the
+                    // image just stays in the page.
+                    let _ = frame.request_fullscreen();
+                }
+            }>"Full screen"</button>
+        </div>
+        <div class="preview-media preview-image-frame" class:zoomed=move || zoomed.get() node_ref=frame>
+            <img class="preview-image" src=source alt=name on:click=toggle/>
+        </div>
     }
 }

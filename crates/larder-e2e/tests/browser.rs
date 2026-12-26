@@ -1064,6 +1064,135 @@ async fn library_history_settings() {
 }
 
 #[tokio::test]
+async fn act_on_a_file_page() {
+    let harness = Harness::start("file_page").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Files").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Files").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        r#"pick('.upload-menu input[multiple]', [
+            new File(['name,qty\nApple,"3, fresh"\nPear,1\n'], 'data.csv'),
+            new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0))], 'pic.png'),
+        ])"#,
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 2",
+    )
+    .await;
+
+    // A CSV file is a table, or its text (D-062).
+    click_text(page, "a.item-name", "data.csv").await;
+    wait_for_text(page, ".crumb.current", "data.csv").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    assert_eq!(texts(page, ".csv-table thead th").await, ["name", "qty"]);
+    assert_eq!(
+        texts(page, ".csv-table tbody td").await,
+        ["Apple", "3, fresh", "Pear", "1"]
+    );
+    screenshot(page, "file-csv").await;
+    click_text(page, ".csv-tools button", "Show as text").await;
+    wait_until(
+        page,
+        "getComputedStyle(document.querySelector('pre.preview-text')).display !== 'none' \
+           && getComputedStyle(document.querySelector('.csv-wrap')).display === 'none'",
+    )
+    .await;
+
+    // Starred from its page, and still after a reload.
+    click(page, ".file-title .star").await;
+    wait_until(
+        page,
+        "document.querySelector('.file-title .star.starred') !== null",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    page.reload().await.expect("the page reloads");
+    wait_until(
+        page,
+        "document.querySelector('.file-title .star.starred') !== null",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // Shared by link from its page.
+    click_text(page, ".pane-title .toolbar button", "Share").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download button[type=submit]') !== null",
+    )
+    .await;
+    click(page, ".link-download button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download .link-url-field')?.value.includes('/d/') === true",
+    )
+    .await;
+    click(page, ".modal .modal-close").await;
+
+    // Renamed: the page follows it.
+    click_text(page, ".pane-title .toolbar button", "Rename").await;
+    page.evaluate(
+        "{ const input = document.querySelector('.modal input[name=name]'); input.value = 'table.csv'; \
+           input.dispatchEvent(new Event('input', { bubbles: true })) }",
+    )
+    .await
+    .expect("the name is typed");
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, ".crumb.current", "table.csv").await;
+    wait_until(page, "location.search.includes('table.csv')").await;
+
+    // The image: actual size and back, full screen.
+    click_text(page, ".pane-title .toolbar a", "‹").await;
+    wait_for_text(page, ".crumb.current", "pic.png").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click(page, ".zoom-button").await;
+    wait_until(
+        page,
+        "document.querySelector('.preview-image-frame.zoomed') !== null",
+    )
+    .await;
+    click(page, ".zoom-button").await;
+    wait_until(
+        page,
+        "document.querySelector('.preview-image-frame.zoomed') === null",
+    )
+    .await;
+    click_text(page, ".preview-image-tools button", "Full screen").await;
+    wait_until(
+        page,
+        "document.fullscreenElement?.classList.contains('preview-image-frame') === true",
+    )
+    .await;
+    page.evaluate("document.exitFullscreen()")
+        .await
+        .expect("full screen ends");
+
+    // Deleted: back to its folder, without it.
+    click_text(page, ".pane-title .toolbar button", "Delete").await;
+    wait_for_text(page, ".modal strong", "pic.png").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(page, "location.pathname.endsWith('/file') === false").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    assert_eq!(texts(page, "a.item-name").await, ["table.csv"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn preview_files() {
     let harness = Harness::start("preview").await;
     harness.log_in().await;

@@ -341,14 +341,22 @@ fn HistoryDialog(
 ) -> impl IntoView {
     let id = library.id.clone();
     let settings = Resource::new(move || id.clone(), library_settings);
-    let keep_all = library.history_days.is_none();
+    // The list the dialog was opened from may not show a change just saved:
+    // the setting fetched with the space used is the current one.
+    let listed = library.history_days.is_none();
+    let keep_all = move || {
+        settings
+            .get()
+            .and_then(Result::ok)
+            .map_or(listed, |settings| settings.library.history_days.is_none())
+    };
     view! {
         <Modal title="History Settings".to_owned() on_close=on_close>
             <ActionForm action>
                 <input type="hidden" name="id" value=library.id.clone()/>
                 <p>"How long " <strong>{library.name.clone()}</strong> " keeps earlier versions and deleted items:"</p>
                 <label class="choice">
-                    <input type="radio" name="keep" value="year" checked=!keep_all/>
+                    <input type="radio" name="keep" value="year" prop:checked=move || !keep_all()/>
                     <span>
                         "One year"
                         <span class="choice-note">
@@ -357,7 +365,7 @@ fn HistoryDialog(
                     </span>
                 </label>
                 <label class="choice">
-                    <input type="radio" name="keep" value="all" checked=keep_all/>
+                    <input type="radio" name="keep" value="all" prop:checked=keep_all/>
                     <span>
                         "Keep everything"
                         <span class="choice-note">"Every version, snapshot and deleted item, until the library is deleted."</span>

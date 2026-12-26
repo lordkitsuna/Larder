@@ -857,3 +857,7 @@ a new link together with its password (D-060).
 The library history grouped by day with times, narrowed by date and file
 name, and each change's files listed (D-061). The file page follows.
 
+## 13.6 The file page (2026-12-21)
+Star, share, rename and delete on the file page; image actual size and
+full screen; CSV and TSV as tables (D-062).
+

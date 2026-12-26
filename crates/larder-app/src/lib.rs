@@ -6,6 +6,7 @@ mod admin_page;
 mod app;
 mod auth;
 mod changes_page;
+mod csv_table;
 mod encrypted_library;
 mod encryption;
 mod favorites;
