@@ -1,0 +1,55 @@
+# What the maintainer has approved. An agent changes this file only after an
+# explicit yes, and says so in the commit message.
+
+[dependencies]
+approved = [
+    "argon2",
+    "axum",
+    "blake3",
+    "chacha20poly1305",
+    "chromiumoxide",
+    "clap",
+    "console_error_panic_hook",
+    "crc32fast",
+    "criterion",
+    "fastcdc",
+    "futures",
+    "getrandom",
+    "http",
+    "httpdate",
+    "image",
+    "js-sys",
+    "leptos",
+    "leptos_axum",
+    "leptos_meta",
+    "leptos_router",
+    "mimalloc",
+    "pulldown-cmark",
+    "reqwest",
+    "rpassword",
+    "rust-embed",
+    "rustix",
+    "serde",
+    "sqlx",
+    "tempfile",
+    "thiserror",
+    "tokio",
+    "toml",
+    "tower",
+    "tracing",
+    "tracing-subscriber",
+    "uuid",
+    "wasm-bindgen",
+    "wasm-bindgen-futures",
+    "web-sys",
+    "zip",
+    "zstd",
+]
+
+# Uses of unsafe code per file.
+[unsafe.approved]
+
+# Shared lints this project sets differently, for example:
+# [lints.unsafe_code]
+# level = "deny"
+# reason = "why"

@@ -156,6 +156,9 @@ Extra checks before a commit:
   (Chromium on PATH or `LARDER_CHROME`). `LARDER_E2E_SCREENSHOTS=<dir>` saves
   PNGs; look at them after a styling change. Don't ask the owner to check
   what headless Chromium can check.
+- `python3 scripts/check_standards.py approvals .`: every outside crate and
+  every use of unsafe code is listed in `standards.toml`, which changes only
+  with the maintainer's yes.
 
 Builds and other tools:
 - Release build: `~/.cargo/bin/cargo-leptos build --release --precompress` →
