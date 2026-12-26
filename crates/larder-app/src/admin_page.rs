@@ -12,6 +12,7 @@ use crate::admin_api::AdminResetPassword;
 use crate::admin_api::AdminSetQuota;
 use crate::admin_api::AdminSetRole;
 use crate::admin_api::AdminTransferLibrary;
+use crate::admin_api::AdminTurnOffTwoFactor;
 use crate::admin_api::AdminUserInfo;
 use crate::admin_api::StorageInfo;
 use crate::admin_api::UserChoice;
@@ -32,6 +33,7 @@ enum UserDialog {
     Add,
     Quota(AdminUserInfo),
     Password(AdminUserInfo),
+    TwoFactor(AdminUserInfo),
     Delete(AdminUserInfo),
 }
 
@@ -52,6 +54,7 @@ pub fn AdminUsersPage() -> impl IntoView {
     let password = ServerAction::<AdminResetPassword>::new();
     let role = ServerAction::<AdminSetRole>::new();
     let delete = ServerAction::<AdminDeleteUser>::new();
+    let two_factor = ServerAction::<AdminTurnOffTwoFactor>::new();
     let users = Resource::new(
         move || {
             (
@@ -59,6 +62,7 @@ pub fn AdminUsersPage() -> impl IntoView {
                 quota.version().get(),
                 role.version().get(),
                 delete.version().get(),
+                two_factor.version().get(),
             )
         },
         |_| admin_users(),
@@ -70,6 +74,9 @@ pub fn AdminUsersPage() -> impl IntoView {
         let done = create.value().with(|value| matches!(value, Some(Ok(()))))
             || quota.value().with(|value| matches!(value, Some(Ok(()))))
             || password.value().with(|value| matches!(value, Some(Ok(()))))
+            || two_factor
+                .value()
+                .with(|value| matches!(value, Some(Ok(()))))
             || delete.value().with(|value| matches!(value, Some(Ok(()))));
         if done {
             if password.value().with(|value| matches!(value, Some(Ok(())))) {
@@ -85,6 +92,7 @@ pub fn AdminUsersPage() -> impl IntoView {
         quota.value().set(None);
         password.value().set(None);
         delete.value().set(None);
+        two_factor.value().set(None);
         role.value().set(None);
         notice.set(None);
         dialog.set(Some(next));
@@ -132,6 +140,9 @@ pub fn AdminUsersPage() -> impl IntoView {
                 UserDialog::Add => view! { <AddUserDialog action=create on_close=close/> }.into_any(),
                 UserDialog::Quota(user) => view! { <QuotaDialog user action=quota on_close=close/> }.into_any(),
                 UserDialog::Password(user) => view! { <PasswordDialog user action=password on_close=close/> }.into_any(),
+                UserDialog::TwoFactor(user) => {
+                    view! { <TwoFactorDialog user action=two_factor on_close=close/> }.into_any()
+                }
                 UserDialog::Delete(user) => {
                     let others: Vec<AdminUserInfo> = users
                         .get_untracked()
@@ -172,7 +183,10 @@ fn UserRow(
     view! {
         <tr>
             <td><span class="item-name">{shown_name(&user)}</span></td>
-            <td>{if user.is_admin { "Admin" } else { "Member" }}</td>
+            <td>
+                {if user.is_admin { "Admin" } else { "Member" }}
+                {user.two_factor.then(|| view! { <span class="badge two-factor-badge" title="Two-factor sign-in is on">"2FA"</span> })}
+            </td>
             <td class="muted">{used}</td>
             <td class="time-cell" title=utc_date_time(user.created_at)>{relative_time(now, user.created_at)}</td>
             <td class="actions-cell">
@@ -187,6 +201,12 @@ fn UserRow(
                             close_menu();
                             open(UserDialog::Password(target.get_value()));
                         }>"Reset password"</button>
+                        {user.two_factor.then(|| view! {
+                            <button type="button" class="menu-item" role="menuitem" on:click=move |_| {
+                                close_menu();
+                                open(UserDialog::TwoFactor(target.get_value()));
+                            }>"Turn off two-factor"</button>
+                        })}
                         <button type="button" class="menu-item" role="menuitem" on:click=move |_| {
                             close_menu();
                             role.dispatch(AdminSetRole { user_id: target.get_value().id, admin: make });
@@ -275,6 +295,28 @@ fn PasswordDialog(
                 <p class="muted">"They are logged out everywhere."</p>
                 <ActionError value=action.value()/>
                 <DialogButtons submit="Reset" on_cancel=on_close pending=action.pending()/>
+            </ActionForm>
+        </Modal>
+    }
+}
+
+#[component]
+fn TwoFactorDialog(
+    user: AdminUserInfo,
+    action: ServerAction<AdminTurnOffTwoFactor>,
+    on_close: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <Modal title="Turn Off Two-Factor Sign-In".to_owned() on_close>
+            <ActionForm action>
+                <input type="hidden" name="user_id" value=user.id.to_string()/>
+                <p>
+                    <strong>{shown_name(&user)}</strong>
+                    " will sign in with their password alone until they turn two-factor sign-in on again. "
+                    "Do this only for someone who has lost both their app and their recovery codes."
+                </p>
+                <ActionError value=action.value()/>
+                <DialogButtons submit="Turn off" on_cancel=on_close pending=action.pending()/>
             </ActionForm>
         </Modal>
     }

@@ -18,6 +18,8 @@ pub struct AdminUserRecord {
     pub created_at: i64,
     /// Bytes; `None` for no quota.
     pub quota: Option<i64>,
+    /// Whether two-factor sign-in is on (D-063).
+    pub two_factor: bool,
 }
 
 /// A live library as the admin pages list it (D-049).
@@ -66,7 +68,9 @@ impl Database {
     pub async fn all_users(&self) -> Result<Vec<AdminUserRecord>, DatabaseError> {
         let rows = sqlx::query!(
             r#"SELECT id, username, display_name, is_admin, quota_bytes,
-                      extract(epoch FROM created_at)::bigint AS "created_at!"
+                      extract(epoch FROM created_at)::bigint AS "created_at!",
+                      EXISTS (SELECT 1 FROM user_totp t
+                              WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL) AS "two_factor!"
                FROM users ORDER BY username"#
         )
         .fetch_all(self.pool())
@@ -77,6 +81,7 @@ impl Database {
                 user: user_record(row.id, &row.username, row.display_name, row.is_admin),
                 created_at: row.created_at,
                 quota: row.quota_bytes,
+                two_factor: row.two_factor,
             })
             .collect())
     }

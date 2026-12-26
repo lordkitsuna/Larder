@@ -43,6 +43,8 @@ pub struct AdminUser {
     pub quota: Option<i64>,
     /// Bytes of current files in the libraries they own (D-047).
     pub usage: i64,
+    /// Whether two-factor sign-in is on (D-063).
+    pub two_factor: bool,
 }
 
 fn require_admin(user: &UserRecord) -> Result<(), AdminError> {
@@ -69,6 +71,7 @@ pub async fn admin_users(
             user: record.user,
             created_at: record.created_at,
             quota: record.quota,
+            two_factor: record.two_factor,
         })
         .collect())
 }
@@ -98,6 +101,21 @@ pub async fn admin_reset_password(
         return Err(AdminError::NotFound);
     }
     Ok(crate::auth::set_password(database, id, password).await?)
+}
+
+/// Turns off user `id`'s two-factor sign-in, for someone who lost their
+/// app and recovery codes (D-063).
+pub async fn admin_turn_off_two_factor(
+    database: &Database,
+    admin: &UserRecord,
+    id: UserId,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    if database.user_by_id(id).await?.is_none() {
+        return Err(AdminError::NotFound);
+    }
+    database.disable_two_factor(id).await?;
+    Ok(())
 }
 
 /// Makes user `id` an administrator or a member.

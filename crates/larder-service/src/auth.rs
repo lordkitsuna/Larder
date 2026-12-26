@@ -46,6 +46,17 @@ pub enum AuthError {
     UsernameTaken,
     #[error(transparent)]
     TooManyAttempts(#[from] crate::attempts::TooManyAttempts),
+    /// A wrong or already used code from the app, or an unknown recovery
+    /// code (D-063).
+    #[error("wrong code")]
+    WrongCode,
+    /// The sign-in waiting for its second step has expired or was used.
+    #[error("the sign-in has expired")]
+    SignInExpired,
+    #[error("two-factor sign-in is already on")]
+    TwoFactorOn,
+    #[error("two-factor sign-in is not on")]
+    TwoFactorOff,
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }
@@ -106,7 +117,7 @@ async fn hash_new_password(password: &str) -> Result<String, AuthError> {
 
 /// Whether `password` is the user's current password (blocking work on a
 /// blocking thread). A user that no longer exists has no password.
-async fn is_current_password(
+pub(crate) async fn is_current_password(
     database: &Database,
     user_id: UserId,
     password: &str,
@@ -148,7 +159,31 @@ pub async fn change_password(
     Ok(())
 }
 
-/// Checks a username and password and starts a session. Unknown users,
+/// How long a sign-in waits for its second step (D-063).
+pub const LOGIN_CHALLENGE_LIFETIME: Duration = Duration::from_secs(5 * 60);
+
+/// What a right password leads to.
+#[derive(Debug)]
+pub enum SignIn {
+    /// A session has started.
+    Done(SessionToken, UserRecord),
+    /// The user has two-factor sign-in on: the session starts once a code
+    /// is given with this challenge token ([`log_in_code`]).
+    NeedsCode(SessionToken),
+}
+
+impl SignIn {
+    /// The session, if the sign-in needed no second step.
+    pub fn into_session(self) -> Option<(SessionToken, UserRecord)> {
+        match self {
+            Self::Done(token, user) => Some((token, user)),
+            Self::NeedsCode(_) => None,
+        }
+    }
+}
+
+/// Checks a username and password and starts a session, or, with
+/// two-factor sign-in on, a challenge for the second step. Unknown users,
 /// invalid usernames and wrong passwords all give
 /// [`AuthError::InvalidCredentials`] after the same amount of work.
 ///
@@ -158,7 +193,7 @@ pub async fn log_in(
     database: &Database,
     username: &str,
     password: &str,
-) -> Result<(SessionToken, UserRecord), AuthError> {
+) -> Result<SignIn, AuthError> {
     if password.len() > MAX_PASSWORD_LENGTH {
         return Err(AuthError::InvalidCredentials);
     }
@@ -178,10 +213,20 @@ pub async fn log_in(
         return Err(AuthError::InvalidCredentials);
     };
     let token = SessionToken::generate();
+    let second_step = database
+        .two_factor(user.id)
+        .await?
+        .is_some_and(|setting| setting.enabled);
+    if second_step {
+        database
+            .create_login_challenge(&token.hash(), user.id, LOGIN_CHALLENGE_LIFETIME)
+            .await?;
+        return Ok(SignIn::NeedsCode(token));
+    }
     database
         .create_session(&token.hash(), user.id, SESSION_LIFETIME)
         .await?;
-    Ok((token, user))
+    Ok(SignIn::Done(token, user))
 }
 
 /// [`log_in`], refused after too many wrong passwords for the account from
@@ -192,7 +237,7 @@ pub async fn log_in_limited(
     from: Option<crate::attempts::ClientAddress>,
     username: &str,
     password: &str,
-) -> Result<(SessionToken, UserRecord), AuthError> {
+) -> Result<SignIn, AuthError> {
     let target = format!("login:{}", username.trim().to_lowercase());
     attempts.check(&target, from)?;
     let result = log_in(database, username, password).await;
@@ -202,6 +247,42 @@ pub async fn log_in_limited(
         Err(_) => {}
     }
     result
+}
+
+/// The second step of a sign-in: a code from the user's app or one of their
+/// recovery codes, with the challenge token [`log_in`] gave. Wrong codes
+/// count against the same limits as wrong passwords (D-038), per account.
+pub async fn log_in_code(
+    database: &Database,
+    attempts: &crate::attempts::Attempts,
+    from: Option<crate::attempts::ClientAddress>,
+    challenge: &SessionToken,
+    code: &str,
+) -> Result<(SessionToken, UserRecord), AuthError> {
+    let Some(user_id) = database.login_challenge_user(&challenge.hash()).await? else {
+        return Err(AuthError::SignInExpired);
+    };
+    let target = format!("code:{}", user_id.get());
+    attempts.check(&target, from)?;
+    if !crate::two_factor::code_is_good(database, user_id, code).await? {
+        attempts.failed(&target, from);
+        return Err(AuthError::WrongCode);
+    }
+    attempts.succeeded(&target, from);
+    let token = SessionToken::generate();
+    let user = database
+        .finish_login_challenge(&challenge.hash(), &token.hash(), SESSION_LIFETIME)
+        .await?
+        .ok_or(AuthError::SignInExpired)?;
+    Ok((token, user))
+}
+
+/// Drops a sign-in challenge, when the visitor starts over.
+pub async fn cancel_log_in(
+    database: &Database,
+    challenge: &SessionToken,
+) -> Result<(), DatabaseError> {
+    database.delete_login_challenge(&challenge.hash()).await
 }
 
 /// The user a session token belongs to, if the session is live.

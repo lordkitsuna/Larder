@@ -18,6 +18,8 @@ async fn user(database: &Database, name: &str) -> UserRecord {
     larder_service::log_in(database, name, "long enough")
         .await
         .expect("the test user can log in")
+        .into_session()
+        .expect("no second step")
         .1
 }
 

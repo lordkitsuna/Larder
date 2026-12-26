@@ -861,3 +861,8 @@ name, and each change's files listed (D-061). The file page follows.
 Star, share, rename and delete on the file page; image actual size and
 full screen; CSV and TSV as tables (D-062).
 
+## 13.7 Two-factor sign-in (2026-12-26)
+TOTP with an authenticator app, set up from a QR code or the key and
+confirmed with a code; ten recovery codes, each working once; codes
+refused when replayed; wrong codes limited like passwords; an
+administrator can turn it off for a user (D-063).

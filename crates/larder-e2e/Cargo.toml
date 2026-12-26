@@ -16,6 +16,7 @@ e2e = []
 chromiumoxide = "0.9.1"
 futures.workspace = true
 larder-chunk.workspace = true
+larder-service.workspace = true
 reqwest.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "time"] }

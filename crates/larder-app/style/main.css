@@ -235,6 +235,76 @@ a {
   max-width: 360px;
 }
 
+/* Two-factor sign-in (D-063). */
+.settings-section + .settings-section {
+  margin-top: 32px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.two-factor .narrow-form + .narrow-form {
+  margin-top: 16px;
+}
+
+.setup-steps {
+  padding-left: 20px;
+}
+
+.totp-qr svg {
+  display: block;
+  width: 200px;
+  height: 200px;
+}
+
+.totp-key code,
+.recovery-codes code {
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+  user-select: all;
+}
+
+.totp-key {
+  overflow-wrap: anywhere;
+}
+
+.recovery-codes {
+  max-width: 480px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #f3c27e;
+  border-radius: 6px;
+  background: #fff8ee;
+}
+
+.recovery-codes ol {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 6px 32px;
+  margin: 8px 0 0;
+  padding-left: 24px;
+}
+
+.badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--side-bg);
+  color: #555;
+  font-size: 11px;
+  line-height: 18px;
+  vertical-align: middle;
+}
+
+.login-card .restart-form {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.login-card .restart-form .link-button {
+  color: var(--accent);
+}
+
 .form-success {
   margin: 0 0 16px;
   color: #2e7d32;

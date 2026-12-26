@@ -392,5 +392,5 @@ History grouped by day with real dates, a jump to a date, a filter by
 name, and the files of a batch change listed; the file page gets share,
 rename, delete and star; image zoom and full screen; CSV as a table.
 
-### 13.7 Two-factor sign-in
+### 13.7 Two-factor sign-in (done, D-063)
 TOTP with recovery codes; later security keys (WebAuthn).

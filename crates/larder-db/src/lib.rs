@@ -21,6 +21,7 @@ mod shares;
 mod snapshots;
 mod trash;
 mod tree;
+mod two_factor;
 mod users;
 
 pub use admin::AdminLibraryRecord;
@@ -67,5 +68,6 @@ pub use trash::TrashRecord;
 pub use tree::EntryRecord;
 pub use tree::OnConflict;
 pub use tree::TreeError;
+pub use two_factor::TwoFactorRecord;
 pub use users::CreateUserError;
 pub use users::UserRecord;

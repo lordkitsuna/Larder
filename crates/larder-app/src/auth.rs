@@ -4,32 +4,49 @@ use leptos::prelude::*;
 
 use crate::user_info::UserInfo;
 
-/// Checks the credentials, sets the session cookie and redirects home.
+/// Checks the credentials, sets the session cookie and redirects home. With
+/// two-factor sign-in on, it sets the challenge cookie instead and sends the
+/// visitor to the code form (D-063).
 #[server(endpoint = "login")]
 pub async fn log_in(username: String, password: String) -> Result<(), ServerFnError> {
     use larder_service::AuthError;
     use larder_service::Services;
+    use larder_service::SignIn;
 
     let services = expect_context::<Services>();
     let from = crate::auth::client_address();
-    match larder_service::log_in_limited(
+    let result = larder_service::log_in_limited(
         &services.database,
         &services.attempts,
         from,
         &username,
         &password,
     )
-    .await
-    {
-        Ok((token, _)) => {
-            let cookie = larder_service::session_cookie(
-                &token,
-                larder_service::SESSION_LIFETIME,
-                services.cookie_scheme,
+    .await;
+    let response = expect_context::<leptos_axum::ResponseOptions>();
+    match result {
+        Ok(SignIn::Done(token, _)) => {
+            response.insert_header(
+                http::header::SET_COOKIE,
+                larder_service::session_cookie(
+                    &token,
+                    larder_service::SESSION_LIFETIME,
+                    services.cookie_scheme,
+                ),
             );
-            expect_context::<leptos_axum::ResponseOptions>()
-                .insert_header(http::header::SET_COOKIE, cookie);
             leptos_axum::redirect("/");
+            Ok(())
+        }
+        Ok(SignIn::NeedsCode(challenge)) => {
+            response.insert_header(
+                http::header::SET_COOKIE,
+                larder_service::login_challenge_cookie(
+                    &challenge,
+                    larder_service::LOGIN_CHALLENGE_LIFETIME,
+                    services.cookie_scheme,
+                ),
+            );
+            leptos_axum::redirect(CODE_STEP_PATH);
             Ok(())
         }
         Err(AuthError::InvalidCredentials) => {
@@ -43,6 +60,91 @@ pub async fn log_in(username: String, password: String) -> Result<(), ServerFnEr
             ))
         }
     }
+}
+
+/// The login page's second step, the code form.
+#[cfg(feature = "ssr")]
+const CODE_STEP_PATH: &str = "/login?step=code";
+
+/// The second step of a sign-in: checks a code from the app or a recovery
+/// code against the challenge cookie, starts the session and redirects home.
+#[server(endpoint = "login_code")]
+pub async fn log_in_code(code: String) -> Result<(), ServerFnError> {
+    use larder_service::AuthError;
+    use larder_service::Services;
+
+    let services = expect_context::<Services>();
+    let parts = expect_context::<http::request::Parts>();
+    let response = expect_context::<leptos_axum::ResponseOptions>();
+    let expired = || ServerFnError::new("The sign-in has expired. Please start again.");
+    let challenge =
+        larder_service::login_challenge_from_headers(&parts.headers).ok_or_else(expired)?;
+    let result = larder_service::log_in_code(
+        &services.database,
+        &services.attempts,
+        crate::auth::client_address(),
+        &challenge,
+        &code,
+    )
+    .await;
+    match result {
+        Ok((token, _)) => {
+            response.insert_header(
+                http::header::SET_COOKIE,
+                larder_service::session_cookie(
+                    &token,
+                    larder_service::SESSION_LIFETIME,
+                    services.cookie_scheme,
+                ),
+            );
+            response.append_header(
+                http::header::SET_COOKIE,
+                larder_service::clear_login_challenge_cookie(services.cookie_scheme),
+            );
+            leptos_axum::redirect("/");
+            Ok(())
+        }
+        Err(AuthError::WrongCode) => Err(ServerFnError::new(
+            "Wrong code. Use the newest code from your app, or an unused recovery code.",
+        )),
+        Err(AuthError::SignInExpired) => {
+            response.insert_header(
+                http::header::SET_COOKIE,
+                larder_service::clear_login_challenge_cookie(services.cookie_scheme),
+            );
+            Err(expired())
+        }
+        Err(AuthError::TooManyAttempts(wait)) => Err(ServerFnError::new(too_many_codes(wait))),
+        Err(error) => {
+            leptos::logging::error!("login code check failed: {error}");
+            Err(ServerFnError::new(
+                "Logging in failed. Please try again later.",
+            ))
+        }
+    }
+}
+
+/// Drops a sign-in waiting for its code and goes back to the password form.
+#[server(endpoint = "login_restart")]
+pub async fn restart_log_in() -> Result<(), ServerFnError> {
+    use larder_service::Services;
+
+    let services = expect_context::<Services>();
+    let parts = expect_context::<http::request::Parts>();
+    if let Some(challenge) = larder_service::login_challenge_from_headers(&parts.headers) {
+        larder_service::cancel_log_in(&services.database, &challenge)
+            .await
+            .map_err(|error| {
+                leptos::logging::error!("dropping a sign-in failed: {error}");
+                ServerFnError::new("Please try again.")
+            })?;
+    }
+    expect_context::<leptos_axum::ResponseOptions>().insert_header(
+        http::header::SET_COOKIE,
+        larder_service::clear_login_challenge_cookie(services.cookie_scheme),
+    );
+    leptos_axum::redirect("/login");
+    Ok(())
 }
 
 /// Where the current request came from, as the server recorded it (D-038).
@@ -59,9 +161,21 @@ pub fn client_address() -> Option<larder_service::ClientAddress> {
 /// The message for too many wrong passwords.
 #[cfg(feature = "ssr")]
 pub fn too_many(wait: larder_service::TooManyAttempts) -> String {
+    format!("Too many wrong passwords. {}", try_again_in(wait))
+}
+
+/// The message for too many wrong codes.
+#[cfg(feature = "ssr")]
+fn too_many_codes(wait: larder_service::TooManyAttempts) -> String {
+    format!("Too many wrong codes. {}", try_again_in(wait))
+}
+
+/// "Please try again in N minutes." for the wait the limit asks.
+#[cfg(feature = "ssr")]
+fn try_again_in(wait: larder_service::TooManyAttempts) -> String {
     let minutes = wait.0.as_secs().div_ceil(60).max(1);
     let unit = if minutes == 1 { "minute" } else { "minutes" };
-    format!("Too many wrong passwords. Please try again in {minutes} {unit}.")
+    format!("Please try again in {minutes} {unit}.")
 }
 
 /// Ends the session, clears the cookie and redirects to the login page.

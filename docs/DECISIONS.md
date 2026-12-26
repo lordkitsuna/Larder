@@ -1539,3 +1539,46 @@ From the headless tour (phase 13):
   save, before the list reloaded, it showed the old choice (a rare e2e
   failure under load).
 
+## D-063 Two-factor sign-in (2026-12-26)
+- **Codes**: TOTP as RFC 6238 and every common authenticator app expect:
+  HMAC-SHA1, 30-second steps, six digits, a 160-bit secret. Written in
+  `larder-service/src/totp.rs` on the `hmac`, `sha1` and `data-encoding`
+  crates (the owner's choice, 2026-12-26; all three were already in the
+  build through other crates), pinned by RFC 6238's test vectors. The
+  setup page shows a QR code made on the server as SVG by `qrcode`
+  (owner's choice; no dependencies of its own with `svg` only), the key in
+  base32 and an `otpauth://` link.
+- **Steps accepted**: the one before, the current one and the next, for
+  clocks a little apart. Each user's newest used step is stored, and a
+  code is taken only by `UPDATE ... WHERE last_step < step`, so a code
+  works once, even when two requests race.
+  Confirming the setup also requires the secret the code was checked
+  against to still be the stored one, so a newer start in another tab
+  can't be switched on by the older tab's code.
+- **Recovery codes**: ten, 10 letters from a 32-letter alphabet without
+  `0 1 l o` (50 random bits), shown as `xxxxx-xxxxx` once, stored as
+  BLAKE3 hashes (random codes need no slow hash), typed in any case with
+  or without the dash, each used up by one conditional `UPDATE`. New ones
+  replace the old.
+- **Sign-in**: after the right password, an account with two-factor on
+  gets a challenge instead of a session: a random token, its BLAKE3 hash
+  in `login_challenges` for five minutes, the token in an `HttpOnly`,
+  `SameSite=Strict` cookie, and the page moves to `/login?step=code`.
+  The code form takes an app code or a recovery code; the challenge is
+  deleted and the session made in one transaction, so one challenge
+  starts one session. Wrong codes count against the attempt limits per
+  account and address, as passwords do (D-038). "Start again" drops the
+  challenge. Expired challenges are deleted when the next one is made.
+- **Settings**: turning it on, new recovery codes and turning it off each
+  need the current password, so a stolen session can't lock the owner
+  out or remove the protection. Turning it on ends the user's other
+  sessions, as a password change does. An unconfirmed setup changes
+  nothing at sign-in and is replaced by the next start.
+- **Administrators** see a "2FA" mark in the users list and can turn it
+  off for a user who has lost both app and recovery codes.
+- **The secret** is stored as it is: checking a code needs it. Anyone who
+  can read the database could make codes, but would also need the
+  password, which is stored only as an Argon2id hash. Encrypting secrets
+  with a key from the configuration is possible later.
+- Security keys (WebAuthn) are left for later, as the plan said.
+

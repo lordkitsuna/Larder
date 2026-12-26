@@ -37,6 +37,7 @@ mod sharing_api;
 mod shell;
 mod snapshots_page;
 mod trash_page;
+mod two_factor;
 mod uploads;
 mod user_info;
 mod view_mode;

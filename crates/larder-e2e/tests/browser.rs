@@ -291,6 +291,167 @@ async fn log_in_change_password_and_log_out() {
 }
 
 #[tokio::test]
+async fn two_factor_sign_in() {
+    use larder_service::TotpSecret;
+
+    let mut harness = Harness::start("two_factor").await;
+    create_user_with(
+        &harness.work_dir,
+        &harness.database.url,
+        "root",
+        "Root",
+        "root password",
+        true,
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    let url = harness.url.clone();
+    let now = || larder_service::step_at(std::time::SystemTime::now());
+
+    // Settings: the password starts the setup, which shows a QR code and the key.
+    page.goto(format!("{url}settings").as_str()).await.unwrap();
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_until(
+        page,
+        "document.querySelector('.two-factor input[name=password]') !== null",
+    )
+    .await;
+    type_into(page, ".two-factor input[name=password]", "correct horse").await;
+    click(page, ".two-factor button[type=submit]").await;
+    wait_until(page, "document.querySelector('.totp-qr svg') !== null").await;
+    screenshot(page, "two-factor-setup").await;
+    let key = texts(page, ".totp-key code").await.join("");
+    let secret = TotpSecret::from_base32(&key).expect("the page shows a key");
+    // A code turns it on and shows ten recovery codes once.
+    let step = now();
+    type_into(page, ".two-factor input[name=code]", &secret.code_at(step)).await;
+    click(page, ".two-factor button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.recovery-codes li').length === 10",
+    )
+    .await;
+    wait_until(page, "document.querySelector('.two-factor-on') !== null").await;
+    let recovery = texts(page, ".recovery-codes li").await;
+    assert!(
+        texts(page, ".two-factor-on").await[0].contains("10 recovery codes left"),
+        "the count is shown"
+    );
+    screenshot(page, "two-factor-on").await;
+
+    // Signing in now asks for a code after the password.
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.search === '?step=code'").await;
+    wait_until(
+        page,
+        "document.querySelector('.login-card input[name=code]') !== null",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    screenshot(page, "login-code").await;
+    // A wrong code is refused (its 500 is expected), the used one too.
+    for (sent, wrong) in [(1, "000000".to_owned()), (2, secret.code_at(step))] {
+        page.evaluate("document.querySelector('.login-card input[name=code]').value = ''")
+            .await
+            .expect("the field clears");
+        type_into(page, ".login-card input[name=code]", &wrong).await;
+        click(page, ".login-card button[type=submit]").await;
+        wait_until(
+            page,
+            &format!(
+                "performance.getEntriesByType('resource') \
+                   .filter(e => e.name.includes('/api/login_code')).length === {sent} \
+                 && document.querySelector('.login-card .form-error') !== null"
+            ),
+        )
+        .await;
+        assert_eq!(
+            texts(page, ".login-card .form-error").await,
+            ["Wrong code. Use the newest code from your app, or an unused recovery code."],
+            "attempt {sent}"
+        );
+    }
+    page.evaluate("document.querySelector('.login-card input[name=code]').value = ''")
+        .await
+        .expect("the field clears");
+    type_into(
+        page,
+        ".login-card input[name=code]",
+        &secret.code_at(step + 1),
+    )
+    .await;
+    click(page, ".login-card button[type=submit]").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // A recovery code works instead; "Start again" goes back to the password.
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.search === '?step=code'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click(page, ".restart-form button").await;
+    wait_until(
+        page,
+        "location.search === '' && document.querySelector('input[name=username]') !== null",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.search === '?step=code'").await;
+    wait_until(
+        page,
+        "document.querySelector('.login-card input[name=code]') !== null",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    type_into(page, ".login-card input[name=code]", &recovery[0]).await;
+    click(page, ".login-card button[type=submit]").await;
+    wait_until(page, "location.pathname === '/'").await;
+    let seen = drain(&mut harness.problems);
+    let unexpected: Vec<&String> = seen
+        .iter()
+        .filter(|problem| !(problem.contains("500") && problem.contains("/api/login_code")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+
+    // An administrator sees it and can turn it off for someone locked out.
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "root", "root password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    page.goto(format!("{url}admin/users").as_str())
+        .await
+        .unwrap();
+    wait_for_text(page, ".admin-users .item-name", "Alice (alice)").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.admin-users .two-factor-badge').length === 1",
+    )
+    .await;
+    row_menu(page, "Alice (alice)", "Turn off two-factor").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal') === null && document.querySelectorAll('.admin-users .two-factor-badge').length === 0",
+    )
+    .await;
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn manage_libraries_and_folders() {
     let harness = Harness::start("files").await;
     harness.log_in().await;

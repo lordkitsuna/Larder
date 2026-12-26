@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.secret, t.enabled_at IS NOT NULL AS \"enabled!\",\n                      (SELECT count(*) FROM recovery_codes r\n                       WHERE r.user_id = t.user_id AND r.used_at IS NULL) AS \"recovery_left!\"\n               FROM user_totp t WHERE t.user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "secret",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "user_totp",
+            "name": "secret"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "enabled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "recovery_left!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "8d991001623cff3a4c921b6ff51822dd31c61c59ce357f19bbcf3b9dc4a28f67"
+}

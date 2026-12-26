@@ -32,7 +32,9 @@ async fn setup(pool: PgPool) -> (Router, String, String, tempfile::TempDir) {
         .expect("the user can be created");
     let (token, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
-        .expect("alice can log in");
+        .expect("alice can log in")
+        .into_session()
+        .expect("no second step");
     let library = larder_service::create_library(&database, &alice, "Files")
         .await
         .expect("the library can be created");
@@ -816,7 +818,9 @@ async fn read_only_shares_refuse_writes_with_403(pool: PgPool) {
         .expect("bob can be created");
     let (token, _) = larder_service::log_in(&database, "bob", "battery staple")
         .await
-        .expect("bob can log in");
+        .expect("bob can log in")
+        .into_session()
+        .expect("no second step");
     let bob_cookie = format!("larder_session={}", token.to_cookie_value());
     let upload = format!("/api/v1/libraries/{library}/upload?path=/a.txt");
     let (status, _) = send(
@@ -881,7 +885,9 @@ async fn share_links_serve_files_without_a_session(pool: PgPool) {
     }
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
-        .expect("alice can log in");
+        .expect("alice can log in")
+        .into_session()
+        .expect("no second step");
     let id = library.parse().expect("a library id");
     let open = larder_service::create_download_link(
         &database,
@@ -997,7 +1003,9 @@ async fn folder_links_reach_only_their_folder(pool: PgPool) {
     let (app, cookie, library, _store) = setup(pool).await;
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
-        .expect("alice can log in");
+        .expect("alice can log in")
+        .into_session()
+        .expect("no second step");
     larder_service::ensure_folder(
         &database,
         &alice,
@@ -1093,7 +1101,9 @@ async fn upload_links_add_files_and_replace_nothing(pool: PgPool) {
     let (app, cookie, library, _store) = setup(pool).await;
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
-        .expect("alice can log in");
+        .expect("alice can log in")
+        .into_session()
+        .expect("no second step");
     let id = library.parse().expect("a library id");
     larder_service::ensure_folder(&database, &alice, id, &"/Inbox".parse().expect("valid"))
         .await
@@ -1198,7 +1208,9 @@ async fn download_links_can_take_uploads_into_their_folders(pool: PgPool) {
     let (app, cookie, library, _store) = setup(pool).await;
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
-        .expect("alice can log in");
+        .expect("alice can log in")
+        .into_session()
+        .expect("no second step");
     let id: larder_core::LibraryId = library.parse().expect("an id");
     for folder in ["/Inbox", "/Inbox/Sub"] {
         larder_service::create_folder(&database, &alice, id, &folder.parse().expect("valid"))
@@ -1344,7 +1356,9 @@ async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
     let (app, cookie, files, _store) = setup(pool).await;
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
-        .expect("alice can log in");
+        .expect("alice can log in")
+        .into_session()
+        .expect("no second step");
     let key = larder_crypto::Key::from_bytes([5; 32]);
     let keys = larder_crypto::LibraryKeys::new(&key);
     let kek = larder_crypto::Key::from_bytes([6; 32]);

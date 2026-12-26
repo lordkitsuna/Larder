@@ -65,13 +65,59 @@ pub fn clear_session_cookie(scheme: CookieScheme) -> HeaderValue {
 /// The session token from the request's `Cookie` headers, if one is present
 /// and well-formed.
 pub fn session_token_from_headers(headers: &HeaderMap) -> Option<SessionToken> {
+    token_from_headers(headers, SESSION_COOKIE)
+}
+
+/// Name of the cookie holding a sign-in that waits for its second step
+/// (D-063).
+pub const LOGIN_CHALLENGE_COOKIE: &str = "larder_login";
+
+/// `Set-Cookie` value for a sign-in challenge: like the session cookie, but
+/// `SameSite=Strict` and short-lived.
+///
+/// # Panics
+/// Never: the value is hex digits and fixed attributes.
+pub fn login_challenge_cookie(
+    token: &SessionToken,
+    max_age: Duration,
+    scheme: CookieScheme,
+) -> HeaderValue {
+    let secure = scheme.attribute();
+    let value = format!(
+        "{LOGIN_CHALLENGE_COOKIE}={}; Path=/; Max-Age={}; HttpOnly; SameSite=Strict{secure}",
+        token.to_cookie_value(),
+        max_age.as_secs()
+    );
+    HeaderValue::from_str(&value).expect("hex digits and fixed attributes form a valid header")
+}
+
+/// `Set-Cookie` value that deletes the sign-in challenge cookie.
+///
+/// # Panics
+/// Never: the value is fixed text.
+pub fn clear_login_challenge_cookie(scheme: CookieScheme) -> HeaderValue {
+    let secure = scheme.attribute();
+    HeaderValue::from_str(&format!(
+        "{LOGIN_CHALLENGE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict{secure}"
+    ))
+    .expect("fixed attributes form a valid header")
+}
+
+/// The sign-in challenge token from the request's cookies, if present and
+/// well-formed.
+pub fn login_challenge_from_headers(headers: &HeaderMap) -> Option<SessionToken> {
+    token_from_headers(headers, LOGIN_CHALLENGE_COOKIE)
+}
+
+/// The token in cookie `cookie`, if present and well-formed.
+fn token_from_headers(headers: &HeaderMap, cookie: &str) -> Option<SessionToken> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
+        .find(|(name, _)| *name == cookie)
         .and_then(|(_, value)| SessionToken::from_cookie_value(value))
 }
 

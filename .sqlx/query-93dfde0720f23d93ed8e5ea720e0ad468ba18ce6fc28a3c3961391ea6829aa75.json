@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, username, display_name, is_admin, quota_bytes,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\"\n               FROM users ORDER BY username",
+  "query": "SELECT id, username, display_name, is_admin, quota_bytes,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\",\n                      EXISTS (SELECT 1 FROM user_totp t\n                              WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL) AS \"two_factor!\"\n               FROM users ORDER BY username",
   "describe": {
     "columns": [
       {
@@ -63,6 +63,12 @@
         "name": "created_at!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "two_factor!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -74,8 +80,9 @@
       false,
       false,
       true,
+      null,
       null
     ]
   },
-  "hash": "ad39e16e7c14d590797fa6bba17aa0ceb15e1cea2cc61c41cec8f1c49aa5b795"
+  "hash": "93dfde0720f23d93ed8e5ea720e0ad468ba18ce6fc28a3c3961391ea6829aa75"
 }

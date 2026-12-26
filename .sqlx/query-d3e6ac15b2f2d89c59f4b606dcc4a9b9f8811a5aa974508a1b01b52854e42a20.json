@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO login_challenges (token_hash, user_id, expires_at)\n             VALUES ($1, $2, now() + make_interval(secs => $3))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3e6ac15b2f2d89c59f4b606dcc4a9b9f8811a5aa974508a1b01b52854e42a20"
+}

@@ -1804,6 +1804,7 @@ dependencies = [
  "chromiumoxide",
  "futures",
  "larder-chunk",
+ "larder-service",
  "reqwest",
  "sqlx",
  "tokio",
@@ -1851,8 +1852,10 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "blake3",
+ "data-encoding",
  "futures",
  "getrandom 0.4.4",
+ "hmac",
  "http",
  "image",
  "larder-chunk",
@@ -1860,6 +1863,8 @@ dependencies = [
  "larder-crypto",
  "larder-db",
  "larder-store",
+ "qrcode",
+ "sha1 0.11.0",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -2650,6 +2655,12 @@ name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f"
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quick-error"

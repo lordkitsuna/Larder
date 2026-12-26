@@ -156,6 +156,8 @@ async fn folder_pages_are_server_rendered_from_the_query_path(pool: PgPool) {
     let alice = larder_service::log_in(&database, "alice", "correct horse")
         .await
         .expect("alice can log in")
+        .into_session()
+        .expect("no second step")
         .1;
     let library = larder_service::create_library(&database, &alice, "Photos")
         .await

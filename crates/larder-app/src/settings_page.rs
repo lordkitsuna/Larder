@@ -1,10 +1,11 @@
-//! Account settings: for now, changing the password.
+//! Account settings: the password and two-factor sign-in (D-063).
 
 use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::auth::ChangePassword;
 use crate::auth::error_message;
+use crate::two_factor::TwoFactorSection;
 
 /// Password change form. Other sessions of the user end when it succeeds.
 #[component]
@@ -50,5 +51,6 @@ pub fn SettingsPage() -> impl IntoView {
                 </button>
             </ActionForm>
         </section>
+        <TwoFactorSection/>
     }
 }

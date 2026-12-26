@@ -46,6 +46,8 @@ async fn user(database: &Database, name: &str, role: Role) -> UserRecord {
     larder_service::log_in(database, name, "long enough")
         .await
         .expect("the test user can log in")
+        .into_session()
+        .expect("no second step")
         .1
 }
 
@@ -142,7 +144,9 @@ async fn admins_manage_users(pool: PgPool) {
     // A reset password works, and ends the user's sessions.
     let (token, _) = larder_service::log_in(&database, "bob", "long enough")
         .await
-        .expect("logged in");
+        .expect("logged in")
+        .into_session()
+        .expect("no second step");
     larder_service::admin_reset_password(&database, &alice, bob.id, "a new password")
         .await
         .expect("reset");
@@ -154,7 +158,9 @@ async fn admins_manage_users(pool: PgPool) {
     );
     larder_service::log_in(&database, "bob", "a new password")
         .await
-        .expect("the new password works");
+        .expect("the new password works")
+        .into_session()
+        .expect("no second step");
 
     // Bob goes; Carol gets his libraries, a taken name marked, and no
     // share with herself.

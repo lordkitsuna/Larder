@@ -28,7 +28,9 @@ async fn log_in_with_the_right_password_only(pool: PgPool) {
 
     let (token, user) = larder_service::log_in(&database, "ALICE", "correct horse")
         .await
-        .unwrap();
+        .unwrap()
+        .into_session()
+        .expect("no second step");
     assert_eq!(user.username.as_str(), "alice", "login is case-insensitive");
     assert_eq!(user.display_name, "Alice");
     let found = larder_service::session_user(&database, &token)
@@ -61,7 +63,9 @@ async fn log_out_ends_the_session(pool: PgPool) {
         .unwrap();
     let (token, user) = larder_service::log_in(&database, "carol", "long enough")
         .await
-        .unwrap();
+        .unwrap()
+        .into_session()
+        .expect("no second step");
     assert_eq!(user.role, Role::Admin, "role is stored");
     larder_service::log_out(&database, &token).await.unwrap();
     assert_eq!(
@@ -87,7 +91,9 @@ async fn expired_sessions_are_not_accepted_and_get_cleaned_up(pool: PgPool) {
         .unwrap();
     let (token, _) = larder_service::log_in(&database, "dave", "long enough")
         .await
-        .unwrap();
+        .unwrap()
+        .into_session()
+        .expect("no second step");
     sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second'")
         .execute(&pool)
         .await
@@ -142,10 +148,14 @@ async fn changing_the_password_keeps_only_the_current_session(pool: PgPool) {
             .unwrap();
     let (here, _) = larder_service::log_in(&database, "frank", "old password")
         .await
-        .unwrap();
+        .unwrap()
+        .into_session()
+        .expect("no second step");
     let (elsewhere, _) = larder_service::log_in(&database, "frank", "old password")
         .await
-        .unwrap();
+        .unwrap()
+        .into_session()
+        .expect("no second step");
 
     let wrong =
         larder_service::change_password(&database, id, "not it", "new password", &here).await;
@@ -191,5 +201,7 @@ async fn changing_the_password_keeps_only_the_current_session(pool: PgPool) {
     );
     larder_service::log_in(&database, "frank", "new password")
         .await
-        .unwrap();
+        .unwrap()
+        .into_session()
+        .expect("no second step");
 }

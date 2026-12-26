@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE user_totp SET last_step = $2\n             WHERE user_id = $1 AND enabled_at IS NOT NULL AND last_step < $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c4895d69a216b67c3b08be2c19ebaee205a669c277eea0120dcc19a9ef73644c"
+}

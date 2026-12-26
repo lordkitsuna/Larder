@@ -17,6 +17,8 @@ pub struct AdminUserInfo {
     pub quota: Option<i64>,
     /// Bytes of current files in the libraries they own.
     pub usage: i64,
+    /// Whether two-factor sign-in is on (D-063).
+    pub two_factor: bool,
 }
 
 /// Every user, and who is asking.
@@ -73,6 +75,7 @@ pub async fn admin_users() -> Result<AdminUserList, ServerFnError> {
                 created_at: user.created_at,
                 quota: user.quota,
                 usage: user.usage,
+                two_factor: user.two_factor,
             })
             .collect(),
     })
@@ -118,6 +121,20 @@ pub async fn admin_reset_password(user_id: i64, password: String) -> Result<(), 
         &user,
         larder_core::UserId::new(user_id),
         &password,
+    )
+    .await
+    .map_err(server::admin_error)
+}
+
+/// Turns off a user's two-factor sign-in, for someone who lost their app
+/// and recovery codes.
+#[server(endpoint = "admin_turn_off_two_factor")]
+pub async fn admin_turn_off_two_factor(user_id: i64) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::admin_turn_off_two_factor(
+        &services.database,
+        &user,
+        larder_core::UserId::new(user_id),
     )
     .await
     .map_err(server::admin_error)
