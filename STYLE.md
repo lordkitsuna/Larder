@@ -1,8 +1,11 @@
 # Rust style rules (applications)
 
 Condensed from the Google Rust style guide for application code. Rules
-marked **[lint]** are enforced by `cargo clippy`/`rustc` through the
-`[lints]` table; the rest are checked by review. Base style: the official
+marked **[lint]** are enforced by `cargo clippy`/`rustc` through
+`[workspace.lints]` in the root `Cargo.toml` (every crate opts in with
+`[lints] workspace = true`) and `clippy.toml`; the rest are checked by review.
+This file is the same in every project: change the master copy, and put
+project-specific rules in `AGENTS.md`. Base style: the official
 Rust Style Guide (`cargo fmt`, default `rustfmt` settings; skip formatting
 only for deliberate alignment or generated code, never for taste).
 
@@ -20,13 +23,18 @@ only for deliberate alignment or generated code, never for taste).
 
 ## Modules
 - Function length is advisory, never a reason on its own to split: a
-  function past 100 lines is worth a look (`clippy.toml`
-  `too-many-lines-threshold`; AGENTS.md has the advisory command), and
-  is split when a part has its own job and a good name. Tables, struct
+  function past 100 lines is worth a look (`cargo clippy --workspace --
+  -W clippy::too_many_lines` lists them), and is split when a part has its own job and a good name. Tables, struct
   literals, route lists and straight-line markup stay whole.
 - Name a file/leaf module after its main type (`foo.rs` for `Foo`).
 - Non-leaf modules (`mod.rs`, `lib.rs` with submodules) only declare modules
   and re-export; no implementation there.
+
+- Split a file when it covers more than one concern, never purely for its
+  line count.
+- Share logic that must stay the same everywhere. Where similar code differs
+  on purpose, a comment says why. Do not merge code only because it looks
+  alike.
 
 ## Ownership
 - Prefer unique ownership and borrows; use `Rc`/`Arc` only when the
@@ -51,6 +59,11 @@ only for deliberate alignment or generated code, never for taste).
   **[lint: missing_assert_message]**
 - Never reach into a poisoned mutex. Don't call `panic::catch_unwind`.
   **[lint: disallowed-methods]**
+
+- Never check a `Result` or `Option` and then unwrap it: use `match`,
+  `if let` or `let ... else`.
+- Do not silence a lint with `#[allow]`. Where one cannot apply, use
+  `#[expect(lint, reason = "why")]` on that one item.
 
 ## Types
 - Newtypes for values with different meaning, units or validity rules;
@@ -102,6 +115,8 @@ only for deliberate alignment or generated code, never for taste).
 ## Unsafe and runtime
 - Avoid `unsafe`; isolate what remains behind a safe API; every `unsafe`
   block has a `// SAFETY:` comment. **[lint: undocumented_unsafe_blocks]**
+- Where unsafe code may live is listed in `standards.toml`; a new place needs
+  the maintainer's yes first.
 - No unstable features. No code before `main()` (no `ctor`-style crates).
 
 ## Docs
@@ -116,10 +131,36 @@ instead of `Vec`; accept `impl IntoIterator` when only iterating; generics
 over `dyn Trait`; `#[non_exhaustive]` on public enums and on public structs
 with public fields; anticipate trait impls users will need.
 
-## Helper review job (main agent: send after editing, before committing)
-> Read-only style review. Read STYLE.md in full, then run
-> `git diff --unified=3 <base>` and review ONLY the added/changed lines
-> against the review rules (not the ones marked [lint]; clippy covers
-> those). Return a table: file:line | rule (section) | the verbatim line |
-> the fix in one line. Report only real violations, at most 20, most
-> important first; "none" if clean. End with `Searches run:`.
+## Reliability (our own additions, not from Google's guide)
+- **Outside numbers.** Convert numbers from users, files, the network or the
+  database with `try_from`, not `as`. Use checked or saturating arithmetic on
+  them.
+- **Dropped errors.** `let _ =` or `.ok();` on something that can fail has a
+  comment saying why ignoring it is safe.
+- **Cutting text.** Never slice a `str` at a byte position that is not known to
+  be a character boundary. Use `get(..)`, `char_indices` or
+  `floor_char_boundary`.
+- **Limits.** Everything that waits or grows has one: timeouts on network calls
+  and child processes, maximum sizes for queues, caches, request bodies and
+  whatever a parser allocates.
+- **Secrets** have their own type, whose `Debug` and `Display` print them as
+  redacted.
+- **Files and records together.** When a file and a database record change
+  together, a comment gives the order and what happens if it stops halfway. A
+  test covers the halfway case.
+- **Two at once.** If two tasks could do the same thing at the same time, a
+  database constraint, lock or atomic operation prevents it, not a check
+  beforehand.
+- **Blocking work** (filesystem walks, hashing, decoding) stays off the async
+  runtime: use `spawn_blocking` or a thread pool.
+- **Background tasks** have an owner that keeps their handle, notices when they
+  fail and can cancel them on shutdown.
+- **New crates.** Say what the crate is for, why the standard library or an
+  existing dependency will not do, and whether it is maintained.
+
+## Review before each commit
+Review only the added and changed lines, against the rules not marked
+**[lint]**. Use a fresh helper agent if you can, otherwise do it yourself a few
+files at a time. For each real violation give: file:line, the rule and its
+section, and the fix in one line, most important first; "none" if clean. Fix
+what it finds before committing.
