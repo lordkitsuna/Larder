@@ -188,10 +188,12 @@ Builds and other tools:
   run at startup. Never edit a committed migration.
 
 ### Quirks
-- The machine and disk are shared with other projects. Run
-  `scripts/clean-builds.sh` after each step (it deletes Larder's own build
-  output and incremental caches, keeping compiled dependencies); `cargo clean`
-  only after dependency changes. Leave no builds, temp folders or test
-  databases behind.
+- The machine and disk are shared with other projects. After each build, run
+  `scripts/sweep-builds.sh`: it deletes build units no build has used for two
+  days (cargo-sweep 0.8.0 does not understand Cargo 1.100's
+  `build/<crate>/<hash>/` layout). After each step, also run
+  `scripts/clean-builds.sh` (Larder's own build output and incremental
+  caches; compiled dependencies stay). `cargo clean` only after dependency
+  changes. Leave no builds, temp folders or test databases behind.
 - Test counts: 111 in `cargo test --workspace`; the database command runs 112
   (57 of them database tests); e2e 27. Update when they change.
