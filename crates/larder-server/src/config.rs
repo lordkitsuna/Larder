@@ -93,6 +93,8 @@ pub enum ConfigError {
     },
     #[error("public_url must look like https://host[:port] with no path, got {0:?}")]
     PublicUrl(String),
+    #[error("database_max_connections must be at least 1")]
+    NoConnections,
 }
 
 impl Config {
@@ -128,6 +130,11 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
+        // A pool of zero connections can never serve. `LARDER_*` values are
+        // checked as they are read, the file's here.
+        if self.database_max_connections == 0 {
+            return Err(ConfigError::NoConnections);
+        }
         if let Some(url) = &self.public_url {
             let rest = url
                 .strip_prefix("https://")
@@ -303,6 +310,15 @@ mod tests {
             .apply_env(|name| (name == "LARDER_DATABASE_MAX_CONNECTIONS").then(|| "0".to_owned()));
         assert!(
             result.is_err(),
+            "a pool of zero connections can never serve"
+        );
+    }
+
+    #[test]
+    fn zero_max_connections_in_the_file_is_an_error() {
+        let config: Config = toml::from_str("database_max_connections = 0\n").unwrap();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::NoConnections)),
             "a pool of zero connections can never serve"
         );
     }
