@@ -388,28 +388,33 @@ impl ChunkBatch<'_> {
     /// Makes every chunk added to this batch durable and visible.
     ///
     /// Even an empty batch flushes: a chunk found already present may have been
-    /// renamed by a concurrent batch whose final flush hasn't run yet.
+    /// renamed by a concurrent batch whose final flush hasn't run yet. If it
+    /// fails, the temp files not yet renamed are deleted as on drop.
     pub fn commit(mut self) -> io::Result<()> {
         let store = self.store;
-        let pending = std::mem::take(&mut self.pending);
+        // `pending` stays in `self` until every rename is done, so a failure
+        // part way leaves the rest for `Drop` to delete.
+        let pending = &self.pending;
         match store.sync {
             SyncMode::Filesystem => {
                 if !pending.is_empty() {
                     store.sync_filesystem()?;
                 }
-                for (id, temp, compressed) in &pending {
+                for (id, temp, compressed) in pending {
                     store.ensure_folder(id)?;
                     fs::rename(temp, store.final_path(id, *compressed))?;
                 }
+                self.pending.clear();
                 store.sync_filesystem()
             }
             SyncMode::PerFile => {
                 // Temp files were fsynced as they were written.
                 let mut folders = std::mem::take(&mut self.present_folders);
-                for (id, temp, compressed) in &pending {
+                for (id, temp, compressed) in pending {
                     folders.insert(store.ensure_folder(id)?);
                     fs::rename(temp, store.final_path(id, *compressed))?;
                 }
+                self.pending.clear();
                 for folder in &folders {
                     sync_dir(folder)?;
                 }
@@ -659,6 +664,28 @@ mod tests {
             0,
             "temp file removed"
         );
+    }
+
+    #[test]
+    fn failed_commit_leaves_no_temp_files() {
+        let root = TempRoot::new("failed-commit");
+        for sync in [SyncMode::Filesystem, SyncMode::PerFile] {
+            let store = store(&root, sync);
+            let mut batch = store.batch();
+            for data in [&b"first, whose rename fails"[..], b"second, never renamed"] {
+                batch
+                    .add(&ChunkId::for_data(data), &EncodedChunk::encode(data.to_vec()))
+                    .unwrap();
+            }
+            // The first temp file vanishing makes its rename, and the commit, fail.
+            fs::remove_file(&batch.pending[0].1).unwrap();
+            assert!(batch.commit().is_err(), "{sync:?}: the rename must fail");
+            assert_eq!(
+                fs::read_dir(&store.tmp).unwrap().count(),
+                0,
+                "{sync:?}: the second temp file is removed after the failed commit"
+            );
+        }
     }
 
     #[test]
