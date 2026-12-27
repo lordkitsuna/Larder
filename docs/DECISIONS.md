@@ -1160,7 +1160,7 @@ Refines D-007's two columns per entry.
 - File history downloads old versions decrypted in the browser
   (`GET .../sealed?version=`, D-042). Snapshots can be browsed and
   restored, entry by entry or whole; downloading from them (files and
-  "Download all") is left out for now.
+  "Download all") was left out here and added in D-069.
 - The encrypted folder view links to History and Trash (whole libraries
   only, as D-033) and offers History in file rows' menus.
 
@@ -1687,3 +1687,17 @@ them. The owner chose to let the administrator decide (2026-12-27):
 - Both happen in the deletion's transaction, before the user's row goes;
   the old owner's membership row is removed first, as a group has one
   owner. The groups' heir can't be the user being deleted.
+
+## D-069 Downloads from snapshots of encrypted libraries (2026-12-27)
+Left out in D-046; done as D-042 and D-043 do them for live files:
+- `/sealed` and `/sealed/chunks` take `at`, as `/download` does: the file
+  as it was after that change (whole libraries only, kept snapshots only).
+  The browser asks for the chunk list with `at`, then for the bytes with
+  the version it was given and `at` again, so a file deleted or renamed
+  since is still found.
+- `sealed_tree` takes `at` too, and the root as well as a folder: the
+  root's zip holds what is in it, named after the library ("Download all"
+  on a snapshot's root).
+- On the snapshot page an encrypted file's name downloads it, decrypted
+  here, and "Download all" zips the folder shown. Without the key the
+  page says the library is locked.

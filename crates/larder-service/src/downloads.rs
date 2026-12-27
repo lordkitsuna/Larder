@@ -14,6 +14,7 @@ use larder_core::Access;
 use larder_core::EntryName;
 use larder_core::EntryPath;
 use larder_core::LibraryId;
+use larder_core::NodeId;
 use larder_db::Database;
 use larder_db::EntryRecord;
 use larder_db::SubtreeEntry;
@@ -63,39 +64,79 @@ pub async fn file_download(
 }
 
 /// Looks up a file of an encrypted library for the browser to decrypt
-/// (D-042): its sealed bytes, `version` or the current one. Only for
-/// encrypted libraries.
+/// (D-042): its sealed bytes, as [`file_download`] picks them with
+/// `version` and `at`. Only for encrypted libraries.
 pub async fn sealed_download(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
     version: Option<i64>,
+    at: Option<i64>,
 ) -> Result<FileDownload, FilesError> {
     let scope = scope(database, user, id, Access::Read).await?;
     if !scope.library.encrypted {
         return Err(FilesError::NotFound);
     }
-    download_in(database, &scope, path, version, None).await
+    download_in(database, &scope, path, version, at).await
 }
 
 /// The folder at `path` of an encrypted library and everything in it, for
-/// the browser to zip (D-043); paths start with the folder's name hash.
+/// the browser to zip (D-043); with `at`, as it was after that change.
+/// Paths start with the folder's name hash, or for the root with the names
+/// of what is in it.
 pub async fn sealed_subtree(
     database: &Database,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
-) -> Result<Vec<larder_db::SubtreeEntry>, FilesError> {
+    at: Option<i64>,
+) -> Result<Vec<SubtreeEntry>, FilesError> {
     let scope = scope(database, user, id, Access::Read).await?;
     if !scope.library.encrypted {
         return Err(FilesError::NotFound);
     }
-    let folder = resolve(database, &scope, None, path).await?;
-    if !folder.is_folder || path.is_root() {
+    let folder = resolve(database, &scope, at, path).await?;
+    if !folder.is_folder {
         return Err(FilesError::NotAFolder);
     }
-    Ok(database.subtree(scope.id(), &[folder.node_id]).await?)
+    let id = scope.id();
+    let roots: Vec<_> = if path.is_root() {
+        folder_children(database, id, at, &folder)
+            .await?
+            .iter()
+            .map(|child| child.node_id)
+            .collect()
+    } else {
+        vec![folder.node_id]
+    };
+    subtree(database, id, at, &roots).await
+}
+
+/// What is in `folder`, live or after change `at`.
+async fn folder_children(
+    database: &Database,
+    id: LibraryId,
+    at: Option<i64>,
+    folder: &EntryRecord,
+) -> Result<Vec<EntryRecord>, FilesError> {
+    Ok(match at {
+        None => database.list_folder(id, folder.node_id).await?,
+        Some(seq) => database.list_folder_at(id, seq, folder.node_id).await?,
+    })
+}
+
+/// `roots` and everything below them, live or after change `at`.
+async fn subtree(
+    database: &Database,
+    id: LibraryId,
+    at: Option<i64>,
+    roots: &[NodeId],
+) -> Result<Vec<SubtreeEntry>, FilesError> {
+    Ok(match at {
+        None => database.subtree(id, roots).await?,
+        Some(seq) => database.subtree_at(id, seq, roots).await?,
+    })
 }
 
 /// What sizes files have before sealing, by file version, from their
@@ -264,10 +305,7 @@ pub async fn zip_download(
     if !parent.is_folder {
         return Err(FilesError::NotAFolder);
     }
-    let children = match at {
-        None => database.list_folder(id, parent.node_id).await?,
-        Some(seq) => database.list_folder_at(id, seq, parent.node_id).await?,
-    };
+    let children = folder_children(database, id, at, &parent).await?;
     let roots: Vec<_> = if names.is_empty() {
         children.iter().map(|child| child.node_id).collect()
     } else {
@@ -291,10 +329,7 @@ pub async fn zip_download(
     };
     Ok(ZipDownload {
         name: format!("{base}.zip"),
-        entries: match at {
-            None => database.subtree(id, &roots).await?,
-            Some(seq) => database.subtree_at(id, seq, &roots).await?,
-        },
+        entries: subtree(database, id, at, &roots).await?,
     })
 }
 

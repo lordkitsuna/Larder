@@ -2309,20 +2309,76 @@ async fn encrypted_trees_hold_only_name_hashes(pool: PgPool) {
     );
 
     // A folder and everything in it, for a zip built in the browser.
-    let subtree = larder_service::sealed_subtree(&database, &alice, id, &path(&format!("/{docs}")))
-        .await
-        .expect("the subtree");
+    let paths = |subtree: Vec<larder_db::SubtreeEntry>| {
+        let mut paths: Vec<_> = subtree.into_iter().map(|entry| entry.path).collect();
+        paths.sort();
+        paths
+    };
+    let sorted = |mut paths: Vec<String>| {
+        paths.sort();
+        paths
+    };
+    let subtree =
+        larder_service::sealed_subtree(&database, &alice, id, &path(&format!("/{docs}")), None)
+            .await
+            .expect("the subtree");
     assert_eq!(
-        subtree
-            .iter()
-            .map(|entry| entry.path.as_str())
-            .collect::<Vec<_>>(),
-        [docs.clone(), format!("{docs}/{old}")]
+        paths(subtree),
+        sorted(vec![docs.clone(), format!("{docs}/{old}")])
     );
+    // The root zips what is in it (a snapshot's "Download all").
+    let everything = larder_service::sealed_subtree(&database, &alice, id, &path("/"), None)
+        .await
+        .expect("the whole library");
+    let all = sorted(vec![old.clone(), docs.clone(), format!("{docs}/{old}")]);
+    assert_eq!(paths(everything), all);
     assert!(matches!(
-        larder_service::sealed_subtree(&database, &alice, id, &path("/")).await,
-        Err(FilesError::NotAFolder)
+        larder_service::sealed_subtree(
+            &database,
+            &alice,
+            id,
+            &path(&format!("/{docs}/{old}/{notes}")),
+            None
+        )
+        .await,
+        Err(FilesError::NotFound)
     ));
+
+    // A snapshot from before a deletion still has the folder.
+    let snapshot = larder_service::list_changes(&database, &alice, id, None, 1)
+        .await
+        .expect("listed")[0]
+        .seq;
+    larder_service::delete_path(&database, &alice, id, &path(&format!("/{docs}")))
+        .await
+        .expect("deleted");
+    let now = larder_service::sealed_subtree(&database, &alice, id, &path("/"), None)
+        .await
+        .expect("the whole library");
+    assert_eq!(paths(now), std::slice::from_ref(&old));
+    let then = larder_service::sealed_subtree(&database, &alice, id, &path("/"), Some(snapshot))
+        .await
+        .expect("the snapshot");
+    assert_eq!(paths(then), all);
+    let then = larder_service::sealed_subtree(
+        &database,
+        &alice,
+        id,
+        &path(&format!("/{docs}/{old}")),
+        Some(snapshot),
+    )
+    .await
+    .expect("a folder of the snapshot");
+    assert_eq!(paths(then), std::slice::from_ref(&old));
+    larder_service::restore_from_snapshot(
+        &database,
+        &alice,
+        id,
+        snapshot,
+        &path(&format!("/{docs}")),
+    )
+    .await
+    .expect("restored");
     let plain = larder_service::create_library(&database, &alice, "Unencrypted")
         .await
         .expect("created")
@@ -2332,7 +2388,7 @@ async fn encrypted_trees_hold_only_name_hashes(pool: PgPool) {
         .expect("made");
     assert!(
         matches!(
-            larder_service::sealed_subtree(&database, &alice, plain, &path("/Docs")).await,
+            larder_service::sealed_subtree(&database, &alice, plain, &path("/Docs"), None).await,
             Err(FilesError::NotFound)
         ),
         "plain libraries zip on the server"

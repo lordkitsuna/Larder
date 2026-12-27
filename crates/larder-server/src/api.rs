@@ -367,10 +367,12 @@ struct SealedQuery {
     path: String,
     /// The version the chunk list was given for.
     version: Option<i64>,
+    /// The file as it was after this change of the library (D-069).
+    at: Option<i64>,
 }
 
-/// `GET /libraries/{library}/sealed?path=/<hash>&version=7`: a file of an
-/// encrypted library as stored, its sealed chunks one after another, for
+/// `GET /libraries/{library}/sealed?path=/<hash>&version=7` (and `&at=` for
+/// a snapshot's file): a file of an encrypted library as stored, its sealed chunks one after another, for
 /// the browser to split and open (D-042); `Range` works as for downloads.
 async fn sealed_file(
     State(state): State<AppState>,
@@ -385,6 +387,7 @@ async fn sealed_file(
         library_id(&library)?,
         &entry_path(&query.path)?,
         query.version,
+        query.at,
     )
     .await?;
     respond_file(&state, file, &headers, false)
@@ -400,8 +403,8 @@ struct SealedChunks {
 }
 
 /// `GET /libraries/{library}/sealed/chunks?path=/<hash>`: the current
-/// version of a file of an encrypted library and where its sealed chunks
-/// start (D-042).
+/// version of a file of an encrypted library (or with `at`, the one in that
+/// snapshot) and where its sealed chunks start (D-042).
 async fn sealed_chunks(
     State(state): State<AppState>,
     SignedIn(user): SignedIn,
@@ -414,6 +417,7 @@ async fn sealed_chunks(
         library_id(&library)?,
         &entry_path(&query.path)?,
         query.version,
+        query.at,
     )
     .await?;
     Ok(Json(SealedChunks {

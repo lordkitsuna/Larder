@@ -2734,6 +2734,74 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     click(page, ".notice a").await;
     wait_for_text(page, ".sealed-table a.item-name", "Trip").await;
 
+    // A snapshot's files and folders are decrypted here too (D-069).
+    click_text(page, ".encrypted-bar a.button", "History").await;
+    wait_for_text(page, ".change-description", "Created folder \"Trip\"").await;
+    page.evaluate("document.querySelector('.changes-table tbody tr:not(.day-row) a').click()")
+        .await
+        .expect("the snapshot link can be clicked");
+    wait_for_text(page, ".crumb.current", "Snapshot").await;
+    wait_for_text(page, ".snapshot-table .item-name", "secret.txt").await;
+    screenshot(page, "encrypted-snapshot").await;
+    page.evaluate(
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }; }",
+    )
+    .await
+    .expect("downloads are caught");
+    click_text(page, ".snapshot-table button.item-name", "secret.txt").await;
+    wait_until(page, "window.saved === 'secret.txt:top secret plans'").await;
+    page.evaluate(
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.arrayBuffer()).then(buffer => { \
+             window.saved = { name, bytes: Array.from(new Uint8Array(buffer)) }; }); }; }",
+    )
+    .await
+    .expect("downloads are caught");
+    click_text(page, ".pane-title .toolbar button", "Download all").await;
+    wait_until(page, "window.saved !== null").await;
+    let name: String = page
+        .evaluate("window.saved.name")
+        .await
+        .expect("the name reads")
+        .into_value()
+        .expect("a string");
+    assert_eq!(name, "Vault.zip");
+    let bytes: Vec<u8> = page
+        .evaluate("window.saved.bytes")
+        .await
+        .expect("the bytes read")
+        .into_value()
+        .expect("bytes");
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("the zip reads back");
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|name| name.expect("the names read").into_owned())
+        .collect();
+    names.sort();
+    assert!(
+        ["secret.txt", "Trip/", "Trip/day 1/a.txt"]
+            .iter()
+            .all(|wanted| names.iter().any(|name| name == wanted)),
+        "{names:?}"
+    );
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("secret.txt").expect("the file is there"),
+        &mut text,
+    )
+    .expect("it reads, CRC and all");
+    assert_eq!(text, "top secret plans");
+    click_text(page, ".breadcrumbs a.crumb", "Vault").await;
+    wait_for_text(page, ".sealed-table a.item-name", "Trip").await;
+
     // Locked again: a wrong password, then the right one, remembered.
     click_text(page, ".encrypted-bar .toolbar button", "Lock").await;
     wait_until(

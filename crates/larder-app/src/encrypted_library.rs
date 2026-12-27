@@ -38,6 +38,7 @@ use crate::icons::LockIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
 use crate::modal::Modal;
+use crate::sealed_files::Revision;
 
 /// Shortest library password accepted.
 const MIN_PASSWORD: usize = 8;
@@ -187,9 +188,17 @@ fn EncryptedFolder(
             let library = id.get_value();
             let result = match size {
                 Some(size) => {
-                    crate::sealed_files::save(&library, &path, None, &name, size, &keys).await
+                    crate::sealed_files::save(
+                        &library,
+                        &path,
+                        Revision::Current,
+                        &name,
+                        size,
+                        &keys,
+                    )
+                    .await
                 }
-                None => crate::sealed_files::save_zip(&library, &path, &name, &keys).await,
+                None => crate::sealed_files::save_zip(&library, &path, None, &name, &keys).await,
             };
             if let Err(message) = result
                 && !message.is_empty()

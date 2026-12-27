@@ -71,23 +71,50 @@ impl Sink {
     }
 }
 
-/// Fetches the file at `path` (name hashes) of encrypted library `library`,
-/// opens it with `keys` and hands each opened chunk to `each`.
+/// Which form of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Revision {
+    /// As it is now.
+    Current,
+    /// This earlier version of it (file history).
+    Version(i64),
+    /// As it was after this change of the library (snapshots, D-069).
+    At(i64),
+}
+
+impl Revision {
+    /// The query that picks this form, after a `path=` query.
+    fn query(self) -> String {
+        match self {
+            Self::Version(version) => format!("&version={version}"),
+            Self::Current | Self::At(_) => self.snapshot_query(),
+        }
+    }
+
+    /// The query naming the snapshot, for a snapshot; else nothing.
+    fn snapshot_query(self) -> String {
+        match self {
+            Self::At(seq) => format!("&at={seq}"),
+            Self::Current | Self::Version(_) => String::new(),
+        }
+    }
+}
+
+/// Fetches the file at `path` (name hashes) of encrypted library `library`
+/// in form `revision`, opens it with `keys` and hands each opened chunk to
+/// `each`.
 async fn open_each(
     library: &str,
     path: &str,
-    version: Option<i64>,
+    revision: Revision,
     keys: &larder_crypto::LibraryKeys,
     mut each: impl AsyncFnMut(&[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     let info = JsFuture::from(
-        fetch(&match version {
-            Some(version) => format!("{}&version={version}", api(library, "sealed/chunks", path)),
-            None => api(library, "sealed/chunks", path),
-        })
-        .await?
-        .json()
-        .map_err(|_| failed("read"))?,
+        fetch(&(api(library, "sealed/chunks", path) + &revision.query()))
+            .await?
+            .json()
+            .map_err(|_| failed("read"))?,
     )
     .await
     .map_err(|_| failed("read"))?;
@@ -107,10 +134,13 @@ async fn open_each(
         .zip(offsets.iter().skip(1).chain(std::iter::once(&size)))
         .map(|(start, end)| (end - start) as usize)
         .collect();
+    // The version listed; in a snapshot, found again there (the path may
+    // be gone from the library now).
     let response = fetch(&format!(
-        "{}&version={}",
+        "{}&version={}{}",
         api(library, "sealed", path),
-        version as i64
+        version as i64,
+        revision.snapshot_query()
     ))
     .await?;
     let reader = response
@@ -157,10 +187,16 @@ pub async fn open_blob(
     media_type: &str,
 ) -> Result<web_sys::Blob, String> {
     let parts = js_sys::Array::new();
-    open_each(library, path, None, keys, async |plain: &[u8]| {
-        parts.push(&js_sys::Uint8Array::from(plain));
-        Ok(())
-    })
+    open_each(
+        library,
+        path,
+        Revision::Current,
+        keys,
+        async |plain: &[u8]| {
+            parts.push(&js_sys::Uint8Array::from(plain));
+            Ok(())
+        },
+    )
     .await?;
     blob(&parts, media_type)
 }
@@ -238,18 +274,18 @@ fn hand_over(blob: &web_sys::Blob, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Saves the file at `path` (its `version`, or the current one) under
-/// `name`. `Err("")`: the user cancelled.
+/// Saves the file at `path`, in form `revision`, under `name`. `Err("")`:
+/// the user cancelled.
 pub async fn save(
     library: &str,
     path: &str,
-    version: Option<i64>,
+    revision: Revision,
     name: &str,
     size: i64,
     keys: &larder_crypto::LibraryKeys,
 ) -> Result<(), String> {
     let sink = sink_for(name, size).await?;
-    let result = open_each(library, path, version, keys, async |plain: &[u8]| {
+    let result = open_each(library, path, revision, keys, async |plain: &[u8]| {
         sink.write(plain).await
     })
     .await;
@@ -257,15 +293,18 @@ pub async fn save(
 }
 
 /// Saves the folder at `path` (name hashes) as `<name>.zip`, built here:
-/// names opened, files decrypted one after another (D-043). `Err("")`: the
-/// user cancelled.
+/// names opened, files decrypted one after another (D-043); with `at`, the
+/// folder as it was after that change (D-069): a folder has no earlier
+/// versions of its own, so no [`Revision::Version`]. The root zips what is
+/// in it. `Err("")`: the user cancelled.
 pub async fn save_zip(
     library: &str,
     path: &str,
+    at: Option<i64>,
     name: &str,
     keys: &larder_crypto::LibraryKeys,
 ) -> Result<(), String> {
-    let tree = crate::encryption::sealed_tree(library.to_owned(), path.to_owned())
+    let tree = crate::encryption::sealed_tree(library.to_owned(), path.to_owned(), at)
         .await
         .map_err(|error| crate::auth::error_message(&error))?;
     let names = crate::encryption::open_names(keys, &tree.names);
@@ -273,6 +312,7 @@ pub async fn save_zip(
     let total: i64 = tree.entries.iter().filter_map(|entry| entry.size).sum();
     let zip_name = format!("{name}.zip");
     let sink = sink_for(&zip_name, total).await?;
+    let revision = at.map_or(Revision::Current, Revision::At);
     let result = async {
         let mut zip = crate::zip_stream::ZipStream::new();
         for entry in &tree.entries {
@@ -284,7 +324,7 @@ pub async fn save_zip(
             sink.write(&zip.start_file(&inside, entry.changed_at))
                 .await?;
             let full = format!("{parent}/{}", entry.path);
-            open_each(library, &full, None, keys, async |plain: &[u8]| {
+            open_each(library, &full, revision, keys, async |plain: &[u8]| {
                 zip.data(plain);
                 sink.write(plain).await
             })

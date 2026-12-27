@@ -279,8 +279,8 @@ Move and copy with a decrypted folder picker.
 
 ### 10.5c Encrypted trash, history and snapshots (done, D-046)
 Trash, file history, library history and snapshots with decrypted names.
-Left for later: downloading files and zips from snapshots of encrypted
-libraries (restore works).
+Downloading files and zips from snapshots of encrypted libraries came
+later (D-069).
 
 ## Phase 11: Admin and quotas (done)
 Admin pages for users, libraries, storage stats; per-user quotas enforced at commit;

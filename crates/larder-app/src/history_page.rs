@@ -17,6 +17,7 @@ use crate::format::format_size;
 use crate::format::relative_time;
 use crate::format::utc_date_time;
 use crate::format::version_download_href;
+use crate::sealed_files::Revision;
 
 /// The history page.
 #[component]
@@ -132,9 +133,15 @@ fn VersionRow(
                     return;
                 };
                 let name = crate::encryption::NameBook::shown(&id, &hash, "file");
-                if let Err(message) =
-                    crate::sealed_files::save(&id, &path, Some(file_version), &name, size, &keys)
-                        .await
+                if let Err(message) = crate::sealed_files::save(
+                    &id,
+                    &path,
+                    Revision::Version(file_version),
+                    &name,
+                    size,
+                    &keys,
+                )
+                .await
                     && !message.is_empty()
                 {
                     problem.set(Some(message));

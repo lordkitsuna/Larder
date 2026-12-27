@@ -253,7 +253,8 @@ pub async fn rename_sealed(
 /// A folder of an encrypted library and everything in it (D-043).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SealedTreeListing {
-    /// Paths start with the folder's name hash.
+    /// Paths start with the folder's name hash (for the root, with the
+    /// names of what is in it).
     pub entries: Vec<SealedTreeEntry>,
     /// Sealed names (hex) by name hash.
     pub names: Vec<(String, String)>,
@@ -269,17 +270,19 @@ pub struct SealedTreeEntry {
     pub changed_at: i64,
 }
 
-/// The folder at `path` (name hashes) and everything in it, for a zip.
+/// The folder at `path` (name hashes) and everything in it, for a zip;
+/// with `at`, as it was after that change.
 #[server(endpoint = "sealed_tree")]
 pub async fn sealed_tree(
     library_id: String,
     path: String,
+    at: Option<i64>,
 ) -> Result<SealedTreeListing, ServerFnError> {
     use crate::files_api::server as files;
     let (services, user) = crate::auth::signed_in()?;
     let id = files::library_id(&library_id)?;
     let path = files::entry_path(&path)?;
-    let entries = larder_service::sealed_subtree(&services.database, &user, id, &path)
+    let entries = larder_service::sealed_subtree(&services.database, &user, id, &path, at)
         .await
         .map_err(files::files_error)?;
     let hashes: Vec<String> = entries

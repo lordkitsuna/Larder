@@ -27,6 +27,7 @@ use crate::icons::FolderIcon;
 use crate::libraries_page::ActionError;
 use crate::libraries_page::DialogButtons;
 use crate::modal::Modal;
+use crate::sealed_files::Revision;
 
 /// One folder of a snapshot: `at` (the change) and `p` (the folder) in the
 /// query.
@@ -124,27 +125,40 @@ fn SnapshotView(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     let empty = entries.is_empty();
-    let zip = zip_href(&library.id, &path, "") + &format!("&at={}", change.seq);
+    let at = change.seq;
+    let zip = zip_href(&library.id, &path, "") + &format!("&at={at}");
+    let problem = RwSignal::new(None::<String>);
+    let save = sealed_saver(library_id, library.name.clone(), at, problem);
     let rows = entries
         .into_iter()
         .map(|entry| {
             view! {
-                <SnapshotRow entry now library_id=library.id.clone() at=change.seq folder=path.clone()
-                    encrypted can_write=library.can_write() restore/>
+                <SnapshotRow entry now library_id=library.id.clone() at folder=path.clone()
+                    encrypted can_write=library.can_write() restore save/>
             }
         })
         .collect_view();
-    let at = change.seq;
+    let folder = StoredValue::new(path.clone());
     let is_owner = library.is_owner();
     view! {
         <Title text=format!("Snapshot · {} · Larder", library.name)/>
         <div class="pane-title">
             <nav class="breadcrumbs" aria-label="Path">{crumbs}</nav>
             <div class="toolbar">
-                // Encrypted snapshots are restored, not downloaded, for now (D-046).
-                {(!encrypted).then(|| view! {
-                    <a class="button subtle" href=zip.clone() download rel="external">"Download all"</a>
-                })}
+                {if encrypted {
+                    view! {
+                        <button type="button" class="button subtle"
+                            on:click=move |_| save.run(SealedSave::Folder(folder.get_value()))>
+                            "Download all"
+                        </button>
+                    }
+                    .into_any()
+                } else {
+                    view! {
+                        <a class="button subtle" href=zip download rel="external">"Download all"</a>
+                    }
+                    .into_any()
+                }}
                 {is_owner.then(|| view! {
                     <button type="button" class="button subtle" on:click=move |_| {
                         restore_all.value().set(None);
@@ -157,6 +171,7 @@ fn SnapshotView(
         </div>
         <SnapshotNote change now library_id=library.id.clone() encrypted/>
         {outcome}
+        {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
         {empty.then(|| view! { <div class="empty-state"><p>"This folder was empty."</p></div> })}
         <table class="item-table snapshot-table">
             <thead>
@@ -189,6 +204,62 @@ fn SnapshotView(
             }
         })}
     }
+}
+
+/// An entry of an encrypted library's snapshot to save; paths are name
+/// hashes.
+#[derive(Debug, Clone)]
+enum SealedSave {
+    File {
+        path: String,
+        size: i64,
+    },
+    /// Comes as a zip.
+    Folder(String),
+}
+
+/// Saves entries of snapshot `at` of encrypted library `library_id`,
+/// decrypted here (D-069). A failure goes to `problem`.
+fn sealed_saver(
+    library_id: StoredValue<String>,
+    library_name: String,
+    at: i64,
+    problem: RwSignal<Option<String>>,
+) -> Callback<SealedSave> {
+    let library_name = StoredValue::new(library_name);
+    Callback::new(move |entry: SealedSave| {
+        let (path, size) = match entry {
+            SealedSave::File { path, size } => (path, Some(size)),
+            SealedSave::Folder(path) => (path, None),
+        };
+        problem.set(None);
+        leptos::task::spawn_local(async move {
+            let id = library_id.get_value();
+            let Some(keys) = crate::encryption::library_keys(&id) else {
+                problem.set(Some("The library is locked.".to_owned()));
+                return;
+            };
+            let name = match path.rsplit_once('/') {
+                Some((_, hash)) if !hash.is_empty() => {
+                    let locked = if size.is_some() { "file" } else { "folder" };
+                    crate::encryption::NameBook::shown(&id, hash, locked)
+                }
+                _ => library_name.get_value(),
+            };
+            let result = match size {
+                Some(size) => {
+                    crate::sealed_files::save(&id, &path, Revision::At(at), &name, size, &keys)
+                        .await
+                }
+                None => crate::sealed_files::save_zip(&id, &path, Some(at), &name, &keys).await,
+            };
+            if let Err(message) = result
+                && !message.is_empty()
+            {
+                problem.set(Some(message));
+            }
+        });
+    })
 }
 
 /// Which change the snapshot is of.
@@ -263,11 +334,13 @@ fn SnapshotRow(
     library_id: String,
     at: i64,
     folder: String,
-    /// Names are hashes, opened here; files aren't downloaded (D-046).
+    /// Names are hashes, opened here; files are decrypted here (D-069).
     encrypted: bool,
     /// Read-only users see no Restore button (D-031).
     can_write: bool,
     restore: ServerAction<RestoreSnapshotEntry>,
+    /// Saves a file of an encrypted library.
+    save: Callback<SealedSave>,
 ) -> impl IntoView {
     let path = join_path(&folder, &entry.name);
     let shown = crate::encrypted_library::shown_text(&library_id, encrypted, entry.name.clone());
@@ -278,9 +351,16 @@ fn SnapshotRow(
                 .into_any(),
         )
     } else if encrypted {
+        let (target, size) = (path.clone(), entry.size.unwrap_or_default());
         (
             view! { <FileIcon/> }.into_any(),
-            view! { <span class="item-name">{shown}</span> }.into_any(),
+            view! {
+                <button type="button" class="item-name link-button"
+                    on:click=move |_| save.run(SealedSave::File { path: target.clone(), size })>
+                    {shown}
+                </button>
+            }
+            .into_any(),
         )
     } else {
         (

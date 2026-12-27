@@ -1546,4 +1546,62 @@ async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
         StatusCode::PAYLOAD_TOO_LARGE,
         "plain libraries take no sealing overhead"
     );
+
+    assert!(
+        matches!(
+            larder_service::sealed_subtree(
+                &database,
+                &alice,
+                vault,
+                &format!("/{name}").parse().expect("a path"),
+                None
+            )
+            .await,
+            Err(larder_service::FilesError::NotAFolder)
+        ),
+        "files aren't zipped"
+    );
+
+    // Once the file is deleted, the snapshot from before still has it.
+    let snapshot = larder_service::list_changes(&database, &alice, vault, None, 1)
+        .await
+        .expect("listed")[0]
+        .seq;
+    larder_service::delete_path(
+        &database,
+        &alice,
+        vault,
+        &format!("/{name}").parse().expect("a path"),
+    )
+    .await
+    .expect("deleted");
+    let chunks = format!("/api/v1/libraries/{vault}/sealed/chunks?path=/{name}");
+    let (status, _, _) = fetch(&app, Method::GET, &chunks, &cookie, &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "gone from the library");
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{chunks}&at={snapshot}"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        String::from_utf8(body).expect("JSON"),
+        format!(
+            r#"{{"version":{version},"size":{},"offsets":[0]}}"#,
+            sealed.len()
+        ),
+    );
+    let (status, _, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{vault}/sealed?path=/{name}&version={version}&at={snapshot}"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, sealed);
 }

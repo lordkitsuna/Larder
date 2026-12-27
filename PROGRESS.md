@@ -51,18 +51,21 @@ startup, and opens the chunk store in `data_dir`. What works:
   browser (D-041), and files downloaded and previewed, decrypted in the
   browser (D-042), folders as zips built there (D-043); shared with users and groups, folder
   shares included (D-044); entries moved and copied with a decrypted folder
-  picker (D-045); trash, history and snapshots with opened names (D-046).
+  picker (D-045); trash, history and snapshots with opened names (D-046),
+  downloads from snapshots (D-069).
 - Phase 13 UX work: phone layout, polish, search, space warnings and
   sizes, upload-and-download links, history by day, a fuller file page
   (D-056 to D-062).
 - Two-factor sign-in with an authenticator app (TOTP) and recovery codes,
   turned off by an administrator for someone locked out (D-063).
 
-Decisions: docs/DECISIONS.md D-001 to D-063.
+Decisions: docs/DECISIONS.md D-001 to D-069.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
 owner's answers to its open questions: sealed chunks (D-065), limits on
 current-password checks (D-066), search in folder shares (D-067) and a
-deleted owner's groups (D-068). The next work is the owner's choice
-(security keys (WebAuthn) were left for later in 13.7).
+deleted owner's groups (D-068). The owner then chose the three items
+left for later (2026-12-27): downloads from encrypted snapshots (done,
+D-069), a nonce-based `script-src` in the CSP (next), and security keys
+(WebAuthn), which needs a new dependency and so a yes first.

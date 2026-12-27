@@ -892,3 +892,7 @@ outside a shared folder no longer use up the limit (D-067).
 ## A deleted owner's groups (2026-12-27)
 Deleting a user who owns groups asks the administrator who owns them
 next, or deletes them (D-068).
+
+## Encrypted snapshot downloads (2026-12-27)
+Files and "Download all" on snapshots of encrypted libraries, decrypted and
+zipped in the browser (D-069).
