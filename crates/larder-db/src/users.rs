@@ -117,6 +117,8 @@ impl Database {
 
     /// Stores a new password hash and ends every session of the user except
     /// the one whose token hashes to `keep_session`, in one transaction.
+    /// Sign-ins waiting for their second step end too: they were begun with
+    /// the old password.
     pub async fn replace_password(
         &self,
         user_id: UserId,
@@ -135,6 +137,12 @@ impl Database {
             "DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
             user_id.get(),
             keep_session.as_slice(),
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM login_challenges WHERE user_id = $1",
+            user_id.get()
         )
         .execute(&mut *transaction)
         .await?;
