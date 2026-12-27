@@ -308,3 +308,53 @@ async fn a_newer_setup_replaces_the_one_being_confirmed(pool: PgPool) {
         .await
         .expect("the newer setup confirms");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn a_new_password_ends_waiting_sign_ins(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let attempts = Attempts::default();
+    let admin = user(&database, "root", Role::Admin).await;
+    let kim = user(&database, "kim", Role::Member).await;
+    let (here, _) = sign_in(&database, "kim").await;
+    larder_service::start_two_factor(&database, &kim, "long enough")
+        .await
+        .expect("started");
+    let key = secret(&database, kim.id).await;
+    let step = now();
+    larder_service::confirm_two_factor(&database, &kim, &key.code_at(step), &here)
+        .await
+        .expect("confirmed");
+    let next = key.code_at(step + 1);
+
+    // A sign-in begun with the old password can't finish after a change.
+    let waiting = challenge(&database, "kim").await;
+    larder_service::change_password(&database, kim.id, "long enough", "longer still", &here)
+        .await
+        .expect("changed");
+    assert!(
+        matches!(
+            larder_service::log_in_code(&database, &attempts, None, &waiting, &next).await,
+            Err(AuthError::SignInExpired)
+        ),
+        "the change ends the waiting sign-in"
+    );
+
+    // Nor after an administrator's reset.
+    let waiting = match larder_service::log_in(&database, "kim", "longer still")
+        .await
+        .expect("the new password is right")
+    {
+        SignIn::NeedsCode(challenge) => challenge,
+        SignIn::Done(..) => panic!("kim should need a code"),
+    };
+    larder_service::admin_reset_password(&database, &admin, kim.id, "long enough")
+        .await
+        .expect("reset");
+    assert!(
+        matches!(
+            larder_service::log_in_code(&database, &attempts, None, &waiting, &next).await,
+            Err(AuthError::SignInExpired)
+        ),
+        "the reset ends the waiting sign-in"
+    );
+}
