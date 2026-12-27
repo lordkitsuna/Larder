@@ -2292,6 +2292,37 @@ async fn change_a_link_and_upload_through_it() {
         "document.querySelector('.link-password-copy') === null",
     )
     .await;
+
+    // Deleted and made again without a password: no password to copy,
+    // not even the one typed for the first link.
+    click_text(page, ".link-download .link-url button", "Delete").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download button[type=submit]') !== null",
+    )
+    .await;
+    click(page, ".link-download input[name=allow_upload]").await;
+    click(page, ".link-download button[type=submit]").await;
+    wait_until(
+        page,
+        "document.querySelector('.link-download .link-facts')?.innerText.includes('no password') === true \
+           && document.querySelector('.link-download .link-facts').innerText.includes('uploads allowed')",
+    )
+    .await;
+    let offered: bool = page
+        .evaluate("document.querySelector('.link-password-copy') !== null")
+        .await
+        .expect("checked")
+        .into_value()
+        .expect("a boolean");
+    assert!(!offered, "a link without a password offers none to copy");
+    let link: String = page
+        .evaluate("document.querySelector('.link-download .link-url-field').value")
+        .await
+        .expect("the new link can be read")
+        .into_value()
+        .expect("a string");
+    assert!(link.contains("/d/"), "a download link: {link}");
     click(page, ".modal .modal-close").await;
     log_out(page).await;
 
@@ -2579,6 +2610,12 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     wait_for_text(page, ".sealed-table .item-name", "secret.txt").await;
     screenshot(page, "encrypted-upload").await;
     wait_for_text(page, ".sealed-table .size-cell", "16 B").await;
+    // Dropped on the page, a file is sealed too: a plain upload would be
+    // refused for its plaintext name, after sending its plaintext chunks.
+    page.evaluate("drop([new File(['dropped plans'], 'dropped.txt')])")
+        .await
+        .expect("the file is dropped");
+    wait_for_text(page, ".sealed-table .item-name", "dropped.txt").await;
 
     // Opened in the browser: a preview, and a download of the plaintext.
     click_text(page, ".sealed-table .item-name", "secret.txt").await;

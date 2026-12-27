@@ -146,7 +146,10 @@ fn SnapshotView(
                     <a class="button subtle" href=zip.clone() download rel="external">"Download all"</a>
                 })}
                 {is_owner.then(|| view! {
-                    <button type="button" class="button subtle" on:click=move |_| confirming.set(true)>
+                    <button type="button" class="button subtle" on:click=move |_| {
+                        restore_all.value().set(None);
+                        confirming.set(true);
+                    }>
                         "Restore library"
                     </button>
                 })}

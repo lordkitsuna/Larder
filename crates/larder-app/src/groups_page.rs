@@ -263,7 +263,18 @@ fn GroupView(
                     <td class="icon-cell">
                                                 {if library.folder { view! { <FolderIcon/> }.into_any() } else { view! { <LibraryIcon/> }.into_any() }}
                                             </td>
-                    <td><a class="item-name" href=folder_href(&library.id, "/")>{library.name.clone()}</a></td>
+                    <td>
+                        <a class="item-name" href=folder_href(&library.id, "/")>
+                            // A folder of an encrypted library is named by its
+                            // name hash, as on "Shared with me".
+                            {if library.encrypted {
+                                view! { <crate::encrypted_library::SealedText library_id=library.id.clone() text=library.name.clone()
+                                    locked=crate::encrypted_library::LOCKED_NAME/> }.into_any()
+                            } else {
+                                library.name.clone().into_any()
+                            }}
+                        </a>
+                    </td>
                     <td class="muted">{library.owner.clone().unwrap_or_default()}</td>
                     <td class="muted">{permission_label(&library.access)}</td>
                     <td class="time-cell" title=crate::format::utc_date_time(library.updated_at)>

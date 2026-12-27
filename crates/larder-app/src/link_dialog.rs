@@ -62,15 +62,19 @@ fn LinkSection(
     // known only here, right after, for "Copy link and password" (D-060).
     let typed = RwSignal::new(String::new());
     let password = RwSignal::new(None::<String>);
+    // Each saved form is replaced by an empty one, so what was typed is
+    // taken once: a later form must not hand it to another link.
     Effect::new(move |_| {
-        if create.value().with(|value| matches!(value, Some(Ok(_)))) {
+        if let Some(Ok(link)) = create.value().get() {
             let text = typed.get_untracked();
-            password.set((!text.is_empty()).then_some(text));
+            typed.set(String::new());
+            password.set((link.has_password && !text.is_empty()).then_some(text));
         }
     });
     Effect::new(move |_| {
         if let Some(Ok(link)) = edit.value().get() {
             let text = typed.get_untracked();
+            typed.set(String::new());
             if !link.has_password {
                 password.set(None);
             } else if !text.is_empty() {
@@ -80,6 +84,7 @@ fn LinkSection(
     });
     Effect::new(move |_| {
         if delete.version().get() > 0 {
+            typed.set(String::new());
             password.set(None);
         }
     });

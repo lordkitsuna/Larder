@@ -202,7 +202,6 @@ impl Uploads {
         items: Vec<(UploadItem, String)>,
         key: Option<&str>,
     ) {
-        let mut folders_asked = HashSet::new();
         let mut jobs = Vec::new();
         for (item, relative) in items {
             let path = join_path(folder, &relative);
@@ -223,11 +222,13 @@ impl Uploads {
                 jobs.push(job);
                 continue;
             }
+            // Every job names the folder it needs: the worker runs several
+            // at once and asks for each folder once, and a job retried on
+            // its own must not depend on another having made it.
             let make_folder = match &item.file {
                 None => Some(path.clone()),
                 Some(_) => parent_of(&path).filter(|parent| parent != folder),
-            }
-            .filter(|needed| folders_asked.insert(needed.clone()));
+            };
             let message = message(
                 id,
                 library,
@@ -284,6 +285,9 @@ impl Uploads {
                 job.state = state.clone();
             }
         });
+        // The queue is empty now: files that landed since the last
+        // (throttled) bump are shown too.
+        self.landed.update(|count| *count += 1);
     }
 
     /// Empties the list; only when nothing is active.
