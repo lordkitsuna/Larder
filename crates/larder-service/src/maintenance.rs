@@ -74,11 +74,16 @@ pub async fn run_maintenance(
             .map(|id| ChunkId::from_bytes(*id))
             .collect();
         let count = ids.len();
-        blocking(store, move |store| {
+        let removed = blocking(store, move |store| {
             ids.iter().try_for_each(|id| store.remove(id).map(drop))
         })
-        .await?;
+        .await;
+        // Commit even when a file could not be removed: rolling back would
+        // bring back rows of files already gone, and uploads trust a row to
+        // mean the file is there (D-005). A file left without its row is an
+        // orphan the sweep below removes later.
         deletion.commit().await?;
+        removed?;
         report.chunks += count as u64;
         if count < BATCH {
             break;

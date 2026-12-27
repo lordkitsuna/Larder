@@ -1103,6 +1103,62 @@ async fn gc_deletes_what_nothing_uses(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn a_failed_sweep_leaves_no_row_without_its_file(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("gc-fail");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .expect("the library can be created")
+        .id;
+    // Chunks uploaded but never committed: the sweep deletes them all.
+    let mut ids = Vec::new();
+    for n in 0..16 {
+        let data = bytes(&format!("loose {n}"), 1000);
+        let chunk = ChunkId::for_data(&data);
+        larder_service::upload_chunk(&database, &store.writer, &alice, id, chunk, data)
+            .await
+            .expect("the chunk uploads");
+        ids.push(chunk);
+    }
+    // One chunk file can't be removed: its folder is read-only.
+    let folder = store
+        .writer
+        .store()
+        .path(&ids[7])
+        .parent()
+        .expect("chunk files are in folders")
+        .to_owned();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))
+        .expect("the folder's mode can be set");
+    // This run fails (as root the removal works; the checks hold either way).
+    let _ = larder_service::run_maintenance(&database, store.writer.store(), Duration::ZERO).await;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))
+        .expect("the folder's mode can be set back");
+    for chunk in &ids {
+        let row: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chunks WHERE id = $1)")
+            .bind(chunk.as_bytes().as_slice())
+            .fetch_one(&pool)
+            .await
+            .expect("the chunk query runs");
+        let file = store.writer.store().contains(chunk).expect("the store answers");
+        assert!(file || !row, "a chunk row is left without its file");
+    }
+    // The next sweep removes what is left, the file without a row included.
+    larder_service::run_maintenance(&database, store.writer.store(), Duration::ZERO)
+        .await
+        .expect("maintenance runs");
+    for chunk in &ids {
+        assert!(
+            !store.writer.store().contains(chunk).expect("the store answers"),
+            "every loose chunk is gone"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn thumbnails_are_shared_and_swept(pool: PgPool) {
     use larder_service::ThumbnailSize;
     let database = Database::from_pool(pool);
