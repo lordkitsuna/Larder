@@ -200,8 +200,14 @@ pub fn LibraryPage() -> impl IntoView {
                 }
                 let entries = dropped_entries(&transfer);
                 let (library, folder) = (library_id(), path());
+                // An encrypted library takes only sealed files, as from its
+                // Upload menu: plain chunks must never reach the server.
+                let sealed = listing.with_untracked(
+                    |result| matches!(result, Some(Ok(shown)) if shown.library.encrypted),
+                );
                 leptos::task::spawn_local(async move {
-                    uploads.add(&library, &folder, dropped_items(entries).await);
+                    let items = dropped_items(entries).await;
+                    queue_upload(uploads, &library, &folder, items, sealed).await;
                 });
             }>
         <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
@@ -1072,12 +1078,7 @@ pub(crate) fn UploadMenu(
             return;
         }
         leptos::task::spawn_local(async move {
-            match crate::encryption::stored_key(&library) {
-                Some(key) => uploads.add_sealed(&library, &folder, items, &key).await,
-                None => {
-                    uploads.add_sealed_failed(&library, &folder, items, "The library is locked.")
-                }
-            }
+            queue_upload(uploads, &library, &folder, items, sealed).await;
         });
     };
     view! {
@@ -1094,6 +1095,26 @@ pub(crate) fn UploadMenu(
                 </label>
             </div>
         </details>
+    }
+}
+
+/// Queues `items` for the folder `folder` of `library`; `sealed`: an
+/// encrypted library, whose files are sealed with its unlocked key, or all
+/// fail, unsent, while it is locked here (D-041).
+async fn queue_upload(
+    uploads: Uploads,
+    library: &str,
+    folder: &str,
+    items: Vec<crate::uploads::UploadItem>,
+    sealed: bool,
+) {
+    if !sealed {
+        uploads.add(library, folder, items);
+        return;
+    }
+    match crate::encryption::stored_key(library) {
+        Some(key) => uploads.add_sealed(library, folder, items, &key).await,
+        None => uploads.add_sealed_failed(library, folder, items, "The library is locked."),
     }
 }
 

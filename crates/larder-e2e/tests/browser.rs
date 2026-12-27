@@ -2579,6 +2579,12 @@ async fn encrypted_libraries_unlock_in_the_browser() {
     wait_for_text(page, ".sealed-table .item-name", "secret.txt").await;
     screenshot(page, "encrypted-upload").await;
     wait_for_text(page, ".sealed-table .size-cell", "16 B").await;
+    // Dropped on the page, a file is sealed too: a plain upload would be
+    // refused for its plaintext name, after sending its plaintext chunks.
+    page.evaluate("drop([new File(['dropped plans'], 'dropped.txt')])")
+        .await
+        .expect("the file is dropped");
+    wait_for_text(page, ".sealed-table .item-name", "dropped.txt").await;
 
     // Opened in the browser: a preview, and a download of the plaintext.
     click_text(page, ".sealed-table .item-name", "secret.txt").await;
