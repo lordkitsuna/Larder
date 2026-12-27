@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use futures::StreamExt;
+use larder_core::GroupRole;
 use larder_core::Permission;
 use larder_core::Role;
 use larder_db::Database;
@@ -168,10 +169,10 @@ async fn admins_manage_users(pool: PgPool) {
         .await
         .expect("shared");
     assert!(matches!(
-        larder_service::admin_delete_user(&database, &alice, bob.id, Some(bob.id)).await,
+        larder_service::admin_delete_user(&database, &alice, bob.id, Some(bob.id), None).await,
         Err(AdminError::SameHeir)
     ));
-    larder_service::admin_delete_user(&database, &alice, bob.id, Some(carol.id))
+    larder_service::admin_delete_user(&database, &alice, bob.id, Some(carol.id), None)
         .await
         .expect("deleted");
     let mut names: Vec<String> = larder_service::list_libraries(&database, &carol)
@@ -196,7 +197,7 @@ async fn admins_manage_users(pool: PgPool) {
     );
 
     // Carol goes with her libraries; Alice can't delete herself.
-    larder_service::admin_delete_user(&database, &alice, carol.id, None)
+    larder_service::admin_delete_user(&database, &alice, carol.id, None, None)
         .await
         .expect("deleted");
     assert!(
@@ -210,7 +211,7 @@ async fn admins_manage_users(pool: PgPool) {
         .expect("listed");
     assert_eq!(users.len(), 1);
     assert!(matches!(
-        larder_service::admin_delete_user(&database, &alice, alice.id, None).await,
+        larder_service::admin_delete_user(&database, &alice, alice.id, None, None).await,
         Err(AdminError::Yourself)
     ));
 }
@@ -526,4 +527,99 @@ async fn folders_and_libraries_are_measured(pool: PgPool) {
             .expect("measured")
             .is_empty()
     );
+}
+
+/// (group name, role) of each group `user` is in, by name.
+async fn groups_of(database: &Database, user: &UserRecord) -> Vec<(String, GroupRole)> {
+    let mut groups: Vec<(String, GroupRole)> = larder_service::my_groups(database, user)
+        .await
+        .expect("listed")
+        .into_iter()
+        .map(|summary| (summary.group.name, summary.role))
+        .collect();
+    groups.sort();
+    groups
+}
+
+/// A deleted user's groups get the owner the administrator picks, or go
+/// (D-068).
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn a_deleted_owners_groups_go_to_the_chosen_user_or_away(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice", Role::Admin).await;
+    let bob = user(&database, "bob", Role::Member).await;
+    let carol = user(&database, "carol", Role::Member).await;
+    let dave = user(&database, "dave", Role::Member).await;
+    for name in ["Team", "Solo"] {
+        larder_service::create_group(&database, &bob, name)
+            .await
+            .expect("created");
+    }
+    let team = larder_service::my_groups(&database, &bob)
+        .await
+        .expect("listed")
+        .into_iter()
+        .find(|summary| summary.group.name == "Team")
+        .expect("bob's group")
+        .group
+        .id;
+    larder_service::add_group_member(&database, &bob, team, "carol")
+        .await
+        .expect("added");
+    larder_service::set_group_admin(&database, &bob, team, carol.id, true)
+        .await
+        .expect("made an admin");
+    let owned = larder_service::admin_users(&database, &alice)
+        .await
+        .expect("listed")
+        .into_iter()
+        .find(|record| record.user.id == bob.id)
+        .expect("bob is listed")
+        .groups_owned;
+    assert_eq!(owned, 2);
+
+    assert!(matches!(
+        larder_service::admin_delete_user(&database, &alice, bob.id, None, Some(bob.id)).await,
+        Err(AdminError::SameHeir)
+    ));
+    let nobody = larder_core::UserId::new(i64::MAX);
+    assert!(matches!(
+        larder_service::admin_delete_user(&database, &alice, bob.id, None, Some(nobody)).await,
+        Err(AdminError::NotFound)
+    ));
+    // Carol, an admin of one, owns both now.
+    larder_service::admin_delete_user(&database, &alice, bob.id, Some(dave.id), Some(carol.id))
+        .await
+        .expect("deleted");
+    assert_eq!(
+        groups_of(&database, &carol).await,
+        [
+            ("Solo".to_owned(), GroupRole::Owner),
+            ("Team".to_owned(), GroupRole::Owner),
+        ]
+    );
+
+    // A user deleted with her libraries still hands her groups on.
+    let erin = user(&database, "erin", Role::Member).await;
+    larder_service::create_group(&database, &erin, "Erin's")
+        .await
+        .expect("created");
+    larder_service::admin_delete_user(&database, &alice, erin.id, None, Some(carol.id))
+        .await
+        .expect("deleted");
+    assert!(
+        groups_of(&database, &carol)
+            .await
+            .contains(&("Erin's".to_owned(), GroupRole::Owner))
+    );
+
+    // Deleting her with no one to take them deletes the groups; Dave, a
+    // member, is in none afterwards.
+    larder_service::add_group_member(&database, &carol, team, "dave")
+        .await
+        .expect("added");
+    larder_service::admin_delete_user(&database, &alice, carol.id, None, None)
+        .await
+        .expect("deleted");
+    assert!(groups_of(&database, &dave).await.is_empty());
 }

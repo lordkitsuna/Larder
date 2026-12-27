@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, username, display_name, is_admin, quota_bytes,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\",\n                      EXISTS (SELECT 1 FROM user_totp t\n                              WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL) AS \"two_factor!\"\n               FROM users ORDER BY username",
+  "query": "SELECT id, username, display_name, is_admin, quota_bytes,\n                      extract(epoch FROM created_at)::bigint AS \"created_at!\",\n                      EXISTS (SELECT 1 FROM user_totp t\n                              WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL) AS \"two_factor!\",\n                      (SELECT count(*) FROM group_members g\n                       WHERE g.user_id = users.id AND g.role = 'owner') AS \"groups_owned!\"\n               FROM users ORDER BY username",
   "describe": {
     "columns": [
       {
@@ -69,6 +69,12 @@
         "name": "two_factor!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "groups_owned!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -81,8 +87,9 @@
       false,
       true,
       null,
+      null,
       null
     ]
   },
-  "hash": "93dfde0720f23d93ed8e5ea720e0ad468ba18ce6fc28a3c3961391ea6829aa75"
+  "hash": "e1d40fb738b886f1916987bfab5b5cc60a8d3a738551591b04d9463b7f397a44"
 }

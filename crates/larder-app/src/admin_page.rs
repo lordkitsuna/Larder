@@ -330,6 +330,13 @@ fn DeleteUserDialog(
     on_close: Callback<()>,
 ) -> impl IntoView {
     let give = RwSignal::new(true);
+    let give_groups = RwSignal::new(true);
+    let groups = user.groups_owned;
+    let group_heirs = if groups > 0 {
+        others.clone()
+    } else {
+        Vec::new()
+    };
     view! {
         <Modal title=format!("Delete {}", shown_name(&user)) on_close>
             <ActionForm action>
@@ -351,6 +358,38 @@ fn DeleteUserDialog(
                 </label>
                 // A disabled select sends nothing: an empty heir deletes.
                 {move || (!give.get()).then(|| view! { <input type="hidden" name="heir" value=""/> })}
+                // Groups need an owner (D-068); with none, nothing is sent.
+                {if groups > 0 {
+                    view! {
+                        <div class="group-heir">
+                            <p>{format!(
+                                "They own {groups} {}. What happens to {}?",
+                                if groups == 1 { "group" } else { "groups" },
+                                if groups == 1 { "it" } else { "them" },
+                            )}</p>
+                            <label class="check">
+                                <input type="radio" name="groups" checked on:change=move |_| give_groups.set(true)/>
+                                " Make "
+                                <select name="group_heir" disabled=move || !give_groups.get()>
+                                    {group_heirs
+                                        .into_iter()
+                                        .map(|other| view! { <option value=other.id.to_string()>{shown_name(&other)}</option> })
+                                        .collect_view()}
+                                </select>
+                                " the owner"
+                            </label>
+                            <label class="check">
+                                <input type="radio" name="groups" on:change=move |_| give_groups.set(false)/>
+                                " Delete them; their members lose the libraries shared with them"
+                            </label>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    ().into_any()
+                }}
+                {move || (groups == 0 || !give_groups.get())
+                    .then(|| view! { <input type="hidden" name="group_heir" value=""/> })}
                 <ActionError value=action.value()/>
                 <DialogButtons submit="Delete" danger=true on_cancel=on_close pending=action.pending()/>
             </ActionForm>

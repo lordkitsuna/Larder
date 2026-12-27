@@ -19,6 +19,8 @@ pub struct AdminUserInfo {
     pub usage: i64,
     /// Whether two-factor sign-in is on (D-063).
     pub two_factor: bool,
+    /// How many groups they own (D-068).
+    pub groups_owned: i64,
 }
 
 /// Every user, and who is asking.
@@ -32,9 +34,21 @@ pub struct AdminUserList {
 
 #[cfg(feature = "ssr")]
 mod server {
+    use larder_core::UserId;
     use larder_service::AdminError;
     use larder_service::AuthError;
     use leptos::prelude::ServerFnError;
+
+    /// The user whose id a form sent, or `None` for an empty field;
+    /// `message` if it isn't an id.
+    pub fn optional_user(id: &str, message: &str) -> Result<Option<UserId>, ServerFnError> {
+        if id.is_empty() {
+            return Ok(None);
+        }
+        id.parse()
+            .map(|id| Some(UserId::new(id)))
+            .map_err(|_| ServerFnError::new(message))
+    }
 
     /// A message for the person using the interface.
     pub fn admin_error(error: AdminError) -> ServerFnError {
@@ -76,6 +90,7 @@ pub async fn admin_users() -> Result<AdminUserList, ServerFnError> {
                 quota: user.quota,
                 usage: user.usage,
                 two_factor: user.two_factor,
+                groups_owned: user.groups_owned,
             })
             .collect(),
     })
@@ -174,23 +189,23 @@ pub async fn admin_set_quota(user_id: i64, quota: String) -> Result<(), ServerFn
     .map_err(server::admin_error)
 }
 
-/// Deletes a user. `heir`: the id of the user who gets their libraries,
-/// or empty to delete the libraries too.
+/// Deletes a user. `heir` and `group_heir`: the ids of the users who get
+/// their libraries and their groups, or empty to delete those too.
 #[server(endpoint = "admin_delete_user")]
-pub async fn admin_delete_user(user_id: i64, heir: String) -> Result<(), ServerFnError> {
+pub async fn admin_delete_user(
+    user_id: i64,
+    heir: String,
+    group_heir: String,
+) -> Result<(), ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
-    let heir = if heir.is_empty() {
-        None
-    } else {
-        Some(larder_core::UserId::new(heir.parse().map_err(|_| {
-            ServerFnError::new("Choose who gets the libraries.")
-        })?))
-    };
+    let heir = server::optional_user(&heir, "Choose who gets the libraries.")?;
+    let group_heir = server::optional_user(&group_heir, "Choose who gets the groups.")?;
     larder_service::admin_delete_user(
         &services.database,
         &user,
         larder_core::UserId::new(user_id),
         heir,
+        group_heir,
     )
     .await
     .map_err(server::admin_error)

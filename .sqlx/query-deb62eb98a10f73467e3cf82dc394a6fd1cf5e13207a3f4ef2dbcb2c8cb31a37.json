@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO group_members (group_id, user_id, role)\n         SELECT group_id, $2, 'owner' FROM unnest($1::bigint[]) AS g(group_id)\n         ON CONFLICT (group_id, user_id) DO UPDATE SET role = 'owner'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "deb62eb98a10f73467e3cf82dc394a6fd1cf5e13207a3f4ef2dbcb2c8cb31a37"
+}

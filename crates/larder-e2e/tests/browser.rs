@@ -3036,9 +3036,40 @@ async fn administer_users() {
         .expect("deleting the libraries is chosen");
     click(page, ".modal button[type=submit]").await;
     wait_until(page, "document.querySelector('.modal') === null").await;
+    // Bob owns a group: the dialog asks who owns it next (D-068), and
+    // Alice, the first choice, does afterwards.
+    let mut connection = PgConnection::connect(&harness.database.url)
+        .await
+        .expect("the test database accepts connections");
+    sqlx::query(
+        "WITH g AS (INSERT INTO groups (name) VALUES ('Bob''s team') RETURNING id)
+         INSERT INTO group_members (group_id, user_id, role)
+         SELECT g.id, u.id, 'owner' FROM g, users u WHERE u.username = 'bob'",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("bob's group is made");
+    page.reload().await.expect("the page reloads");
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_for_text(page, ".admin-users .item-name", "Bob (bob)").await;
     row_menu(page, "Bob (bob)", "Delete").await;
+    wait_for_text(
+        page,
+        ".modal .group-heir p",
+        "They own 1 group. What happens to it?",
+    )
+    .await;
     click(page, ".modal button[type=submit]").await;
     wait_until(page, "document.querySelector('.modal') === null").await;
+    let owner: String = sqlx::query_scalar(
+        "SELECT u.username FROM group_members m JOIN users u ON u.id = m.user_id
+         JOIN groups g ON g.id = m.group_id
+         WHERE g.name = 'Bob''s team' AND m.role = 'owner'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("the group has an owner");
+    assert_eq!(owner, "alice");
     // The dialog closes before the list is fetched again.
     wait_until(
         page,

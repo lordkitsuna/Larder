@@ -888,3 +888,7 @@ sign-in limit (D-066).
 ## Search in folder shares (2026-12-27)
 Search fills its 100 results with matches the user can open: matches
 outside a shared folder no longer use up the limit (D-067).
+
+## A deleted owner's groups (2026-12-27)
+Deleting a user who owns groups asks the administrator who owns them
+next, or deletes them (D-068).

@@ -20,6 +20,8 @@ pub struct AdminUserRecord {
     pub quota: Option<i64>,
     /// Whether two-factor sign-in is on (D-063).
     pub two_factor: bool,
+    /// How many groups they own (D-068).
+    pub groups_owned: i64,
 }
 
 /// A live library as the admin pages list it (D-049).
@@ -70,7 +72,9 @@ impl Database {
             r#"SELECT id, username, display_name, is_admin, quota_bytes,
                       extract(epoch FROM created_at)::bigint AS "created_at!",
                       EXISTS (SELECT 1 FROM user_totp t
-                              WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL) AS "two_factor!"
+                              WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL) AS "two_factor!",
+                      (SELECT count(*) FROM group_members g
+                       WHERE g.user_id = users.id AND g.role = 'owner') AS "groups_owned!"
                FROM users ORDER BY username"#
         )
         .fetch_all(self.pool())
@@ -82,6 +86,7 @@ impl Database {
                 created_at: row.created_at,
                 quota: row.quota_bytes,
                 two_factor: row.two_factor,
+                groups_owned: row.groups_owned,
             })
             .collect())
     }
@@ -367,17 +372,20 @@ impl Database {
     /// Deletes user `id`, giving every library they own to `heir`, in one
     /// transaction. A live library whose name `heir` already uses gets
     /// " (from <username>)" (numbered if needed); shares of the libraries
-    /// to `heir` go, as `heir` owns them now. Refused (`Ok(false)`) for an
-    /// unknown user or the last administrator.
+    /// to `heir` go, as `heir` owns them now. The groups they own go to
+    /// `group_heir`, or are deleted with `None` (D-068). Refused
+    /// (`Ok(false)`) for an unknown user or the last administrator.
     pub async fn delete_user_giving_libraries(
         &self,
         id: UserId,
         heir: UserId,
+        group_heir: Option<UserId>,
     ) -> Result<bool, DatabaseError> {
         let mut transaction = self.pool().begin().await?;
         let Some(user) = lock_deletable_user(&mut transaction, id).await? else {
             return Ok(false);
         };
+        settle_owned_groups(&mut transaction, id, group_heir).await?;
         let libraries = sqlx::query!(
             "SELECT id, name, deleted_at IS NULL AS \"live!\" FROM libraries
              WHERE owner_id = $1 FOR UPDATE",
@@ -433,9 +441,14 @@ impl Database {
     }
 
     /// Deletes user `id`, who must own no libraries any more (deleted ones
-    /// purged). Refused (`Ok(false)`) for an unknown user, the last
+    /// purged). The groups they own go to `group_heir`, or are deleted with
+    /// `None` (D-068). Refused (`Ok(false)`) for an unknown user, the last
     /// administrator, or one who still owns libraries.
-    pub async fn delete_user(&self, id: UserId) -> Result<bool, DatabaseError> {
+    pub async fn delete_user(
+        &self,
+        id: UserId,
+        group_heir: Option<UserId>,
+    ) -> Result<bool, DatabaseError> {
         let mut transaction = self.pool().begin().await?;
         if lock_deletable_user(&mut transaction, id).await?.is_none() {
             return Ok(false);
@@ -449,12 +462,54 @@ impl Database {
         if owned > 0 {
             return Ok(false);
         }
+        settle_owned_groups(&mut transaction, id, group_heir).await?;
         sqlx::query!("DELETE FROM users WHERE id = $1", id.get())
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
         Ok(true)
     }
+}
+
+/// Settles the groups user `id` owns before they are deleted, which would
+/// otherwise leave the groups without an owner (D-068): each goes to
+/// `heir`, who becomes its owner (a member is promoted), or with `None` is
+/// deleted.
+async fn settle_owned_groups(
+    transaction: &mut sqlx::PgConnection,
+    id: UserId,
+    heir: Option<UserId>,
+) -> Result<(), DatabaseError> {
+    let groups = sqlx::query_scalar!(
+        "SELECT group_id FROM group_members WHERE user_id = $1 AND role = 'owner' FOR UPDATE",
+        id.get(),
+    )
+    .fetch_all(&mut *transaction)
+    .await?;
+    let Some(heir) = heir else {
+        sqlx::query!("DELETE FROM groups WHERE id = ANY($1)", &groups)
+            .execute(&mut *transaction)
+            .await?;
+        return Ok(());
+    };
+    // One owner per group: the old owner's row goes before the new one.
+    sqlx::query!(
+        "DELETE FROM group_members WHERE user_id = $1 AND group_id = ANY($2)",
+        id.get(),
+        &groups,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO group_members (group_id, user_id, role)
+         SELECT group_id, $2, 'owner' FROM unnest($1::bigint[]) AS g(group_id)
+         ON CONFLICT (group_id, user_id) DO UPDATE SET role = 'owner'",
+        &groups,
+        heir.get(),
+    )
+    .execute(&mut *transaction)
+    .await?;
+    Ok(())
 }
 
 /// Locks user `id` (and the administrators) for deletion: their username,

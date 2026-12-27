@@ -1673,3 +1673,17 @@ matches existed. The owner asked for a rewrite (2026-12-27):
   took 43 ms for "f0". The second set is not benchmarked: a user with only
   a folder share in a library with thousands of matches outside it pays a
   short walk per match until 100 are kept.
+
+## D-068 A deleted owner's groups (2026-12-27)
+Deleting a user removed their memberships by cascade, the owner's
+included, and only a group's owner can rename or delete it or appoint
+admins (D-032), so their groups were left with no one able to manage
+them. The owner chose to let the administrator decide (2026-12-27):
+- The admin users list knows how many groups each user owns. When the
+  user being deleted owns any, the delete dialog asks, beside the
+  libraries' heir: make a chosen user the owner of all of them (added,
+  or promoted if already a member), or delete them (their members lose
+  the libraries shared with those groups).
+- Both happen in the deletion's transaction, before the user's row goes;
+  the old owner's membership row is removed first, as a group has one
+  owner. The groups' heir can't be the user being deleted.

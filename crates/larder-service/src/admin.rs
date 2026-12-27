@@ -21,7 +21,7 @@ pub enum AdminError {
     LastAdmin,
     #[error("you can't delete your own account")]
     Yourself,
-    #[error("the libraries can't go to the user being deleted")]
+    #[error("their libraries and groups can't go to the user being deleted")]
     SameHeir,
     #[error("a quota can't be negative")]
     BadQuota,
@@ -45,6 +45,8 @@ pub struct AdminUser {
     pub usage: i64,
     /// Whether two-factor sign-in is on (D-063).
     pub two_factor: bool,
+    /// How many groups they own (D-068).
+    pub groups_owned: i64,
 }
 
 fn require_admin(user: &UserRecord) -> Result<(), AdminError> {
@@ -72,6 +74,7 @@ pub async fn admin_users(
             created_at: record.created_at,
             quota: record.quota,
             two_factor: record.two_factor,
+            groups_owned: record.groups_owned,
         })
         .collect())
 }
@@ -155,13 +158,15 @@ pub async fn admin_set_quota(
 }
 
 /// Deletes user `id`: their libraries go to `heir`, or with `None` are
-/// deleted at once with them (D-047). Their links go too (links act as
-/// their maker, D-035).
+/// deleted at once with them (D-047); the groups they own go to
+/// `group_heir`, who becomes their owner, or with `None` are deleted
+/// (D-068). Their links go too (links act as their maker, D-035).
 pub async fn admin_delete_user(
     database: &Database,
     admin: &UserRecord,
     id: UserId,
     heir: Option<UserId>,
+    group_heir: Option<UserId>,
 ) -> Result<(), AdminError> {
     require_admin(admin)?;
     if id == admin.id {
@@ -170,13 +175,23 @@ pub async fn admin_delete_user(
     if database.user_by_id(id).await?.is_none() {
         return Err(AdminError::NotFound);
     }
+    if let Some(group_heir) = group_heir {
+        if group_heir == id {
+            return Err(AdminError::SameHeir);
+        }
+        if database.user_by_id(group_heir).await?.is_none() {
+            return Err(AdminError::NotFound);
+        }
+    }
     let deleted = match heir {
         Some(heir) if heir == id => return Err(AdminError::SameHeir),
         Some(heir) => {
             if database.user_by_id(heir).await?.is_none() {
                 return Err(AdminError::NotFound);
             }
-            database.delete_user_giving_libraries(id, heir).await?
+            database
+                .delete_user_giving_libraries(id, heir, group_heir)
+                .await?
         }
         None => {
             // The last administrator stays, libraries and all.
@@ -190,13 +205,16 @@ pub async fn admin_delete_user(
             {
                 return Err(AdminError::LastAdmin);
             }
+            // Purged before the user goes and not undone if that fails:
+            // a refusal found only then (the last administrator, or the
+            // groups' heir deleted meanwhile) leaves them gone.
             for library in database.libraries_of_owner(id).await? {
                 // Live libraries are marked deleted first; purging takes
                 // only deleted ones.
                 let _ = database.delete_library(library).await;
                 database.purge_library(library).await?;
             }
-            database.delete_user(id).await?
+            database.delete_user(id, group_heir).await?
         }
     };
     if deleted {
