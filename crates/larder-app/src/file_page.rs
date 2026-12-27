@@ -105,6 +105,14 @@ fn FileView(preview: FileShown) -> impl IntoView {
             navigate(&folder_href(&id, &parent_of(&path)), Default::default());
         }
     });
+    // A dialog opens as new: the name as it is, no earlier outcome.
+    let original = StoredValue::new(name.clone());
+    let open = move |next: FileDialog| {
+        new_name.set(original.get_value());
+        rename.value().set(None);
+        delete.value().set(None);
+        dialog.set(Some(next));
+    };
     let folder = parent_of(&path);
     let crumbs = breadcrumbs(&library.id, &library.name, &path);
     let sibling = |name: Option<String>, label: &'static str, title: &'static str| {
@@ -146,9 +154,9 @@ fn FileView(preview: FileShown) -> impl IntoView {
                 {sibling(next, "›", "Next file")}
                 <a class="button subtle" href=history_href(&library.id, &path)>"History"</a>
                 {can_write.then(|| view! {
-                    <button type="button" class="button subtle" on:click=move |_| dialog.set(Some(FileDialog::Link))>"Share"</button>
-                    <button type="button" class="button subtle" on:click=move |_| dialog.set(Some(FileDialog::Rename))>"Rename"</button>
-                    <button type="button" class="button subtle" on:click=move |_| dialog.set(Some(FileDialog::Delete))>"Delete"</button>
+                    <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Link)>"Share"</button>
+                    <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Rename)>"Rename"</button>
+                    <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Delete)>"Delete"</button>
                 })}
                 <a class="button" href=download_href(&library.id, &path) download rel="external">"Download"</a>
             </div>
