@@ -8,6 +8,7 @@ use crate::database::Database;
 use crate::database::DatabaseError;
 use crate::tree::TreeError;
 use crate::tree::begin_change;
+use crate::tree::lock_library;
 
 /// One version of a file, from the change that made it current.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +130,7 @@ impl Database {
         author_id: UserId,
     ) -> Result<(), TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        lock_library(&mut transaction, library_id).await?;
         let live = sqlx::query!(
             "SELECT name, file_version_id FROM entries
              WHERE library_id = $1 AND node_id = $2 AND NOT is_folder",

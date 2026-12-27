@@ -100,6 +100,24 @@ pub(crate) async fn begin_change(
     Ok(seq)
 }
 
+/// Locks the live library's row until the transaction ends, as
+/// `begin_change` does. Operations that look at the tree before they can
+/// describe their change take it first, so nothing changes the tree between
+/// their checks and their writes.
+pub(crate) async fn lock_library(
+    connection: &mut PgConnection,
+    library_id: LibraryId,
+) -> Result<(), TreeError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM libraries WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        library_id.get(),
+    )
+    .fetch_optional(connection)
+    .await?
+    .ok_or(TreeError::LibraryNotFound)?;
+    Ok(())
+}
+
 /// The live entry `node_id`, if any.
 pub(crate) async fn live_entry(
     connection: &mut PgConnection,
@@ -207,6 +225,7 @@ impl Database {
         author_id: UserId,
     ) -> Result<EntryName, TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        lock_library(&mut transaction, library_id).await?;
         let source = source_entry(&mut transaction, library_id, node_id).await?;
         check_target(&mut transaction, library_id, &source, target).await?;
         let wanted = name.cloned().unwrap_or_else(|| source.name.clone());
@@ -244,6 +263,7 @@ impl Database {
         author_id: UserId,
     ) -> Result<Vec<EntryName>, TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        lock_library(&mut transaction, library_id).await?;
         let sources = sources(&mut transaction, library_id, nodes, target).await?;
         let moving: Vec<&Source> = sources
             .iter()
@@ -308,6 +328,7 @@ impl Database {
         author_id: UserId,
     ) -> Result<(Vec<EntryName>, u64), TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
+        lock_library(&mut transaction, library_id).await?;
         let sources = sources(&mut transaction, library_id, nodes, target).await?;
         let all: Vec<&Source> = sources.iter().collect();
         let seq = begin_change(
@@ -421,8 +442,9 @@ impl Database {
         author_id: UserId,
     ) -> Result<u64, TreeError> {
         let mut transaction = self.pool().begin().await.map_err(DatabaseError::from)?;
-        // Look first so the change can be described; the library row lock
-        // taken below keeps the entries from changing in between.
+        // Lock, then look first so the change can be described; the lock
+        // keeps the entries from changing in between.
+        lock_library(&mut transaction, library_id).await?;
         let mut sources = Vec::with_capacity(nodes.len());
         for &node in unique(nodes).iter() {
             sources.push(source_entry(&mut transaction, library_id, node).await?);
