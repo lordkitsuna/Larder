@@ -621,8 +621,10 @@ impl NameBook {
                 }
             }
         }
+        // Locked while the names were on their way: they stay unknown.
+        let still_unlocked = stored_key(&library).is_some();
         let (version, again) = Self::with(&library, |book| {
-            for hash in hashes {
+            for hash in hashes.into_iter().filter(|_| still_unlocked) {
                 let name = opened
                     .remove(&hash)
                     .unwrap_or_else(|| "(unreadable name)".to_owned());
