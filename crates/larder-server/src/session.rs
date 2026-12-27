@@ -12,8 +12,13 @@ use axum::response::Response;
 use std::net::SocketAddr;
 
 use axum::extract::ConnectInfo;
+use axum::http::header;
 use larder_service::ClientAddress;
+use larder_service::CookieScheme;
 use larder_service::CurrentUser;
+use larder_service::SESSION_COOKIE;
+use larder_service::SESSION_LIFETIME;
+use larder_service::SessionToken;
 
 use crate::app_state::AppState;
 
@@ -41,8 +46,9 @@ pub async fn resolve_session(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let user = match larder_service::session_token_from_headers(request.headers()) {
-        Some(token) => match larder_service::session_user(&state.services.database, &token).await {
+    let token = larder_service::session_token_from_headers(request.headers());
+    let user = match &token {
+        Some(token) => match larder_service::session_user(&state.services.database, token).await {
             Ok(user) => user,
             Err(error) => {
                 tracing::error!("session lookup failed: {error}");
@@ -62,8 +68,41 @@ pub async fn resolve_session(
     if let Some(address) = client_address(&request, state.trust_proxy) {
         request.extensions_mut().insert(address);
     }
+    let refresh = token.filter(|_| is_page_view && user.is_some());
     request.extensions_mut().insert(CurrentUser(user));
-    next.run(request).await
+    let mut response = next.run(request).await;
+    if let Some(token) = refresh {
+        refresh_session_cookie(&mut response, &token, state.services.cookie_scheme);
+    }
+    response
+}
+
+/// Sends the session cookie again with a full lifetime on a page, so the
+/// browser keeps it as long as the server keeps the session: the server's
+/// expiry slides with use (D-014), the cookie's `Max-Age` would not. A
+/// response that sets the session cookie itself is left alone.
+fn refresh_session_cookie(
+    response: &mut Response,
+    token: &SessionToken,
+    scheme: CookieScheme,
+) {
+    let is_page = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/html"));
+    let sets_session = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.starts_with(&format!("{SESSION_COOKIE}=")));
+    if is_page && !sets_session {
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            larder_service::session_cookie(token, SESSION_LIFETIME, scheme),
+        );
+    }
 }
 
 /// Where the request came from (D-038): the last `X-Forwarded-For` entry
