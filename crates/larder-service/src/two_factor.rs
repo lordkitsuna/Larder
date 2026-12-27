@@ -9,8 +9,10 @@ use larder_db::UserRecord;
 use qrcode::QrCode;
 use qrcode::render::svg::Color;
 
+use crate::attempts::Attempts;
+use crate::attempts::ClientAddress;
+use crate::auth;
 use crate::auth::AuthError;
-use crate::auth::is_current_password;
 use crate::session_token::SessionToken;
 use crate::totp::RECOVERY_CODES;
 use crate::totp::TotpSecret;
@@ -77,20 +79,22 @@ pub async fn two_factor_status(
     })
 }
 
-/// Starts setting up two-factor sign-in after checking the user's password:
+/// Starts setting up two-factor sign-in after checking the user's password
+/// (limited as signing in is, D-066):
 /// a new secret, which takes effect once [`confirm_two_factor`] gets a code
 /// made with it.
 ///
 /// # Panics
-/// Never: an `otpauth` address is far below a QR code's capacity.
+/// If the blocking password check panics, which would be a bug; an
+/// `otpauth` address is far below a QR code's capacity.
 pub async fn start_two_factor(
     database: &Database,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
     user: &UserRecord,
     password: &str,
 ) -> Result<TwoFactorSetup, AuthError> {
-    if !is_current_password(database, user.id, password).await? {
-        return Err(AuthError::InvalidCredentials);
-    }
+    auth::check_current_password(database, attempts, from, user, password).await?;
     let secret = TotpSecret::generate();
     if !database
         .start_two_factor(user.id, secret.as_bytes())
@@ -146,16 +150,19 @@ pub async fn confirm_two_factor(
     }
 }
 
-/// New recovery codes, after checking the password; the old ones stop
-/// working.
+/// New recovery codes, after checking the password (limited as signing in
+/// is, D-066); the old ones stop working.
+///
+/// # Panics
+/// If the blocking password check panics, which would be a bug.
 pub async fn replace_recovery_codes(
     database: &Database,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
     user: &UserRecord,
     password: &str,
 ) -> Result<RecoveryCodes, AuthError> {
-    if !is_current_password(database, user.id, password).await? {
-        return Err(AuthError::InvalidCredentials);
-    }
+    auth::check_current_password(database, attempts, from, user, password).await?;
     let (codes, hashes) = new_recovery_codes();
     if database.replace_recovery_codes(user.id, &hashes).await? {
         Ok(codes)
@@ -164,15 +171,19 @@ pub async fn replace_recovery_codes(
     }
 }
 
-/// Turns two-factor sign-in off, after checking the password.
+/// Turns two-factor sign-in off, after checking the password (limited as
+/// signing in is, D-066).
+///
+/// # Panics
+/// If the blocking password check panics, which would be a bug.
 pub async fn turn_off_two_factor(
     database: &Database,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
     user: &UserRecord,
     password: &str,
 ) -> Result<(), AuthError> {
-    if !is_current_password(database, user.id, password).await? {
-        return Err(AuthError::InvalidCredentials);
-    }
+    auth::check_current_password(database, attempts, from, user, password).await?;
     if database.disable_two_factor(user.id).await? {
         Ok(())
     } else {

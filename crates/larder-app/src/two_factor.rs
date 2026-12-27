@@ -52,6 +52,9 @@ mod server {
 
     /// The message for a failed two-factor change.
     pub fn two_factor_error(error: AuthError) -> ServerFnError {
+        if let AuthError::TooManyAttempts(wait) = error {
+            return ServerFnError::new(crate::auth::too_many(wait));
+        }
         ServerFnError::new(match error {
             AuthError::InvalidCredentials => "The password is wrong.",
             AuthError::WrongCode => "Wrong code. Enter the code your app shows now.",
@@ -82,9 +85,15 @@ pub async fn two_factor_status() -> Result<TwoFactorInfo, ServerFnError> {
 #[server(endpoint = "start_two_factor")]
 pub async fn start_two_factor(password: String) -> Result<TwoFactorSetupInfo, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
-    let setup = larder_service::start_two_factor(&services.database, &user, &password)
-        .await
-        .map_err(server::two_factor_error)?;
+    let setup = larder_service::start_two_factor(
+        &services.database,
+        &services.attempts,
+        crate::auth::client_address(),
+        &user,
+        &password,
+    )
+    .await
+    .map_err(server::two_factor_error)?;
     Ok(TwoFactorSetupInfo {
         key: setup.key,
         uri: setup.uri,
@@ -112,21 +121,33 @@ pub async fn confirm_two_factor(code: String) -> Result<IssuedCodes, ServerFnErr
 #[server(endpoint = "new_recovery_codes")]
 pub async fn new_recovery_codes(password: String) -> Result<IssuedCodes, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
-    larder_service::replace_recovery_codes(&services.database, &user, &password)
-        .await
-        .map(|issued| IssuedCodes {
-            codes: issued.codes,
-        })
-        .map_err(server::two_factor_error)
+    larder_service::replace_recovery_codes(
+        &services.database,
+        &services.attempts,
+        crate::auth::client_address(),
+        &user,
+        &password,
+    )
+    .await
+    .map(|issued| IssuedCodes {
+        codes: issued.codes,
+    })
+    .map_err(server::two_factor_error)
 }
 
 /// Turns two-factor sign-in off after checking the password.
 #[server(endpoint = "turn_off_two_factor")]
 pub async fn turn_off_two_factor(password: String) -> Result<(), ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
-    larder_service::turn_off_two_factor(&services.database, &user, &password)
-        .await
-        .map_err(server::two_factor_error)
+    larder_service::turn_off_two_factor(
+        &services.database,
+        &services.attempts,
+        crate::auth::client_address(),
+        &user,
+        &password,
+    )
+    .await
+    .map_err(server::two_factor_error)
 }
 
 /// The settings page's two-factor section.

@@ -66,12 +66,25 @@ async fn codes_guard_the_sign_in(pool: PgPool) {
 
     // Setting up needs the password, and a code from the new secret.
     assert!(matches!(
-        larder_service::start_two_factor(&database, &ada, "wrong password").await,
+        larder_service::start_two_factor(
+            &database,
+            &Attempts::default(),
+            None,
+            &ada,
+            "wrong password"
+        )
+        .await,
         Err(AuthError::InvalidCredentials)
     ));
-    let setup = larder_service::start_two_factor(&database, &ada, "long enough")
-        .await
-        .expect("started");
+    let setup = larder_service::start_two_factor(
+        &database,
+        &Attempts::default(),
+        None,
+        &ada,
+        "long enough",
+    )
+    .await
+    .expect("started");
     assert!(
         setup.qr_svg.starts_with("<?xml") && setup.qr_svg.contains("<svg"),
         "an SVG"
@@ -118,7 +131,14 @@ async fn codes_guard_the_sign_in(pool: PgPool) {
         "other sessions end"
     );
     assert!(matches!(
-        larder_service::start_two_factor(&database, &ada, "long enough").await,
+        larder_service::start_two_factor(
+            &database,
+            &Attempts::default(),
+            None,
+            &ada,
+            "long enough"
+        )
+        .await,
         Err(AuthError::TwoFactorOn)
     ));
 
@@ -192,10 +212,16 @@ async fn codes_guard_the_sign_in(pool: PgPool) {
     assert_eq!(status.recovery_left, 9, "one used");
 
     // New codes replace the old ones.
-    let renewed = larder_service::replace_recovery_codes(&database, &ada, "long enough")
-        .await
-        .expect("renewed")
-        .codes;
+    let renewed = larder_service::replace_recovery_codes(
+        &database,
+        &Attempts::default(),
+        None,
+        &ada,
+        "long enough",
+    )
+    .await
+    .expect("renewed")
+    .codes;
     assert!(matches!(
         larder_service::log_in_code(&database, &attempts, None, &third, &codes[1]).await,
         Err(AuthError::WrongCode)
@@ -206,15 +232,29 @@ async fn codes_guard_the_sign_in(pool: PgPool) {
 
     // Turning it off needs the password; then the password is enough.
     assert!(matches!(
-        larder_service::turn_off_two_factor(&database, &ada, "wrong password").await,
+        larder_service::turn_off_two_factor(
+            &database,
+            &Attempts::default(),
+            None,
+            &ada,
+            "wrong password"
+        )
+        .await,
         Err(AuthError::InvalidCredentials)
     ));
-    larder_service::turn_off_two_factor(&database, &ada, "long enough")
+    larder_service::turn_off_two_factor(&database, &Attempts::default(), None, &ada, "long enough")
         .await
         .expect("turned off");
     sign_in(&database, "ada").await;
     assert!(matches!(
-        larder_service::replace_recovery_codes(&database, &ada, "long enough").await,
+        larder_service::replace_recovery_codes(
+            &database,
+            &Attempts::default(),
+            None,
+            &ada,
+            "long enough"
+        )
+        .await,
         Err(AuthError::TwoFactorOff)
     ));
 }
@@ -226,7 +266,7 @@ async fn wrong_codes_are_limited_and_admins_can_turn_it_off(pool: PgPool) {
     let admin = user(&database, "root", Role::Admin).await;
     let bob = user(&database, "bob", Role::Member).await;
     let (here, _) = sign_in(&database, "bob").await;
-    larder_service::start_two_factor(&database, &bob, "long enough")
+    larder_service::start_two_factor(&database, &Attempts::default(), None, &bob, "long enough")
         .await
         .expect("started");
     let key = secret(&database, bob.id).await;
@@ -282,14 +322,14 @@ async fn a_newer_setup_replaces_the_one_being_confirmed(pool: PgPool) {
     let database = Database::from_pool(pool);
     let eve = user(&database, "eve", Role::Member).await;
     let (here, _) = sign_in(&database, "eve").await;
-    larder_service::start_two_factor(&database, &eve, "long enough")
+    larder_service::start_two_factor(&database, &Attempts::default(), None, &eve, "long enough")
         .await
         .expect("started in one tab");
     let first = secret(&database, eve.id).await;
     // Another tab starts again before the first one confirms: the first
     // tab's code, checked against the secret it read, must not turn on
     // the second tab's secret.
-    larder_service::start_two_factor(&database, &eve, "long enough")
+    larder_service::start_two_factor(&database, &Attempts::default(), None, &eve, "long enough")
         .await
         .expect("started in another tab");
     assert!(
@@ -316,7 +356,7 @@ async fn a_new_password_ends_waiting_sign_ins(pool: PgPool) {
     let admin = user(&database, "root", Role::Admin).await;
     let kim = user(&database, "kim", Role::Member).await;
     let (here, _) = sign_in(&database, "kim").await;
-    larder_service::start_two_factor(&database, &kim, "long enough")
+    larder_service::start_two_factor(&database, &Attempts::default(), None, &kim, "long enough")
         .await
         .expect("started");
     let key = secret(&database, kim.id).await;
@@ -328,9 +368,17 @@ async fn a_new_password_ends_waiting_sign_ins(pool: PgPool) {
 
     // A sign-in begun with the old password can't finish after a change.
     let waiting = challenge(&database, "kim").await;
-    larder_service::change_password(&database, kim.id, "long enough", "longer still", &here)
-        .await
-        .expect("changed");
+    larder_service::change_password(
+        &database,
+        &Attempts::default(),
+        None,
+        &kim,
+        "long enough",
+        "longer still",
+        &here,
+    )
+    .await
+    .expect("changed");
     assert!(
         matches!(
             larder_service::log_in_code(&database, &attempts, None, &waiting, &next).await,
@@ -356,5 +404,56 @@ async fn a_new_password_ends_waiting_sign_ins(pool: PgPool) {
             Err(AuthError::SignInExpired)
         ),
         "the reset ends the waiting sign-in"
+    );
+}
+
+/// Wrong current passwords count against the account's sign-in limit
+/// (D-066): a stolen session can't guess faster than the login page.
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn wrong_current_passwords_are_limited_like_signing_in(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let attempts = Attempts::default();
+    let lee = user(&database, "lee", Role::Member).await;
+    let (here, _) = sign_in(&database, "lee").await;
+    for _ in 0..larder_service::TARGET_FAILURES {
+        assert!(matches!(
+            larder_service::turn_off_two_factor(&database, &attempts, None, &lee, "a guess").await,
+            Err(AuthError::InvalidCredentials)
+        ));
+    }
+
+    // Now even the right password is refused, on every path that asks.
+    let refused = |result: Result<(), AuthError>| {
+        assert!(
+            matches!(result, Err(AuthError::TooManyAttempts(_))),
+            "got {result:?}"
+        );
+    };
+    refused(
+        larder_service::start_two_factor(&database, &attempts, None, &lee, "long enough")
+            .await
+            .map(drop),
+    );
+    refused(
+        larder_service::replace_recovery_codes(&database, &attempts, None, &lee, "long enough")
+            .await
+            .map(drop),
+    );
+    refused(
+        larder_service::change_password(
+            &database,
+            &attempts,
+            None,
+            &lee,
+            "long enough",
+            "longer still",
+            &here,
+        )
+        .await,
+    );
+    refused(
+        larder_service::log_in_limited(&database, &attempts, None, "lee", "long enough")
+            .await
+            .map(drop),
     );
 }

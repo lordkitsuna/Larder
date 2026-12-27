@@ -13,6 +13,8 @@ use larder_db::Database;
 use larder_db::DatabaseError;
 use larder_db::UserRecord;
 
+use crate::attempts::Attempts;
+use crate::attempts::ClientAddress;
 use crate::password::MAX_PASSWORD_LENGTH;
 use crate::password::MIN_PASSWORD_LENGTH;
 use crate::password::hash_password;
@@ -117,7 +119,7 @@ async fn hash_new_password(password: &str) -> Result<String, AuthError> {
 
 /// Whether `password` is the user's current password (blocking work on a
 /// blocking thread). A user that no longer exists has no password.
-pub(crate) async fn is_current_password(
+async fn is_current_password(
     database: &Database,
     user_id: UserId,
     password: &str,
@@ -136,25 +138,54 @@ pub(crate) async fn is_current_password(
     )
 }
 
-/// Changes a user's password after checking the current one, and ends all of
-/// the user's sessions except `current_session` (so a stolen session dies with
-/// the old password).
+/// The attempt-limit target of signing in as `username` (D-038).
+fn login_target(username: &str) -> String {
+    format!("login:{}", username.trim().to_lowercase())
+}
+
+/// Checks that `password` is `user`'s current password, counted against the
+/// same limits as signing in to their account (D-038, D-066), so a stolen
+/// session can't guess the password faster than the login page allows.
+///
+/// # Panics
+/// If the blocking verification task panics, which would be a bug.
+pub(crate) async fn check_current_password(
+    database: &Database,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
+    user: &UserRecord,
+    password: &str,
+) -> Result<(), AuthError> {
+    let target = login_target(user.username.as_str());
+    attempts.check(&target, from)?;
+    if is_current_password(database, user.id, password).await? {
+        attempts.succeeded(&target, from);
+        Ok(())
+    } else {
+        attempts.failed(&target, from);
+        Err(AuthError::InvalidCredentials)
+    }
+}
+
+/// Changes a user's password after checking the current one (limited as
+/// signing in is), and ends all of the user's sessions except
+/// `current_session` (so a stolen session dies with the old password).
 ///
 /// # Panics
 /// If a blocking hashing task panics, which would be a bug.
 pub async fn change_password(
     database: &Database,
-    user_id: UserId,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
+    user: &UserRecord,
     current_password: &str,
     new_password: &str,
     current_session: &SessionToken,
 ) -> Result<(), AuthError> {
-    if !is_current_password(database, user_id, current_password).await? {
-        return Err(AuthError::InvalidCredentials);
-    }
+    check_current_password(database, attempts, from, user, current_password).await?;
     let hash = hash_new_password(new_password).await?;
     database
-        .replace_password(user_id, &hash, &current_session.hash())
+        .replace_password(user.id, &hash, &current_session.hash())
         .await?;
     Ok(())
 }
@@ -233,12 +264,12 @@ pub async fn log_in(
 /// the same address, or from that address at all (D-038).
 pub async fn log_in_limited(
     database: &Database,
-    attempts: &crate::attempts::Attempts,
-    from: Option<crate::attempts::ClientAddress>,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
     username: &str,
     password: &str,
 ) -> Result<SignIn, AuthError> {
-    let target = format!("login:{}", username.trim().to_lowercase());
+    let target = login_target(username);
     attempts.check(&target, from)?;
     let result = log_in(database, username, password).await;
     match &result {
@@ -254,8 +285,8 @@ pub async fn log_in_limited(
 /// count against the same limits as wrong passwords (D-038), per account.
 pub async fn log_in_code(
     database: &Database,
-    attempts: &crate::attempts::Attempts,
-    from: Option<crate::attempts::ClientAddress>,
+    attempts: &Attempts,
+    from: Option<ClientAddress>,
     challenge: &SessionToken,
     code: &str,
 ) -> Result<(SessionToken, UserRecord), AuthError> {

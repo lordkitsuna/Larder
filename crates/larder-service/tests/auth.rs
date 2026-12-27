@@ -5,6 +5,7 @@
 use larder_core::Role;
 use larder_core::Username;
 use larder_db::Database;
+use larder_service::Attempts;
 use larder_service::AuthError;
 use larder_service::SessionToken;
 use sqlx::PgPool;
@@ -142,11 +143,10 @@ async fn account_rules_are_enforced(pool: PgPool) {
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn changing_the_password_keeps_only_the_current_session(pool: PgPool) {
     let database = Database::from_pool(pool);
-    let id =
-        larder_service::create_user(&database, &name("frank"), "", "old password", Role::Member)
-            .await
-            .unwrap();
-    let (here, _) = larder_service::log_in(&database, "frank", "old password")
+    larder_service::create_user(&database, &name("frank"), "", "old password", Role::Member)
+        .await
+        .unwrap();
+    let (here, frank) = larder_service::log_in(&database, "frank", "old password")
         .await
         .unwrap()
         .into_session()
@@ -157,14 +157,30 @@ async fn changing_the_password_keeps_only_the_current_session(pool: PgPool) {
         .into_session()
         .expect("no second step");
 
-    let wrong =
-        larder_service::change_password(&database, id, "not it", "new password", &here).await;
+    let wrong = larder_service::change_password(
+        &database,
+        &Attempts::default(),
+        None,
+        &frank,
+        "not it",
+        "new password",
+        &here,
+    )
+    .await;
     assert!(
         matches!(wrong, Err(AuthError::InvalidCredentials)),
         "got {wrong:?}"
     );
-    let short =
-        larder_service::change_password(&database, id, "old password", "short", &here).await;
+    let short = larder_service::change_password(
+        &database,
+        &Attempts::default(),
+        None,
+        &frank,
+        "old password",
+        "short",
+        &here,
+    )
+    .await;
     assert!(
         matches!(short, Err(AuthError::PasswordTooShort)),
         "got {short:?}"
@@ -177,9 +193,17 @@ async fn changing_the_password_keeps_only_the_current_session(pool: PgPool) {
         "failed changes end no sessions"
     );
 
-    larder_service::change_password(&database, id, "old password", "new password", &here)
-        .await
-        .unwrap();
+    larder_service::change_password(
+        &database,
+        &Attempts::default(),
+        None,
+        &frank,
+        "old password",
+        "new password",
+        &here,
+    )
+    .await
+    .unwrap();
     assert!(
         larder_service::session_user(&database, &here)
             .await

@@ -219,7 +219,9 @@ pub async fn change_password(
         larder_service::session_token_from_headers(&parts.headers).ok_or_else(session_ended)?;
     let result = larder_service::change_password(
         &services.database,
-        user.id,
+        &services.attempts,
+        client_address(),
+        &user,
         &current_password,
         &new_password,
         &token,
@@ -230,6 +232,7 @@ pub async fn change_password(
         Err(AuthError::InvalidCredentials) => {
             Err(ServerFnError::new("The current password is wrong."))
         }
+        Err(AuthError::TooManyAttempts(wait)) => Err(ServerFnError::new(too_many(wait))),
         Err(AuthError::PasswordTooShort) => Err(ServerFnError::new(format!(
             "The new password needs at least {} characters.",
             larder_service::MIN_PASSWORD_LENGTH

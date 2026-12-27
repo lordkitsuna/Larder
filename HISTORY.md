@@ -879,3 +879,8 @@ reset; and smaller fixes (D-064).
 ## Sealed chunk limit (2026-12-27)
 Full-size chunks of encrypted libraries upload: the limits allow the
 40 bytes sealing adds, for encrypted libraries only (D-065).
+
+## Current-password limits (2026-12-27)
+Wrong current passwords in Settings (password change, two-factor setup,
+recovery codes, turning two-factor off) count against the account's
+sign-in limit (D-066).

@@ -1643,3 +1643,13 @@ their chunk boundaries (2026-12-27):
   accepts the overhead only into encrypted libraries, so plain chunks
   stay at 16 MiB.
 - The store's zstd frame limit allows the same 40 bytes.
+
+## D-066 Current-password checks are limited like signing in (2026-12-27)
+Changing the password, starting two-factor setup, new recovery codes and
+turning two-factor off each ask for the current password. These checks
+had no limit, so a stolen session could guess the password at full
+speed. The owner chose the same limits as signing in (2026-12-27): each
+check counts against the account's `login:<username>` target and the
+client's address in `Attempts` (D-038), so guesses here and at the login
+page share one budget, and while the limit holds even the right password
+is refused, with the same "Too many wrong passwords" message.
