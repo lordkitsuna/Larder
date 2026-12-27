@@ -5,7 +5,8 @@
 // server (D-052).
 //
 // Messages in:  {id, library, folder, path, file, key}
-//   folder: path of a folder to create first (with its parents), or null
+//   folder: path of a folder to create first (with its parents), or null;
+//           jobs naming the same folder share one request
 //   path:   path of the file in the library; null for a folder-only job
 //   key:    an encrypted library's key (64 hex digits), or null: then each
 //           chunk is sealed here and the sealed bytes are sent (D-041)
@@ -31,6 +32,11 @@ const ATTEMPTS = 4;
 
 const queue = [];
 let running = 0;
+// Folders asked for while the queue runs, by library and path: the
+// request's promise, which every job needing the folder awaits before it
+// commits (jobs run at once). Forgotten when the queue empties, and for a
+// job that fails, so a retry asks again.
+const folders = new Map();
 
 self.onmessage = (event) => {
   queue.push(event.data);
@@ -49,6 +55,9 @@ async function run() {
       const { size, sent } = await upload(job);
       self.postMessage({ id: job.id, kind: "done", size, sent });
     } catch (error) {
+      if (job.folder) {
+        folders.delete(folderKey(job));
+      }
       self.postMessage({
         id: job.id,
         kind: "error",
@@ -58,12 +67,30 @@ async function run() {
     }
   }
   running--;
+  if (running === 0) {
+    folders.clear();
+  }
+}
+
+function folderKey(job) {
+  return `${job.library}\n${job.folder}`;
+}
+
+// Makes the job's folder, or waits for the request another job made.
+function ensureFolder(job, base) {
+  const key = folderKey(job);
+  let made = folders.get(key);
+  if (!made) {
+    made = request("POST", `${base}/folders`, json({ path: job.folder }));
+    folders.set(key, made);
+  }
+  return made;
 }
 
 async function upload(job) {
   const base = `/api/v1/libraries/${encodeURIComponent(job.library)}`;
   if (job.folder) {
-    await request("POST", `${base}/folders`, json({ path: job.folder }));
+    await ensureFolder(job, base);
   }
   if (job.path === null) {
     return { size: 0, sent: 0 };
