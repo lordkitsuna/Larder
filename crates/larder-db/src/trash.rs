@@ -54,9 +54,19 @@ impl Database {
                      AND NOT EXISTS (SELECT 1 FROM entry_history later
                                      WHERE later.library_id = $1 AND later.node_id = h.node_id
                                        AND later.valid_to > h.valid_to)
+                     -- Restoring the library can end the parent's row and
+                     -- start a new one in the same change: that parent stayed.
                      AND NOT EXISTS (SELECT 1 FROM entry_history p
                                      WHERE p.library_id = $1 AND p.node_id = h.parent_node_id
-                                       AND p.valid_to = h.valid_to)
+                                       AND p.valid_to = h.valid_to
+                                       AND NOT EXISTS (SELECT 1 FROM entries pe
+                                                       WHERE pe.library_id = $1
+                                                         AND pe.node_id = p.node_id
+                                                         AND pe.valid_from = h.valid_to)
+                                       AND NOT EXISTS (SELECT 1 FROM entry_history ph
+                                                       WHERE ph.library_id = $1
+                                                         AND ph.node_id = p.node_id
+                                                         AND ph.valid_from = h.valid_to))
                ), up (node_id, seq, at_node, depth, name) AS (
                    SELECT node_id, seq, parent_node_id, 0, NULL::text FROM items
                    UNION ALL

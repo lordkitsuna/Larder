@@ -161,3 +161,59 @@ async fn copies_check_their_target_under_the_library_lock(pool: PgPool) {
     .unwrap();
     assert_eq!(below_b, 0, "no live rows below the deleted folder");
 }
+
+/// Restoring the library to a snapshot puts what was made since into the
+/// trash, also inside a folder that the restore only renamed back.
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn items_a_library_restore_removes_are_in_the_trash(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let (owner, library) = owner_and_library(&database).await;
+    let root = library.root_node_id;
+    let folder = database
+        .create_folder(library.id, root, &name("old"), owner)
+        .await
+        .unwrap();
+    let snapshot = library.head_seq + 1;
+    database
+        .move_entry(
+            library.id,
+            folder,
+            root,
+            Some(&name("new")),
+            OnConflict::Fail,
+            owner,
+        )
+        .await
+        .unwrap();
+    let made = database
+        .create_folder(library.id, folder, &name("made"), owner)
+        .await
+        .unwrap();
+
+    assert!(
+        database
+            .restore_library(library.id, snapshot, owner)
+            .await
+            .unwrap(),
+        "the restore changes the library"
+    );
+    let trash = database.list_trash(library.id).await.unwrap();
+    let names: Vec<(&str, &[String])> = trash
+        .iter()
+        .map(|item| (item.name.as_str(), item.folder.as_slice()))
+        .collect();
+    assert_eq!(
+        names,
+        [("made", ["new".to_owned()].as_slice())],
+        "the trash holds what was made in the renamed folder"
+    );
+    let (target, restored) = database
+        .restore_from_trash(library.id, made, trash[0].deleted_seq, owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        (target, restored.as_str()),
+        (folder, "made"),
+        "it goes back into its folder"
+    );
+}
