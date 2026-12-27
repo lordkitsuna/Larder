@@ -1000,10 +1000,19 @@ async fn share_links_serve_files_without_a_session(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// How many downloads the share link `token` has counted.
+async fn link_downloads(pool: &PgPool, token: &str) -> i64 {
+    sqlx::query_scalar("SELECT downloads FROM share_links WHERE token = $1")
+        .bind(token)
+        .fetch_one(pool)
+        .await
+        .expect("the count can be read")
+}
+
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn folder_links_reach_only_their_folder(pool: PgPool) {
     let database = Database::from_pool(pool.clone());
-    let (app, cookie, library, _store) = setup(pool).await;
+    let (app, cookie, library, _store) = setup(pool.clone()).await;
     let (_, alice) = larder_service::log_in(&database, "alice", "correct horse")
         .await
         .expect("alice can log in")
@@ -1080,6 +1089,15 @@ async fn folder_links_reach_only_their_folder(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "paths start at the folder");
 
+    // axum answers HEAD with the GET handler; a HEAD downloads nothing.
+    let before = link_downloads(&pool, &link.token).await;
+    let (status, _, _) = fetch(&app, Method::HEAD, &format!("{base}/zip"), "", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        link_downloads(&pool, &link.token).await,
+        before,
+        "a HEAD of a zip is not counted"
+    );
     let (status, headers, body) = fetch(&app, Method::GET, &format!("{base}/zip"), "", &[]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&headers, header::CONTENT_DISPOSITION).contains("Docs.zip"));

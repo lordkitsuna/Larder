@@ -35,6 +35,7 @@ use crate::libraries_page::DialogButtons;
 use crate::link_dialog::LinkDialog;
 use crate::modal::Modal;
 use crate::share_dialog::ShareDialog;
+use crate::uploads::UploadItem;
 use crate::uploads::Uploads;
 use crate::uploads::dropped_entries;
 use crate::uploads::dropped_items;
@@ -125,11 +126,14 @@ pub fn LibraryPage() -> impl IntoView {
             .data_transfer()
             .is_some_and(|transfer| transfer.types().includes(&"Files".into(), 0))
     };
-    // Whether files may be dropped here: not into read-only libraries.
+    // Whether files may be dropped here: not into read-only libraries, nor
+    // while the listing still shows the library opened before this one (a
+    // resource keeps its last value while it loads the next).
     let writable = move || {
-        listing.with_untracked(
-            |result| matches!(result, Some(Ok(folder)) if folder.library.can_write()),
-        )
+        listing.with_untracked(|result| {
+            matches!(result, Some(Ok(folder))
+                if folder.library.id == library_id() && folder.library.can_write())
+        })
     };
     let dialog = RwSignal::new(None::<Dialog>);
     let selected = RwSignal::new(None::<String>);
@@ -200,7 +204,8 @@ pub fn LibraryPage() -> impl IntoView {
                 let entries = dropped_entries(&transfer);
                 let (library, folder) = (library_id(), path());
                 // An encrypted library takes only sealed files, as from its
-                // Upload menu: plain chunks must never reach the server.
+                // Upload menu: plain chunks must never reach the server. The
+                // listing is this library's, as `writable` checked.
                 let sealed = listing.with_untracked(
                     |result| matches!(result, Some(Ok(shown)) if shown.library.encrypted),
                 );
@@ -1104,7 +1109,7 @@ async fn queue_upload(
     uploads: Uploads,
     library: &str,
     folder: &str,
-    items: Vec<crate::uploads::UploadItem>,
+    items: Vec<UploadItem>,
     sealed: bool,
 ) {
     if !sealed {

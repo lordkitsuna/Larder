@@ -46,7 +46,8 @@ impl EntryName {
     /// number goes before the last extension of a file, at the end of a
     /// folder's name and of names that only start with a dot. The stem is
     /// shortened if the result would be too long; an extension too long to
-    /// keep with the number is treated as part of the stem.
+    /// keep with the number and a character of the stem is treated as part
+    /// of the stem.
     #[must_use]
     pub fn numbered(&self, n: u32, is_folder: bool) -> Self {
         let (mut stem, extension) = match self.0.rfind('.') {
@@ -54,7 +55,9 @@ impl EntryName {
             _ => (self.0.as_str(), ""),
         };
         let mut suffix = format!(" ({n}){extension}");
-        if suffix.len() > MAX_NAME_BYTES {
+        // The stem keeps at least its first character.
+        let first = stem.chars().next().map_or(0, char::len_utf8);
+        if suffix.len() + first > MAX_NAME_BYTES {
             stem = self.0.as_str();
             suffix = format!(" ({n})");
         }
@@ -152,6 +155,21 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn numbered_names_keep_the_start_of_the_stem() {
+        // The extension and " (1)" fill all 255 bytes, leaving no room for "a".
+        let name: EntryName = format!("a.{}", "x".repeat(250)).parse().expect("valid");
+        for n in [1, 10] {
+            let result = name.numbered(n, false);
+            assert!(result.as_str().starts_with("a."), "{n}: {result}");
+            assert!(
+                result.as_str().ends_with(&format!(" ({n})")),
+                "{n}: {result}"
+            );
+            assert!(result.as_str().len() <= MAX_NAME_BYTES, "{n}");
+        }
+    }
+
     use super::*;
 
     #[test]

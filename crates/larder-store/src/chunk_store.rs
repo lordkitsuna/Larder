@@ -674,7 +674,10 @@ mod tests {
             let mut batch = store.batch();
             for data in [&b"first, whose rename fails"[..], b"second, never renamed"] {
                 batch
-                    .add(&ChunkId::for_data(data), &EncodedChunk::encode(data.to_vec()))
+                    .add(
+                        &ChunkId::for_data(data),
+                        &EncodedChunk::encode(data.to_vec()),
+                    )
                     .unwrap();
             }
             // The first temp file vanishing makes its rename, and the commit, fail.

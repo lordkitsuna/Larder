@@ -31,11 +31,11 @@ async fn owner_and_library(database: &Database) -> (UserId, LibraryRecord) {
     let owner = database
         .create_user(&username, "", "not a real hash", Role::Member)
         .await
-        .unwrap();
+        .expect("the test user is created");
     let library = database
         .create_library(owner, &name("Files"))
         .await
-        .unwrap();
+        .expect("the test library is created");
     (owner, library)
 }
 
@@ -46,12 +46,12 @@ fn name(text: &str) -> EntryName {
 /// Starts a transaction holding the library's row lock, as a change made
 /// by another request would.
 async fn hold_library_lock(pool: &PgPool, library: LibraryId) -> Transaction<'static, Postgres> {
-    let mut other = pool.begin().await.unwrap();
+    let mut other = pool.begin().await.expect("a transaction starts");
     sqlx::query("SELECT 1 FROM libraries WHERE id = $1 FOR UPDATE")
         .bind(library.get())
         .execute(&mut *other)
         .await
-        .unwrap();
+        .expect("the library row is locked");
     other
 }
 
@@ -64,7 +64,7 @@ async fn wait_for_lock_wait(pool: &PgPool) {
         )
         .fetch_one(pool)
         .await
-        .unwrap();
+        .expect("pg_stat_activity answers");
         if waiting > 0 {
             return;
         }
@@ -216,4 +216,39 @@ async fn items_a_library_restore_removes_are_in_the_trash(pool: PgPool) {
         (folder, "made"),
         "it goes back into its folder"
     );
+}
+
+/// A wider number shortens the part of a long name kept before it, so "keep
+/// both" must still see the numbered names that were shortened more and
+/// skip them, instead of picking one that is taken.
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn numbering_a_long_name_skips_shorter_numbered_names(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let (owner, library) = owner_and_library(&database).await;
+    let root = library.root_node_id;
+    let long = name(&"x".repeat(255));
+    database
+        .create_folder(library.id, root, &long, owner)
+        .await
+        .unwrap();
+    for n in 1..=10 {
+        database
+            .create_folder(library.id, root, &long.numbered(n, true), owner)
+            .await
+            .unwrap();
+    }
+    let source = database
+        .create_folder(library.id, root, &name("source"), owner)
+        .await
+        .unwrap();
+    let moving = database
+        .create_folder(library.id, source, &long, owner)
+        .await
+        .unwrap();
+
+    let moved = database
+        .move_entry(library.id, moving, root, None, OnConflict::Number, owner)
+        .await
+        .unwrap();
+    assert_eq!(moved, long.numbered(11, true));
 }

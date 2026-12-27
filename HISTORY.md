@@ -866,3 +866,12 @@ TOTP with an authenticator app, set up from a QR code or the key and
 confirmed with a code; ten recovery codes, each working once; codes
 refused when replayed; wrong codes limited like passwords; an
 administrator can turn it off for a user (D-063).
+
+## Correctness audit (2026-12-27)
+Seven read-only agents audited the code by area and fixed what they
+confirmed on their own branches; merged, reviewed and checked together.
+Session cookies renewed and expired sessions swept; tree changes locked
+before their checks; long numbered names; restore-removed entries in the
+trash; chunk temp files and GC rows on failures; HEAD not counted; drops
+on encrypted libraries sealed; upload jobs wait for their folder; dialogs
+reset; and smaller fixes (D-064).

@@ -1582,3 +1582,51 @@ From the headless tour (phase 13):
   with a key from the configuration is possible later.
 - Security keys (WebAuthn) are left for later, as the plan said.
 
+
+## D-064 Correctness audit (2026-12-27)
+At the owner's request, seven agents read the code by area (small crates,
+larder-db, accounts and sharing, files and uploads, larder-server, the
+app's server functions, its pages) for functions not called where they
+should be, or not doing what they say. Each fixed what it confirmed on
+its own branch without building; the branches were merged, then a fresh
+review and all checks ran. Fixed, each with a test where one can be set
+up:
+- **Sessions**: the browser's cookie is sent again on signed-in page views,
+  so the 30-day expiry slides with use as D-014 meant (the cookie only had
+  its login-time `Max-Age`); such pages get `Cache-Control: private,
+  no-cache` if they set none. Expired sessions are deleted by the hourly
+  job (D-014 promised it; nothing called it). A password change or reset
+  also ends sign-ins waiting for their two-factor code (D-063).
+- **Tree changes** take the library's row lock before checking the source
+  and target, not after, so a change committed in between can no longer
+  make a cycle or leave live rows below a deleted folder (D-015, D-020).
+- **Names**: a numbered name ("keep both") stays within 255 bytes and keeps
+  the start of its stem when the extension is long; the taken names are
+  fetched by the shortest stem any number width leaves, so a long name
+  with ten or more copies no longer picks one that is taken.
+- **Trash**: entries a library restore removed inside folders it kept,
+  renamed since the snapshot, now show in the trash (D-025).
+- **Chunks**: a failed batch commit deletes its temporary files; the GC
+  sweep commits its row deletions even when removing one file fails, so no
+  row outlives its file (D-005, D-027).
+- **Links**: a HEAD request is not counted as a download (axum answers
+  HEAD with the GET handler).
+- **Config**: `database_max_connections = 0` is refused from the file too.
+- **Errors**: server functions log storage failures and show the generic
+  message, as the API does, also to link visitors.
+- **Sizes**: just under a unit shows as the next one ("1.0 MiB", not
+  "1024.0 KiB").
+- **Pages**: files dropped on an encrypted library are sealed like those
+  from its Upload menu (plain chunks were sent, then the commit refused);
+  a drop waits for the listing of the library it lands in; the encrypted
+  view isn't rebuilt as uploads land; every upload job waits for its
+  folder to exist, one request per folder (D-018's "first file asks" no
+  longer holds with four jobs at once, D-052); cancelled uploads refresh
+  the folder; dialogs (link password, file page rename and delete, restore
+  library) start fresh; names opened while the library was being locked
+  stay forgotten; group pages show encrypted shared folders' names.
+Found but left for the owner (they need a decision or a migration):
+sealed chunks of a 16 MiB plaintext chunk are 40 bytes over every 16 MiB
+limit; current-password checks have no attempt limit (D-038); deleting a
+group's owner leaves the group ownerless (D-032); search's limit applies
+before folder-share scopes are filtered, so results can come back short.

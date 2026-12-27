@@ -3039,6 +3039,12 @@ async fn administer_users() {
     row_menu(page, "Bob (bob)", "Delete").await;
     click(page, ".modal button[type=submit]").await;
     wait_until(page, "document.querySelector('.modal') === null").await;
+    // The dialog closes before the list is fetched again.
+    wait_until(
+        page,
+        "document.querySelectorAll('.admin-users .item-name').length === 2",
+    )
+    .await;
     let names = texts(page, ".admin-users .item-name").await;
     assert_eq!(names, ["Alice (alice)", "Root (root)"]);
 

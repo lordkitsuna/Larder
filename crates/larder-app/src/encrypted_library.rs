@@ -116,6 +116,18 @@ pub fn shown_text(library_id: &str, encrypted: bool, text: String) -> AnyView {
     }
 }
 
+/// A library's name in a list of libraries. A shared folder of an
+/// encrypted library is named by its name hash, opened here if this browser
+/// has the key, else shown as [`LOCKED_NAME`].
+pub fn library_name(library_id: &str, encrypted: bool, name: String) -> AnyView {
+    if encrypted {
+        view! { <SealedText library_id=library_id.to_owned() text=name locked=LOCKED_NAME/> }
+            .into_any()
+    } else {
+        name.into_any()
+    }
+}
+
 /// An open dialog of the encrypted folder view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FolderDialog {

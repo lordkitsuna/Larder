@@ -7,6 +7,7 @@ use leptos_router::hooks::use_navigate;
 use leptos_router::hooks::use_params_map;
 
 use crate::auth::error_message;
+use crate::encrypted_library::library_name;
 use crate::format::folder_href;
 use crate::groups_api::AddGroupMember;
 use crate::groups_api::CreateGroup;
@@ -265,14 +266,7 @@ fn GroupView(
                                             </td>
                     <td>
                         <a class="item-name" href=folder_href(&library.id, "/")>
-                            // A folder of an encrypted library is named by its
-                            // name hash, as on "Shared with me".
-                            {if library.encrypted {
-                                view! { <crate::encrypted_library::SealedText library_id=library.id.clone() text=library.name.clone()
-                                    locked=crate::encrypted_library::LOCKED_NAME/> }.into_any()
-                            } else {
-                                library.name.clone().into_any()
-                            }}
+                            {library_name(&library.id, library.encrypted, library.name.clone())}
                         </a>
                     </td>
                     <td class="muted">{library.owner.clone().unwrap_or_default()}</td>

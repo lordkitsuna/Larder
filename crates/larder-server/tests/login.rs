@@ -6,6 +6,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::body::to_bytes;
 use axum::http::HeaderMap;
+use axum::http::HeaderValue;
 use axum::http::Request;
 use axum::http::StatusCode;
 use axum::http::header;
@@ -152,6 +153,11 @@ async fn page_views_renew_the_session_cookie(pool: PgPool) {
             .iter()
             .any(|value| value.starts_with(&format!("{cookie};")) && value.contains(&max_age)),
         "a page view sends the same session cookie with a full lifetime: {renewed:?}"
+    );
+    assert_eq!(
+        response.headers().get(header::CACHE_CONTROL),
+        Some(&HeaderValue::from_static("private, no-cache")),
+        "no shared cache keeps a page that carries the session cookie"
     );
 }
 

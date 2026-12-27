@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::auth::error_message;
+use crate::encrypted_library::library_name;
 use crate::files_api::LibraryList;
 use crate::format::folder_href;
 use crate::format::relative_time;
@@ -77,12 +78,7 @@ fn SharedList(
                                             </td>
                                             <td>
                                                 <a class="item-name" href=folder_href(&library.id, "/")>
-                                                    {if library.encrypted {
-                                                        view! { <crate::encrypted_library::SealedText library_id=library.id.clone() text=library.name.clone()
-                                                            locked=crate::encrypted_library::LOCKED_NAME/> }.into_any()
-                                                    } else {
-                                                        library.name.clone().into_any()
-                                                    }}
+                                                    {library_name(&library.id, library.encrypted, library.name.clone())}
                                                 </a>
                                                 <crate::favorites::Star library_id=library.id.clone() path="/".to_owned() starred=library.starred/>
                                             </td>

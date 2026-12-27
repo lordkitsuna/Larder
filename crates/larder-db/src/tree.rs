@@ -571,14 +571,14 @@ pub(crate) async fn free_name(
     is_folder: bool,
     on_conflict: OnConflict,
 ) -> Result<EntryName, TreeError> {
-    // Every numbered form starts with the part before the number.
-    let stem = wanted.numbered(1, is_folder);
-    let stem = stem
-        .as_str()
-        .split(" (1)")
-        .next()
-        .unwrap_or_default()
-        .to_owned();
+    // A wider number leaves less room for the part of the name before it
+    // (`numbered`), so the shortest such part over every width starts both
+    // `wanted` and each numbered form.
+    let stem_length = std::iter::successors(Some(1_u32), |n| n.checked_mul(10))
+        .map(|n| common_prefix_length(wanted.as_str(), wanted.numbered(n, is_folder).as_str()))
+        .min()
+        .unwrap_or_default();
+    let stem = wanted.as_str()[..stem_length].to_owned();
     let taken: std::collections::HashSet<String> = sqlx::query_scalar!(
         "SELECT name FROM entries
          WHERE library_id = $1 AND parent_node_id = $2 AND starts_with(name, $3)",
@@ -602,6 +602,15 @@ pub(crate) async fn free_name(
         .map(|n| wanted.numbered(n, is_folder))
         .find(|candidate| !taken.contains(candidate.as_str()))
         .ok_or(TreeError::NameTaken)
+}
+
+/// How many leading bytes `a` and `b` share, ending on a character boundary.
+fn common_prefix_length(a: &str, b: &str) -> usize {
+    let mut length = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    while !a.is_char_boundary(length) {
+        length -= 1;
+    }
+    length
 }
 
 async fn library_is_encrypted(

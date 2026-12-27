@@ -70,6 +70,7 @@ async fn run(database: &Database, store: &Arc<ChunkStore>, thumbnails: &Thumbnai
 #[cfg(all(test, feature = "db-tests"))]
 mod tests {
     use larder_core::Role;
+    use larder_core::Username;
     use larder_store::StoreOptions;
     use sqlx::PgPool;
 
@@ -78,7 +79,7 @@ mod tests {
     #[sqlx::test(migrator = "larder_db::MIGRATOR")]
     async fn a_run_deletes_expired_sessions_only(pool: PgPool) {
         let database = Database::from_pool(pool.clone());
-        let username: larder_core::Username = "alice".parse().unwrap();
+        let username: Username = "alice".parse().unwrap();
         let role = Role::Member;
         let alice = larder_service::create_user(&database, &username, "Alice", "secret12", role)
             .await

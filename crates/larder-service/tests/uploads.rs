@@ -1143,7 +1143,11 @@ async fn a_failed_sweep_leaves_no_row_without_its_file(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .expect("the chunk query runs");
-        let file = store.writer.store().contains(chunk).expect("the store answers");
+        let file = store
+            .writer
+            .store()
+            .contains(chunk)
+            .expect("the store answers");
         assert!(file || !row, "a chunk row is left without its file");
     }
     // The next sweep removes what is left, the file without a row included.
@@ -1152,7 +1156,11 @@ async fn a_failed_sweep_leaves_no_row_without_its_file(pool: PgPool) {
         .expect("maintenance runs");
     for chunk in &ids {
         assert!(
-            !store.writer.store().contains(chunk).expect("the store answers"),
+            !store
+                .writer
+                .store()
+                .contains(chunk)
+                .expect("the store answers"),
             "every loose chunk is gone"
         );
     }

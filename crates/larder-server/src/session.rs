@@ -12,6 +12,7 @@ use axum::response::Response;
 use std::net::SocketAddr;
 
 use axum::extract::ConnectInfo;
+use axum::http::HeaderValue;
 use axum::http::header;
 use larder_service::ClientAddress;
 use larder_service::CookieScheme;
@@ -80,12 +81,10 @@ pub async fn resolve_session(
 /// Sends the session cookie again with a full lifetime on a page, so the
 /// browser keeps it as long as the server keeps the session: the server's
 /// expiry slides with use (D-014), the cookie's `Max-Age` would not. A
-/// response that sets the session cookie itself is left alone.
-fn refresh_session_cookie(
-    response: &mut Response,
-    token: &SessionToken,
-    scheme: CookieScheme,
-) {
+/// response that sets the session cookie itself is left alone. A page that
+/// says nothing about caching is marked `private`, so no shared cache keeps
+/// it, or the cookie, for another visitor.
+fn refresh_session_cookie(response: &mut Response, token: &SessionToken, scheme: CookieScheme) {
     let is_page = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -102,6 +101,12 @@ fn refresh_session_cookie(
             header::SET_COOKIE,
             larder_service::session_cookie(token, SESSION_LIFETIME, scheme),
         );
+        if !response.headers().contains_key(header::CACHE_CONTROL) {
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            );
+        }
     }
 }
 
