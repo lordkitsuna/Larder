@@ -156,10 +156,10 @@ pub(crate) mod server {
         info
     }
 
-    /// A message for the person using the interface; database failures are
-    /// logged and described generically.
+    /// A message for the person using the interface; database and storage
+    /// failures are logged and described generically, as the API does.
     pub fn files_error(error: FilesError) -> ServerFnError {
-        if let FilesError::Database(error) = &error {
+        if matches!(error, FilesError::Database(_) | FilesError::Storage(_)) {
             leptos::logging::error!("file operation failed: {error}");
             return ServerFnError::new("Something went wrong. Please try again later.");
         }
@@ -244,6 +244,28 @@ pub(crate) mod server {
                     .map_err(|error| files_error(FilesError::InvalidName(error)))
             })
             .collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn internal_failures_are_not_shown() {
+            let message = |error| match files_error(error) {
+                ServerFnError::ServerError(message) => message,
+                other => panic!("not a server error: {other:?}"),
+            };
+            assert_eq!(
+                message(FilesError::Storage("os error 5".to_owned())),
+                "Something went wrong. Please try again later."
+            );
+            // Errors the user can act on are still told as they are.
+            assert_ne!(
+                message(FilesError::NotFound),
+                "Something went wrong. Please try again later."
+            );
+        }
     }
 }
 

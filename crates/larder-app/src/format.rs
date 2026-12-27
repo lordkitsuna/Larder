@@ -124,7 +124,8 @@ pub fn format_size(bytes: i64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "one decimal is shown")]
     let mut value = bytes as f64 / 1024.0;
     let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
+    // 1023.95 and above would show as "1024.0": that is the next unit.
+    while value >= 1023.95 && unit < UNITS.len() - 1 {
         value /= 1024.0;
         unit += 1;
     }
@@ -402,6 +403,10 @@ mod tests {
         assert_eq!(format_size(300_000), "293.0 KiB");
         assert_eq!(format_size(4 * 1024 * 1024), "4.0 MiB");
         assert_eq!(format_size(1_610_612_736), "1.5 GiB");
+        // Just under a unit rounds up into it, not to "1024.0".
+        assert_eq!(format_size(1_048_575), "1.0 MiB");
+        assert_eq!(format_size((1 << 30) - 1), "1.0 GiB");
+        assert_eq!(format_size(1_048_524), "1023.9 KiB");
     }
 
     #[test]
