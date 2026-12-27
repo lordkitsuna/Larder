@@ -88,11 +88,10 @@ pub fn LibraryPage() -> impl IntoView {
     let listing = Resource::new(
         move || {
             let id = library_id();
-            let path = if encrypted_library.get().as_ref() == Some(&id) {
-                "/".to_owned()
-            } else {
-                path()
-            };
+            let encrypted = encrypted_library.get().as_ref() == Some(&id);
+            let path = if encrypted { "/".to_owned() } else { path() };
+            // The encrypted view refetches its own folder as uploads land.
+            let landed = if encrypted { 0 } else { uploads.landed.get() };
             (
                 id,
                 path,
@@ -104,7 +103,7 @@ pub fn LibraryPage() -> impl IntoView {
                     delete_many.version().get(),
                     create_file.version().get(),
                 ],
-                uploads.landed.get(),
+                landed,
             )
         },
         |(id, path, ..)| list_folder(id, path),
