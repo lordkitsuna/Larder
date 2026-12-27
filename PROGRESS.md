@@ -59,7 +59,7 @@ startup, and opens the chunk store in `data_dir`. What works:
 - Two-factor sign-in with an authenticator app (TOTP) and recovery codes,
   turned off by an administrator for someone locked out (D-063).
 
-Decisions: docs/DECISIONS.md D-001 to D-069.
+Decisions: docs/DECISIONS.md D-001 to D-070.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -67,5 +67,6 @@ owner's answers to its open questions: sealed chunks (D-065), limits on
 current-password checks (D-066), search in folder shares (D-067) and a
 deleted owner's groups (D-068). The owner then chose the three items
 left for later (2026-12-27): downloads from encrypted snapshots (done,
-D-069), a nonce-based `script-src` in the CSP (next), and security keys
-(WebAuthn), which needs a new dependency and so a yes first.
+D-069), a nonce-based `script-src` in the CSP (done, D-070), and
+security keys (WebAuthn), which needs a new dependency and so a yes
+first.

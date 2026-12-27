@@ -896,3 +896,7 @@ next, or deletes them (D-068).
 ## Encrypted snapshot downloads (2026-12-27)
 Files and "Download all" on snapshots of encrypted libraries, decrypted and
 zipped in the browser (D-069).
+
+## Nonce-based script policy (2026-12-27)
+Pages run only Larder's own scripts and inline scripts carrying the
+page's nonce (D-070).

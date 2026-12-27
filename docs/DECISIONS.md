@@ -1332,8 +1332,8 @@ Fixed:
   `Referrer-Policy: same-origin` (link pages' URLs hold their token and
   would go to other sites as the referrer); pages (text/html) also get
   `frame-ancestors 'self'; object-src 'none'; base-uri 'self';
-  form-action 'self'`. Scripts aren't limited: hydration uses inline
-  scripts; a nonce-based `script-src` is left for later.
+  form-action 'self'`. Scripts weren't limited here: hydration uses inline
+  scripts; a nonce-based `script-src` came later (D-070).
 - **Quota while streaming**: streamed and link uploads stored every
   chunk before the quota check at commit, so an upload link could fill the
   disk. They now stop at the first piece past the owner's remaining room
@@ -1701,3 +1701,22 @@ Left out in D-046; done as D-042 and D-043 do them for live files:
 - On the snapshot page an encrypted file's name downloads it, decrypted
   here, and "Download all" zips the folder shown. Without the key the
   page says the library is locked.
+
+## D-070 Pages allow only Larder's scripts (2026-12-27)
+Left for later in D-053; the owner chose it (2026-12-27).
+- Leptos's axum integration already makes a random nonce for each page
+  (its `nonce` feature, 128 bits) and puts it on every inline script it
+  writes: hydration, streamed resources, `leptos_meta` scripts. No new
+  dependency.
+- `shell` sets the page's policy with that nonce
+  (`larder_app::page_policy`): `script-src 'self' 'nonce-…'
+  'wasm-unsafe-eval'` beside D-053's directives. The security-headers
+  middleware keeps it, and gives any other HTML response the same policy
+  without a nonce.
+- `'self'` and no `'strict-dynamic'`: Leptos's `modulepreload` link
+  carries no nonce, so `'strict-dynamic'` would block it, and the upload
+  worker is started from a URL. `'self'` is safe because user files are
+  never served as scripts: downloads are `application/octet-stream` and
+  previews come from an allowlist without script types (D-028), all with
+  `nosniff`.
+- Styles stay unlimited: components use `style` attributes.

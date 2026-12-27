@@ -152,12 +152,21 @@ async fn api_calls_need_a_session() {
     assert_eq!(body, r#"{"error":"not logged in"}"#);
 }
 
+/// The nonce a page policy allows inline scripts with.
+fn nonce_in(policy: &str) -> String {
+    policy
+        .split_once("'nonce-")
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .map(|(nonce, _)| nonce.to_owned())
+        .unwrap_or_else(|| panic!("no nonce in the page policy: {policy}"))
+}
+
 #[tokio::test]
 async fn responses_carry_security_headers() {
     let page = Request::get("/login")
         .body(Body::empty())
         .expect("the request is valid");
-    let (status, headers, _) = send(page).await;
+    let (status, headers, body) = send(page).await;
     assert_eq!(status, StatusCode::OK, "the login page opens");
     for (name, value) in [
         ("x-frame-options", "SAMEORIGIN"),
@@ -177,6 +186,34 @@ async fn responses_carry_security_headers() {
     assert!(
         policy.contains("frame-ancestors 'self'"),
         "page policy: {policy}"
+    );
+
+    // Scripts: Larder's own, and inline ones only with this response's
+    // nonce, which every inline script of the page carries (D-070).
+    let nonce = nonce_in(policy);
+    assert!(nonce.len() >= 16, "a nonce of 16 bytes or more: {nonce}");
+    assert!(
+        policy.contains(&format!(
+            "script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'"
+        )),
+        "page policy: {policy}"
+    );
+    let scripts: Vec<&str> = body.split("<script").skip(1).collect();
+    assert!(!scripts.is_empty(), "the page hydrates");
+    for script in scripts {
+        let tag = script.split_once('>').map_or(script, |(tag, _)| tag);
+        assert!(tag.contains(&format!("nonce=\"{nonce}\"")), "<script{tag}>");
+    }
+    let (_, again, _) = send(
+        Request::get("/login")
+            .body(Body::empty())
+            .expect("the request is valid"),
+    )
+    .await;
+    assert_ne!(
+        again.get(header::CONTENT_SECURITY_POLICY),
+        headers.get(header::CONTENT_SECURITY_POLICY),
+        "a new nonce for each page"
     );
 
     // Not a page: the same headers, but no page policy (a PDF shown inline

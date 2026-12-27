@@ -44,4 +44,6 @@ mod view_mode;
 mod zip_stream;
 
 pub use app::App;
+#[cfg(feature = "ssr")]
+pub use shell::page_policy;
 pub use shell::shell;

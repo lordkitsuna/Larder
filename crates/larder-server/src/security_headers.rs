@@ -8,12 +8,6 @@ use axum::http::header;
 use axum::middleware::Next;
 use axum::response::Response;
 
-/// The pages' policy: framed only by Larder itself (its PDF preview), no
-/// plugins, no `<base>` and forms only to Larder. Scripts aren't limited:
-/// hydration runs inline scripts.
-const PAGE_POLICY: &str = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; \
-                           form-action 'self'";
-
 /// Adds the headers to the response of `request`.
 pub async fn add_security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
@@ -32,10 +26,14 @@ pub async fn add_security_headers(request: Request, next: Next) -> Response {
             .entry(name)
             .or_insert(HeaderValue::from_static(value));
     }
-    if is_page {
-        headers
-            .entry(header::CONTENT_SECURITY_POLICY)
-            .or_insert(HeaderValue::from_static(PAGE_POLICY));
+    // Pages from the app set their own, with their nonce; any other page
+    // gets it without one, so no inline script runs.
+    if is_page && let header::Entry::Vacant(entry) = headers.entry(header::CONTENT_SECURITY_POLICY)
+    {
+        entry.insert(
+            HeaderValue::try_from(larder_app::page_policy(None))
+                .expect("the page policy is plain ASCII"),
+        );
     }
     response
 }
