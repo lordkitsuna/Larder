@@ -28,28 +28,79 @@ pub fn spawn(database: Database, store: Arc<ChunkStore>, thumbnails: Thumbnails)
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            let started = std::time::Instant::now();
-            match larder_service::run_maintenance(&database, &store, GRACE).await {
-                Ok(report) => tracing::info!(
-                    "maintenance in {:?}: {} trash rows and {} history rows pruned \
-                     in {} libraries; {} deleted libraries purged; {} file versions, \
-                     {} chunks and {} orphan chunk files deleted",
-                    started.elapsed(),
-                    report.pruned.trash_rows,
-                    report.pruned.history_rows,
-                    report.libraries,
-                    report.purged_libraries,
-                    report.versions,
-                    report.chunks,
-                    report.orphan_files
-                ),
-                Err(error) => tracing::error!("maintenance failed: {error}"),
-            }
-            match larder_service::sweep_thumbnails(&database, &thumbnails).await {
-                Ok(0) => {}
-                Ok(removed) => tracing::info!("{removed} unused thumbnails deleted"),
-                Err(error) => tracing::error!("thumbnail sweep failed: {error}"),
-            }
+            run(&database, &store, &thumbnails).await;
         }
     });
+}
+
+/// One run of every job; each logs its own outcome, so one failing does not
+/// keep the others from running.
+async fn run(database: &Database, store: &Arc<ChunkStore>, thumbnails: &Thumbnails) {
+    let started = std::time::Instant::now();
+    match larder_service::run_maintenance(database, store, GRACE).await {
+        Ok(report) => tracing::info!(
+            "maintenance in {:?}: {} trash rows and {} history rows pruned \
+             in {} libraries; {} deleted libraries purged; {} file versions, \
+             {} chunks and {} orphan chunk files deleted",
+            started.elapsed(),
+            report.pruned.trash_rows,
+            report.pruned.history_rows,
+            report.libraries,
+            report.purged_libraries,
+            report.versions,
+            report.chunks,
+            report.orphan_files
+        ),
+        Err(error) => tracing::error!("maintenance failed: {error}"),
+    }
+    match larder_service::sweep_thumbnails(database, thumbnails).await {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!("{removed} unused thumbnails deleted"),
+        Err(error) => tracing::error!("thumbnail sweep failed: {error}"),
+    }
+    // The session lookup already refuses expired sessions (D-014); this
+    // keeps their rows from piling up.
+    match database.delete_expired_sessions().await {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!("{removed} expired sessions deleted"),
+        Err(error) => tracing::error!("expired session sweep failed: {error}"),
+    }
+}
+
+#[cfg(all(test, feature = "db-tests"))]
+mod tests {
+    use larder_core::Role;
+    use larder_store::StoreOptions;
+    use sqlx::PgPool;
+
+    use super::*;
+
+    #[sqlx::test(migrator = "larder_db::MIGRATOR")]
+    async fn a_run_deletes_expired_sessions_only(pool: PgPool) {
+        let database = Database::from_pool(pool.clone());
+        let username: larder_core::Username = "alice".parse().unwrap();
+        let role = Role::Member;
+        let alice = larder_service::create_user(&database, &username, "Alice", "secret12", role)
+            .await
+            .unwrap();
+        database
+            .create_session(&[1; 32], alice, Duration::ZERO)
+            .await
+            .unwrap();
+        database
+            .create_session(&[2; 32], alice, Duration::from_secs(3600))
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ChunkStore::open(dir.path(), StoreOptions::default()).unwrap());
+        let thumbnails = Thumbnails::open(dir.path()).unwrap();
+
+        run(&database, &store, &thumbnails).await;
+
+        let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT token_hash FROM sessions")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, vec![vec![2_u8; 32]], "only the live session is left");
+    }
 }
