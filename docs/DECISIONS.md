@@ -1653,3 +1653,23 @@ check counts against the account's `login:<username>` target and the
 client's address in `Attempts` (D-038), so guesses here and at the login
 page share one budget, and while the limit holds even the right password
 is refused, with the same "Too many wrong passwords" message.
+
+## D-067 Search counts only what the user can open (2026-12-27)
+Search took its 100 matches from every library holding one of the user's
+scopes, then dropped those outside a shared folder, so a user with only a
+folder share in a big library could get few results or none while real
+matches existed. The owner asked for a rewrite (2026-12-27):
+- Matches in libraries the user opens whole are taken as before, sorted,
+  at most 100.
+- Matches in libraries reached only through folder shares are sorted
+  first, then kept only if a walk up from each reaches a shared folder,
+  until 100 are kept; the two sets are merged and cut to 100.
+- Ties on the sort key are broken by node id in both sets and at the
+  end, so the cut at 100 is the same from run to run.
+- Benchmark (D-051's setup: the owner's own library, so the first set;
+  same session, on a shared and noisy machine): "f04242" 4.8 → 7.6 ms,
+  "0424" 3.8 → 6.6 ms, and a new term in all 10,000 names, "f0", 9.2 →
+  11.9 ms. A first try that walked up from every match in every library
+  took 43 ms for "f0". The second set is not benchmarked: a user with only
+  a folder share in a library with thousands of matches outside it pays a
+  short walk per match until 100 are kept.

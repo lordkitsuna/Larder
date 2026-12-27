@@ -64,6 +64,6 @@ Decisions: docs/DECISIONS.md D-001 to D-063.
 PLAN.md is finished, and a correctness audit followed (D-064). The next
 work is the owner's answers to the audit's open questions, one step each:
 sealed chunks (done, D-065), attempt limits on current-password checks
-(done, D-066), the admin choosing what happens to a deleted owner's
-groups, and search in folder shares. Then the owner's choice (security keys (WebAuthn) were
+(done, D-066), search in folder shares (done, D-067), and the admin
+choosing what happens to a deleted owner's groups. Then the owner's choice (security keys (WebAuthn) were
 left for later in 13.7).

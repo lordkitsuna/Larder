@@ -25,8 +25,9 @@ pub struct SearchHit {
 
 impl Database {
     /// Entries `user` can open whose names match `pattern` (an `ILIKE`
-    /// pattern, `\` escaping), at most `limit`; names equal to `exact`
-    /// first, then shorter names first. Encrypted libraries are left out:
+    /// pattern, `\` escaping), at most `limit`, counted after leaving out
+    /// matches outside the folders shared with the user; names equal to
+    /// `exact` first, then shorter names first. Encrypted libraries are left out:
     /// their names are sealed. Through a library shared whole and a folder
     /// share at once, an entry is found through the library.
     pub async fn search_names(
@@ -56,14 +57,51 @@ impl Database {
                    JOIN entries f ON f.library_id = s.library_id AND f.node_id = s.node_id
                    WHERE s.user_id = $1
                       OR s.group_id IN (SELECT m.group_id FROM group_members m WHERE m.user_id = $1)
-               ), hits AS (
+               ), whole_hits AS (
+                   -- Matches in libraries the user opens whole: all reachable.
                    SELECT e.library_id, e.node_id, e.parent_node_id, e.name, e.is_folder,
                           e.file_version_id, e.valid_from
                    FROM entries e
                    WHERE e.name ILIKE $2 ESCAPE '\' AND e.parent_node_id IS NOT NULL
-                     AND e.library_id IN (SELECT library_id FROM scopes)
-                   ORDER BY lower(e.name) = lower($3) DESC, length(e.name), lower(e.name)
+                     AND e.library_id IN (SELECT library_id FROM scopes WHERE whole)
+                   ORDER BY lower(e.name) = lower($3) DESC, length(e.name), lower(e.name), e.node_id
                    LIMIT $4
+               ), share_hits AS (
+                   -- Matches in libraries reached only through folder
+                   -- shares: those below a shared folder, so that matches
+                   -- elsewhere in the library don't use up the limit. Sorted
+                   -- first, so the walks up stop at the limit.
+                   SELECT m.library_id, m.node_id, m.parent_node_id, m.name, m.is_folder,
+                          m.file_version_id, m.valid_from
+                   FROM (
+                       SELECT e.library_id, e.node_id, e.parent_node_id, e.name, e.is_folder,
+                              e.file_version_id, e.valid_from,
+                              lower(e.name) = lower($3) AS exact, length(e.name) AS length,
+                              lower(e.name) AS folded
+                       FROM entries e
+                       WHERE e.name ILIKE $2 ESCAPE '\' AND e.parent_node_id IS NOT NULL
+                         AND e.library_id IN (SELECT library_id FROM scopes)
+                         AND e.library_id NOT IN (SELECT library_id FROM scopes WHERE whole)
+                       ORDER BY exact DESC, length, folded, e.node_id
+                   ) m
+                   WHERE EXISTS (
+                       WITH RECURSIVE above AS (
+                           SELECT m.parent_node_id AS at
+                           UNION ALL
+                           SELECT p.parent_node_id
+                           FROM above a
+                           JOIN entries p ON p.library_id = m.library_id AND p.node_id = a.at
+                           WHERE p.parent_node_id IS NOT NULL
+                       )
+                       SELECT 1 FROM above a
+                       JOIN scopes s ON s.library_id = m.library_id AND s.top = a.at
+                   )
+                   ORDER BY m.exact DESC, m.length, m.folded, m.node_id
+                   LIMIT $4
+               ), hits AS (
+                   SELECT * FROM whole_hits
+                   UNION ALL
+                   SELECT * FROM share_hits
                ), up AS (
                    -- Each hit's ancestors: `at` is the folder above `names`.
                    SELECT h.library_id, h.node_id AS hit, h.parent_node_id AS at, ARRAY[h.name] AS names
@@ -87,7 +125,8 @@ impl Database {
                JOIN hits h ON h.library_id = f.library_id AND h.node_id = f.hit
                JOIN library_changes c ON c.library_id = h.library_id AND c.seq = h.valid_from
                LEFT JOIN file_versions v ON v.id = h.file_version_id
-               ORDER BY lower(h.name) = lower($3) DESC, length(h.name), lower(h.name), f.names"#,
+               ORDER BY lower(h.name) = lower($3) DESC, length(h.name), lower(h.name), h.node_id
+               LIMIT $4"#,
             user.get(),
             pattern,
             exact,

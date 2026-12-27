@@ -134,3 +134,98 @@ async fn names_are_found_where_their_users_can_open_them(pool: PgPool) {
         ])
     );
 }
+
+/// The limit counts only what the user can open: matches outside the
+/// folder shared with them don't use it up (D-067).
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn matches_outside_a_shared_folder_leave_room_for_those_inside(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Big")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Shared"))
+        .await
+        .expect("the folder can be created");
+    // Shorter names, so they come first, and more than the limit of them.
+    for index in 0..=larder_service::SEARCH_LIMIT {
+        larder_service::create_file(&database, &alice, id, &path(&format!("/plan {index}")))
+            .await
+            .expect("the file can be created");
+    }
+    larder_service::create_file(&database, &alice, id, &path("/Shared/the long plan.txt"))
+        .await
+        .expect("the file can be created");
+    larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Shared"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("sharing works");
+
+    assert_eq!(
+        found(&database, &bob, "plan").await,
+        hits(&[("Shared", "/the long plan.txt", true)])
+    );
+}
+
+/// Matches from a library opened whole and from a folder share are merged
+/// in one order and cut to the limit.
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn whole_libraries_and_folder_shares_share_one_limit(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let mine = larder_service::create_library(&database, &bob, "Mine")
+        .await
+        .expect("the library can be created")
+        .id;
+    for index in 0..larder_service::SEARCH_LIMIT {
+        larder_service::create_file(&database, &bob, mine, &path(&format!("/plan {index:03}")))
+            .await
+            .expect("the file can be created");
+    }
+    let theirs = larder_service::create_library(&database, &alice, "Theirs")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, theirs, &path("/Shared"))
+        .await
+        .expect("the folder can be created");
+    // Shorter than all of Bob's, so it comes first and pushes one out.
+    larder_service::create_file(&database, &alice, theirs, &path("/Shared/plan"))
+        .await
+        .expect("the file can be created");
+    larder_service::share_folder(
+        &database,
+        &alice,
+        theirs,
+        &path("/Shared"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("sharing works");
+
+    let result = found(&database, &bob, "plan").await;
+    assert_eq!(result.len(), larder_service::SEARCH_LIMIT);
+    assert_eq!(result[0], ("Shared".to_owned(), "/plan".to_owned(), true));
+    assert_eq!(
+        result[1],
+        ("Mine".to_owned(), "/plan 000".to_owned(), false)
+    );
+    assert_eq!(
+        result.last(),
+        Some(&(
+            "Mine".to_owned(),
+            format!("/plan {:03}", larder_service::SEARCH_LIMIT - 2),
+            false
+        ))
+    );
+}

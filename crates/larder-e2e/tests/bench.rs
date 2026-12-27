@@ -301,8 +301,13 @@ async fn benchmark() {
         median(samples).as_secs_f64() * 1000.0
     ));
 
-    // Searching names among them (D-058): one name, then a term in all.
-    for (term, expected) in [("f04242", "f04242.bin"), ("0424", "f00424.bin")] {
+    // Searching names among them (D-058): one name, a term in a few, then
+    // a term in all 10,000, cut to the limit (D-067).
+    for (term, expected) in [
+        ("f04242", "f04242.bin"),
+        ("0424", "f00424.bin"),
+        ("f0", "f00000.bin"),
+    ] {
         let mut samples = Vec::new();
         for _ in 0..11 {
             let start = Instant::now();
