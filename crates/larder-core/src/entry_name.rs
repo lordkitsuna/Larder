@@ -45,14 +45,19 @@ impl EntryName {
     /// The `n`th name to try when this one is taken: "report (1).pdf". The
     /// number goes before the last extension of a file, at the end of a
     /// folder's name and of names that only start with a dot. The stem is
-    /// shortened if the result would be too long.
+    /// shortened if the result would be too long; an extension too long to
+    /// keep with the number is treated as part of the stem.
     #[must_use]
     pub fn numbered(&self, n: u32, is_folder: bool) -> Self {
-        let (stem, extension) = match self.0.rfind('.') {
+        let (mut stem, extension) = match self.0.rfind('.') {
             Some(dot) if !is_folder && dot > 0 => self.0.split_at(dot),
             _ => (self.0.as_str(), ""),
         };
-        let suffix = format!(" ({n}){extension}");
+        let mut suffix = format!(" ({n}){extension}");
+        if suffix.len() > MAX_NAME_BYTES {
+            stem = self.0.as_str();
+            suffix = format!(" ({n})");
+        }
         let mut stem_length = stem.len().min(MAX_NAME_BYTES.saturating_sub(suffix.len()));
         while !stem.is_char_boundary(stem_length) {
             stem_length -= 1;
@@ -123,6 +128,29 @@ mod tests {
         assert!(result.len() <= MAX_NAME_BYTES, "{} bytes", result.len());
         assert!(result.ends_with("é (10).txt"), "{result}");
         assert!(result.parse::<EntryName>().is_ok());
+    }
+
+    #[test]
+    fn numbered_names_with_a_long_extension_stay_valid() {
+        let long_extension = format!("a.{}", "x".repeat(253));
+        let name: EntryName = long_extension.parse().expect("255 bytes is valid");
+        for n in [1, 10, u32::MAX] {
+            let result = name.numbered(n, false);
+            assert!(
+                result.as_str().len() <= MAX_NAME_BYTES,
+                "{n}: {} bytes",
+                result.as_str().len()
+            );
+            assert!(
+                result.as_str().ends_with(&format!(" ({n})")),
+                "{n}: {result}"
+            );
+            assert_eq!(
+                result.as_str().parse::<EntryName>().as_ref(),
+                Ok(&result),
+                "{n}: the result is a valid name"
+            );
+        }
     }
     use super::*;
 
