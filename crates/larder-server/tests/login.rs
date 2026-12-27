@@ -114,6 +114,48 @@ async fn login_sets_a_cookie_that_opens_the_home_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn page_views_renew_the_session_cookie(pool: PgPool) {
+    let (app, _store) = app(pool).await;
+    let (_, headers) = post_login(&app, "correct%20horse").await;
+    let cookie = headers
+        .get(header::SET_COOKIE)
+        .expect("login sets the session cookie")
+        .to_str()
+        .expect("the cookie is text")
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .expect("the page request is valid"),
+        )
+        .await
+        .expect("the router is infallible");
+    assert_eq!(response.status(), StatusCode::OK, "the home page opens");
+    // The server's expiry slides with use (D-014); without a fresh
+    // `Max-Age` the browser would drop the cookie 30 days after login.
+    let renewed: Vec<&str> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    let max_age = format!("Max-Age={}", larder_service::SESSION_LIFETIME.as_secs());
+    assert!(
+        renewed
+            .iter()
+            .any(|value| value.starts_with(&format!("{cookie};")) && value.contains(&max_age)),
+        "a page view sends the same session cookie with a full lifetime: {renewed:?}"
+    );
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn wrong_password_sets_no_cookie(pool: PgPool) {
     let (app, _store) = app(pool).await;
     let (status, headers) = post_login(&app, "wrong").await;
