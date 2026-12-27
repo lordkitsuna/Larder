@@ -922,6 +922,9 @@ async fn share_links_serve_files_without_a_session(pool: PgPool) {
         fetch(&app, Method::GET, &url, "", &[(header::RANGE, "bytes=5-")]).await;
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(body, b"me");
+    // axum answers HEAD with the GET handler; a HEAD downloads nothing.
+    let (status, _, _) = fetch(&app, Method::HEAD, &url, "", &[]).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, _, _) = fetch(
         &app,
         Method::GET,

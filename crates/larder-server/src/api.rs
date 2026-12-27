@@ -14,6 +14,7 @@ use axum::extract::State;
 use std::sync::Arc;
 
 use axum::http::HeaderMap;
+use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header;
 use axum::http::request::Parts;
@@ -744,9 +745,11 @@ async fn open_link(
 }
 
 /// `GET /links/{token}/download[?path=]`: the link's file, or a file inside
-/// its folder, as a download; counted unless it continues one (`Range`).
+/// its folder, as a download; counted unless it continues one (`Range`) or
+/// is a `HEAD`, which axum answers with this handler too.
 async fn link_download(
     State(state): State<AppState>,
+    method: Method,
     Path(token): Path<String>,
     Query(query): Query<LinkQuery>,
     headers: HeaderMap,
@@ -759,7 +762,7 @@ async fn link_download(
         at: None,
     };
     let response = send_file(&state, &link.maker, &file, &headers, false).await?;
-    if response.status() == StatusCode::OK {
+    if method == Method::GET && response.status() == StatusCode::OK {
         larder_service::count_link_download(&state.services.database, &link).await?;
     }
     Ok(response)
@@ -793,9 +796,10 @@ struct LinkZipQuery {
 }
 
 /// `GET /links/{token}/zip[?path=&names=]`: a zip from a folder link,
-/// counted as a download.
+/// counted as a download unless it is a `HEAD`.
 async fn link_zip(
     State(state): State<AppState>,
+    method: Method,
     Path(token): Path<String>,
     Query(query): Query<LinkZipQuery>,
     headers: HeaderMap,
@@ -806,7 +810,9 @@ async fn link_zip(
         return Err(FilesError::NotAFolder.into());
     }
     let response = send_zip(&state, &link.maker, link.scope, &folder, &query.names, None).await?;
-    larder_service::count_link_download(&state.services.database, &link).await?;
+    if method == Method::GET {
+        larder_service::count_link_download(&state.services.database, &link).await?;
+    }
     Ok(response)
 }
 
