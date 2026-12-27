@@ -285,6 +285,9 @@ impl Uploads {
                 job.state = state.clone();
             }
         });
+        // The queue is empty now: files that landed since the last
+        // (throttled) bump are shown too.
+        self.landed.update(|count| *count += 1);
     }
 
     /// Empties the list; only when nothing is active.
