@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
 /// Chunks waiting for the writer; senders wait when it is full, which bounds
-/// the memory uploads can hold (16 × at most 16 MiB).
+/// the memory uploads can hold (16 × at most `max_chunk_size()`).
 const QUEUE_LENGTH: usize = 16;
 
 struct Job {

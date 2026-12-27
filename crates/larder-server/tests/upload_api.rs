@@ -1517,4 +1517,33 @@ async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
+
+    // A chunk of the chunker's maximum still fits once sealed, but only in
+    // an encrypted library.
+    let full = keys.seal_chunk(&vec![0; 16 * 1024 * 1024]);
+    let id = blake3::hash(&full).to_hex();
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{vault}/chunks/{id}"),
+        &cookie,
+        "application/octet-stream",
+        full.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{files}/chunks/{id}"),
+        &cookie,
+        "application/octet-stream",
+        full,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "plain libraries take no sealing overhead"
+    );
 }

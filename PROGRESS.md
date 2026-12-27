@@ -62,7 +62,8 @@ Decisions: docs/DECISIONS.md D-001 to D-063.
 
 ## Next
 PLAN.md is finished, and a correctness audit followed (D-064). The next
-work is the owner's choice: the audit's open questions (sealed 16 MiB
-chunks over the size limits, attempt limits on current-password checks,
-groups whose owner is deleted, short search results in folder shares), or
-security keys (WebAuthn), left for later in 13.7.
+work is the owner's answers to the audit's open questions, one step each:
+sealed chunks (done, D-065), attempt limits on current-password checks,
+the admin choosing what happens to a deleted owner's groups, and search
+in folder shares. Then the owner's choice (security keys (WebAuthn) were
+left for later in 13.7).

@@ -875,3 +875,7 @@ before their checks; long numbered names; restore-removed entries in the
 trash; chunk temp files and GC rows on failures; HEAD not counted; drops
 on encrypted libraries sealed; upload jobs wait for their folder; dialogs
 reset; and smaller fixes (D-064).
+
+## Sealed chunk limit (2026-12-27)
+Full-size chunks of encrypted libraries upload: the limits allow the
+40 bytes sealing adds, for encrypted libraries only (D-065).

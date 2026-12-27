@@ -45,7 +45,7 @@ pub enum FilesError {
     ChunksMissing,
     #[error("a folder cannot be moved or copied into itself")]
     IntoItself,
-    #[error("a chunk must be between 1 byte and 16 MiB")]
+    #[error("a chunk must be between 1 byte and 16 MiB (40 bytes more when sealed)")]
     ChunkSize,
     #[error("the chunk's content does not match its id")]
     ChunkMismatch,

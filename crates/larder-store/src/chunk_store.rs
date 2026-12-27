@@ -111,14 +111,18 @@ impl EncodedChunk {
     }
 }
 
+/// The largest chunk the store reads back: the chunker's 16 MiB maximum
+/// plus the 40 bytes of nonce and tag of a sealed chunk (D-065). It matches
+/// `larder_service::max_chunk_size` (tested there) and migration 0020.
+pub const MAX_CHUNK_SIZE: u64 = (16 << 20) + 40;
+
 /// The whole chunk from a zstd frame. The frame records the size, which is
-/// at most 16 MiB for any chunk.
+/// at most [`MAX_CHUNK_SIZE`].
 fn decompress(frame: &[u8]) -> io::Result<Vec<u8>> {
-    const MAX_CHUNK: u64 = 16 << 20;
     let size = zstd::zstd_safe::get_frame_content_size(frame)
         .ok()
         .flatten()
-        .filter(|size| *size <= MAX_CHUNK)
+        .filter(|size| *size <= MAX_CHUNK_SIZE)
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "not a chunk's zstd frame"))?;
     zstd::bulk::decompress(frame, usize::try_from(size).unwrap_or_default())
 }
@@ -484,6 +488,20 @@ mod tests {
             assert!(store.remove(&id).unwrap(), "first removal finds it");
             assert!(!store.remove(&id).unwrap(), "second removal finds nothing");
         }
+    }
+
+    #[test]
+    fn the_largest_chunk_reads_back_compressed() {
+        let root = TempRoot::new("largest");
+        let store = store(&root, SyncMode::default());
+        let largest = vec![7; usize::try_from(MAX_CHUNK_SIZE).unwrap()];
+        let id = ChunkId::for_data(&largest);
+        store.write(&id, &largest).unwrap();
+        assert_eq!(store.read(&id).unwrap(), largest);
+        assert_eq!(
+            store.read_range(&id, MAX_CHUNK_SIZE - 3, 3).unwrap(),
+            [7; 3]
+        );
     }
 
     #[test]

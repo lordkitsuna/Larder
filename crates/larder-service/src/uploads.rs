@@ -20,13 +20,21 @@ use crate::chunk_writer::Stored;
 use crate::libraries::FilesError;
 use crate::libraries::writable;
 
-/// Chunks of one streamed upload stored at the same time (at most 16 MiB
-/// each); enough for the writer thread to batch them.
+/// Chunks of one streamed upload stored at the same time (at most
+/// [`max_chunk_size`] each); enough for the writer thread to batch them.
 const CHUNKS_IN_FLIGHT: usize = 8;
 
-/// Largest chunk accepted (the chunker's maximum, D-004).
-pub fn max_chunk_size() -> usize {
+/// Largest chunk accepted into a plain library: the chunker's maximum
+/// (D-004).
+fn max_plain_chunk_size() -> usize {
     ChunkParams::default().max_size() as usize
+}
+
+/// Largest chunk accepted into any library: a chunk of the chunker's
+/// maximum sealed for an encrypted library, nonce and tag added (D-041,
+/// D-065).
+pub fn max_chunk_size() -> usize {
+    max_plain_chunk_size() + larder_crypto::CHUNK_OVERHEAD
 }
 
 /// Which of `ids` the client must upload to `library_id`: those not uploaded
@@ -62,8 +70,14 @@ pub async fn upload_chunk(
     claimed: ChunkId,
     data: Vec<u8>,
 ) -> Result<(), FilesError> {
-    let library_id = writable(database, user, library_id).await?.id();
-    if data.is_empty() || data.len() > max_chunk_size() {
+    let scope = writable(database, user, library_id).await?;
+    let library_id = scope.id();
+    let limit = if scope.library.encrypted {
+        max_chunk_size()
+    } else {
+        max_plain_chunk_size()
+    };
+    if data.is_empty() || data.len() > limit {
         return Err(FilesError::ChunkSize);
     }
     let (data, actual) = tokio::task::spawn_blocking(move || {
@@ -313,5 +327,18 @@ fn collect_into(
     move |chunk| {
         ready.push((chunk.id, chunk.data.to_vec()));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_store_reads_back_the_largest_chunk_accepted() {
+        assert_eq!(
+            u64::try_from(max_chunk_size()).ok(),
+            Some(larder_store::MAX_CHUNK_SIZE)
+        );
     }
 }

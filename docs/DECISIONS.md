@@ -1630,3 +1630,16 @@ sealed chunks of a 16 MiB plaintext chunk are 40 bytes over every 16 MiB
 limit; current-password checks have no attempt limit (D-038); deleting a
 group's owner leaves the group ownerless (D-032); search's limit applies
 before folder-share scopes are filtered, so results can come back short.
+
+## D-065 Sealed chunks may be 40 bytes over 16 MiB (2026-12-27)
+The browser seals each chunk of an encrypted library (D-041), adding a
+24-byte nonce and a 16-byte tag, and chunks with no cut point (long runs
+of one byte) reach the chunker's 16 MiB maximum. Every limit was exactly
+16 MiB, so such uploads failed with 413. The owner chose to raise the
+limits rather than chunk encrypted files smaller, which would change
+their chunk boundaries (2026-12-27):
+- `chunks.size` may be up to 16 MiB + 40 (migration 0020).
+- The chunk upload's body limit is 16 MiB + `CHUNK_OVERHEAD`; the service
+  accepts the overhead only into encrypted libraries, so plain chunks
+  stay at 16 MiB.
+- The store's zstd frame limit allows the same 40 bytes.
