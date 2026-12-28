@@ -42,7 +42,7 @@ impl LibraryInfo {
 }
 
 /// A file or folder in a listing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EntryInfo {
     pub name: String,
     pub is_folder: bool,

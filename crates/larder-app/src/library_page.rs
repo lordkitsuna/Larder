@@ -13,7 +13,7 @@ use crate::files_api::CreateFolder;
 use crate::files_api::DeleteEntries;
 use crate::files_api::DeleteEntry;
 use crate::files_api::EntryInfo;
-use crate::files_api::FolderListing;
+use crate::files_api::LibraryInfo;
 use crate::files_api::RenameEntry;
 use crate::files_api::TransferEntries;
 use crate::files_api::list_folder;
@@ -215,24 +215,54 @@ pub fn LibraryPage() -> impl IntoView {
                 });
             }>
         <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
-            {move || {
-                listing.get().map(|result| match result {
+            {
+                // Built again only for another folder or library: reloading
+                // the same one (as uploads land) updates the view in place,
+                // so typing in its filter keeps focus. The library's time of
+                // change goes up with every upload, so it is left out (as 0):
+                // neither view below may show it.
+                let shown = Memo::new(move |_| {
+                    listing.with(|result| {
+                        result.as_ref().map(|result| {
+                            result
+                                .as_ref()
+                                .map(|folder| {
+                                    let library = LibraryInfo {
+                                        updated_at: 0,
+                                        ..folder.library.clone()
+                                    };
+                                    (library, folder.path.clone())
+                                })
+                                .map_err(Clone::clone)
+                        })
+                    })
+                });
+                let contents = Memo::new(move |_| {
+                    listing.with(|result| match result {
+                        Some(Ok(folder)) => FolderContents {
+                            now: folder.now,
+                            entries: folder.entries.clone(),
+                        },
+                        _ => FolderContents::default(),
+                    })
+                });
+                move || shown.get().map(|result| match result {
                     Err(error) => view! {
                         <Title text="Larder"/>
                         <div class="pane-title"><h1>"Library"</h1></div>
                         <p class="form-error">{error_message(&error)}</p>
                     }
                     .into_any(),
-                    Ok(folder) if folder.library.encrypted => view! {
-                        <crate::encrypted_library::EncryptedLibrary library=folder.library/>
+                    Ok((library, _)) if library.encrypted => view! {
+                        <crate::encrypted_library::EncryptedLibrary library/>
                     }
                     .into_any(),
-                    Ok(folder) => view! {
-                        <FolderView folder selected checked sort filter grid open/>
+                    Ok((library, path)) => view! {
+                        <FolderView library path contents selected checked sort filter grid open/>
                     }
                     .into_any(),
                 })
-            }}
+            }
         </Transition>
         <div class="drop-hint">"Drop files or folders to upload them here"</div>
         </div>
@@ -348,10 +378,21 @@ pub fn LibraryPage() -> impl IntoView {
     }
 }
 
+/// What a reload of the same folder may change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct FolderContents {
+    /// The server's clock, for relative times.
+    now: i64,
+    entries: Vec<EntryInfo>,
+}
+
 /// Title bar with breadcrumbs, the table and the details panel of one folder.
 #[component]
+#[expect(clippy::too_many_arguments, reason = "a component's props")]
 fn FolderView(
-    folder: FolderListing,
+    library: LibraryInfo,
+    path: String,
+    contents: Memo<FolderContents>,
     selected: RwSignal<Option<String>>,
     checked: RwSignal<Vec<String>>,
     sort: RwSignal<(SortKey, bool)>,
@@ -359,12 +400,6 @@ fn FolderView(
     grid: RwSignal<bool>,
     open: impl Fn(Dialog) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let FolderListing {
-        now,
-        library,
-        path,
-        entries,
-    } = folder;
     let title = if path == "/" {
         format!("{} · Larder", library.name)
     } else {
@@ -381,12 +416,26 @@ fn FolderView(
     // trash and history belong to the whole library.
     let can_share = library.is_owner() && !library.folder;
     let whole = !library.folder;
-    let is_empty = entries.is_empty();
-    let entries = StoredValue::new(entries);
+    let now = Signal::derive(move || contents.with(|contents| contents.now));
+    // The details panel is built again only when its entry changes, not on
+    // every reload.
+    let selected_entry = Memo::new(move |_| {
+        let name = selected.get()?;
+        contents.with(|contents| {
+            contents
+                .entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .cloned()
+        })
+    });
+    // A memo, so the views that depend on it are built again only when the
+    // folder becomes empty or stops being so.
+    let is_empty = Memo::new(move |_| contents.with(|contents| contents.entries.is_empty()));
     let sorted = Memo::new(move |_| {
         let (key, ascending) = sort.get();
         let wanted = filter.with(|text| text.trim().to_lowercase());
-        let mut list = entries.get_value();
+        let mut list = contents.with(|contents| contents.entries.clone());
         if !wanted.is_empty() {
             list.retain(|entry| entry.name.to_lowercase().contains(&wanted));
         }
@@ -402,7 +451,6 @@ fn FolderView(
         });
         list
     });
-    let (panel_library, panel_path) = (library.id.clone(), path.clone());
     let place = StoredValue::new((library.id, path));
     // "Select all" takes what the filter shows.
     let all_names = move || {
@@ -418,8 +466,10 @@ fn FolderView(
     };
     let checked_size = move || {
         checked.with(|names| {
-            entries.with_value(|list| {
-                list.iter()
+            contents.with(|contents| {
+                contents
+                    .entries
+                    .iter()
                     .filter(|entry| names.contains(&entry.name))
                     .filter_map(|entry| entry.size)
                     .sum::<i64>()
@@ -448,7 +498,7 @@ fn FolderView(
                                 <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>
                                 <a class="button subtle" href=trash title="Deleted files and folders">"Trash"</a>
                             })}
-                            {(!is_empty).then(|| view! {
+                            {(!is_empty.get()).then(|| view! {
                                 <input type="search" class="filter-input" placeholder="Filter"
                                     aria-label="Filter this folder by name"
                                     prop:value=move || filter.get()
@@ -481,7 +531,7 @@ fn FolderView(
                 }
             }}
         </div>
-        {if is_empty {
+        {move || if is_empty.get() {
             view! {
                 <div class="empty-state">
                     <FolderIcon/>
@@ -507,8 +557,8 @@ fn FolderView(
                         }
                     }}
                     {move || {
-                        let name = selected.get()?;
-                        let entry = entries.with_value(|list| list.iter().find(|entry| entry.name == name).cloned())?;
+                        let entry = selected_entry.get()?;
+                        let (panel_library, panel_path) = place.get_value();
                         let download = download_link(&panel_library, &panel_path, &entry);
                         Some(view! {
                             <aside class="details-panel" aria-label="Details">
@@ -574,7 +624,7 @@ fn ItemTable(
     entries: Memo<Vec<EntryInfo>>,
     library_id: String,
     row_path: String,
-    now: i64,
+    now: Signal<i64>,
     selected: RwSignal<Option<String>>,
     checked: RwSignal<Vec<String>>,
     sort: RwSignal<(SortKey, bool)>,
@@ -628,7 +678,7 @@ fn ItemTable(
             <tbody>
                 <For
                     each=move || entries.get()
-                    key=|entry| entry.name.clone()
+                    key=|entry| entry.clone()
                     children=move |entry| {
                         let name = entry.name.clone();
                         let is_selected = {
@@ -714,7 +764,7 @@ fn ItemTable(
                                 </td>
                                 <td class="size-cell">{entry.size.map(format_size)}</td>
                                 <td class="time-cell" title=utc_date_time(entry.changed_at)>
-                                    {relative_time(now, entry.changed_at)}
+                                    {move || relative_time(now.get(), entry.changed_at)}
                                 </td>
                             </tr>
                         }
@@ -741,7 +791,7 @@ fn ItemGrid(
         <ul class="item-grid">
             <For
                 each=move || entries.get()
-                key=|entry| entry.name.clone()
+                key=|entry| entry.clone()
                 children=move |entry| {
                     let name = entry.name.clone();
                     let entry_path = join_path(&row_path, &entry.name);

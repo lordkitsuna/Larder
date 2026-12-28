@@ -23,6 +23,7 @@ pub use cli::Command;
 pub use config::ChunkSync;
 pub use config::Config;
 pub use config::ConfigError;
+pub use router::SERVER_FN_BODY_LIMIT;
 pub use router::router;
 pub use serve::ServeError;
 pub use serve::serve;

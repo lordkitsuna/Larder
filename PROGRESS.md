@@ -70,5 +70,6 @@ current-password checks (D-066), search in folder shares (D-067) and a
 deleted owner's groups (D-068). The owner then chose the three items
 left for later (2026-12-27): downloads from encrypted snapshots (done,
 D-069), a nonce-based `script-src` in the CSP (done, D-070), and
-security keys (WebAuthn, done, D-071). The next work is the owner's
-choice.
+security keys (WebAuthn, done, D-071). After that the folder view keeps
+its filter's focus as uploads land (no decision). The next work is the
+owner's choice.

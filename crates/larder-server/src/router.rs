@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::Request;
 use axum::extract::State;
 use axum::http::Method;
@@ -28,6 +29,10 @@ use crate::health;
 use crate::origin_check;
 use crate::security_headers;
 use crate::session;
+
+/// Largest request body a server function (or any route without its own
+/// limit) reads: 2 MiB, well above the largest form the pages send.
+pub const SERVER_FN_BODY_LIMIT: usize = 2 << 20;
 
 /// Builds the application router for `config`, using `services`.
 pub fn router(config: &Config, services: Services) -> Router {
@@ -59,6 +64,8 @@ pub fn router(config: &Config, services: Services) -> Router {
             },
         )
         .fallback(asset_or_not_found)
+        // The upload routes in `api` set their own limits.
+        .layer(DefaultBodyLimit::max(SERVER_FN_BODY_LIMIT))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::resolve_session,

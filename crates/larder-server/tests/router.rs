@@ -117,6 +117,27 @@ async fn cross_origin_post_is_rejected() {
 }
 
 #[tokio::test]
+async fn server_function_bodies_are_limited() {
+    let request = |body: Vec<u8>| {
+        Request::post("/api/login")
+            .header(header::HOST, "localhost:3000")
+            .header(header::ORIGIN, "http://localhost:3000")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let mut small = b"username=a&password=".to_vec();
+    small.resize(1 << 20, b'b');
+    let mut large = small.clone();
+    large.resize(larder_server::SERVER_FN_BODY_LIMIT + 1, b'b');
+    let (_, _, body) = send(request(small)).await;
+    assert!(!body.contains("length limit"), "body: {body}");
+    let (status, _, body) = send(request(large)).await;
+    assert!(!status.is_success(), "status: {status}");
+    assert!(body.contains("length limit"), "body: {body}");
+}
+
+#[tokio::test]
 async fn unknown_asset_is_not_found() {
     let (status, _) = get("/pkg/does-not-exist.js").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "missing assets must 404");

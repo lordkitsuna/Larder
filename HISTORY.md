@@ -904,3 +904,11 @@ page's nonce (D-070).
 ## Security keys (2026-12-27)
 Security keys (WebAuthn) as a second sign-in step beside the authenticator
 app: added and removed in Settings, used at the code step (D-071).
+
+## Folder view kept across reloads (2026-12-27)
+A reload of the folder shown (each upload landing, each change) used to
+build its whole view again, so the name filter lost focus mid-typing and
+the details panel flickered. The view is now built only for another folder
+and updates its rows in place; the browser test checks the filter keeps
+focus while a file lands. The router also states the 2 MiB request-body
+limit for server functions (axum's default) and tests it.

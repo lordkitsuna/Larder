@@ -4273,24 +4273,17 @@ async fn search_and_filter_names() {
     )
     .await
     .expect("the files are picked");
+    wait_for_text(page, "a.item-name", "Reports").await;
+    wait_for_text(page, "a.item-name", "report.txt").await;
+
+    // The folder's filter narrows the list, and says when nothing matches.
+    // Typed as soon as two names show, while the others may still land.
+    type_into(page, ".filter-input", "rep").await;
     wait_until(
         page,
         "document.querySelectorAll('.upload-list .upload-done').length === 4",
     )
     .await;
-    for name in ["Reports", "plan.md", "budget.csv", "report.txt"] {
-        wait_for_text(page, "a.item-name", name).await;
-    }
-
-    // The folder's filter narrows the list, and says when nothing matches.
-    // The value is set in one go, as below: the list is redrawn as uploads
-    // land, and keys typed one by one can reach a field being replaced.
-    page.evaluate(
-        "{ const input = document.querySelector('.filter-input'); input.value = 'rep'; \
-           input.dispatchEvent(new Event('input', { bubbles: true })) }",
-    )
-    .await
-    .expect("the filter is typed");
     wait_until(
         page,
         "document.querySelectorAll('.item-table tbody tr').length === 2",
@@ -4312,6 +4305,33 @@ async fn search_and_filter_names() {
         "No names in this folder contain “zzz”.",
     )
     .await;
+
+    // An upload landing while the filter is in use keeps the same field,
+    // focused, and shows a match.
+    page.evaluate(
+        "{ const input = document.querySelector('.filter-input'); input.focus(); \
+           input.dataset.kept = 'yes'; \
+           pick('.upload-menu input[multiple]', [new File(['z'], 'zzz.txt')]) }",
+    )
+    .await
+    .expect("a file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.upload-list .upload-done').length === 5",
+    )
+    .await;
+    wait_for_text(page, ".item-table tbody a.item-name", "zzz.txt").await;
+    let kept = page
+        .evaluate(
+            "document.activeElement.classList.contains('filter-input') \
+             && document.activeElement.dataset.kept === 'yes' \
+             && document.activeElement.value === 'zzz'",
+        )
+        .await
+        .expect("focus is read")
+        .into_value::<bool>()
+        .expect("a boolean");
+    assert!(kept, "the filter field is kept, focused, with its text");
 
     // A folder's details count what it holds (D-059).
     page.evaluate(
