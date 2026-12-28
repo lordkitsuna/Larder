@@ -270,6 +270,7 @@ fn TwoFactorOn(
         <p class="two-factor-on">
             <strong>"On."</strong> " Signing in asks for a code from your authenticator app. " {left}
         </p>
+        <crate::security_keys::SecurityKeys/>
         <ActionForm action=renew attr:class="narrow-form">
             <label class="field">
                 <span>"Current password"</span>

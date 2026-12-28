@@ -21,6 +21,9 @@ use crate::password::hash_password;
 use crate::password::verify_password;
 use crate::session_token::SessionToken;
 
+/// Longest name a security key may have, in characters.
+pub const MAX_KEY_NAME: usize = 100;
+
 /// A session expires after this long without use (D-014).
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -59,6 +62,22 @@ pub enum AuthError {
     TwoFactorOn,
     #[error("two-factor sign-in is not on")]
     TwoFactorOff,
+    /// A security key's answer was refused (D-071).
+    #[error(transparent)]
+    Key(#[from] crate::webauthn::KeyError),
+    #[error("this security key is already added")]
+    KeyTaken,
+    #[error("the account has the most security keys allowed")]
+    TooManyKeys,
+    #[error("no such security key")]
+    NoSuchKey,
+    #[error("the account has no security keys")]
+    NoKeys,
+    #[error("a security key's name needs 1 to {MAX_KEY_NAME} characters")]
+    KeyName,
+    /// Adding a key took too long, or another tab started again.
+    #[error("adding the security key has expired")]
+    KeyRequestExpired,
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }
@@ -293,7 +312,7 @@ pub async fn log_in_code(
     let Some(user_id) = database.login_challenge_user(&challenge.hash()).await? else {
         return Err(AuthError::SignInExpired);
     };
-    let target = format!("code:{}", user_id.get());
+    let target = code_target(user_id);
     attempts.check(&target, from)?;
     if !crate::two_factor::code_is_good(database, user_id, code).await? {
         attempts.failed(&target, from);
@@ -306,6 +325,12 @@ pub async fn log_in_code(
         .await?
         .ok_or(AuthError::SignInExpired)?;
     Ok((token, user))
+}
+
+/// What wrong second steps of user `user_id` count against: codes and
+/// security keys alike.
+pub(crate) fn code_target(user_id: UserId) -> String {
+    format!("code:{}", user_id.get())
 }
 
 /// Drops a sign-in challenge, when the visitor starts over.

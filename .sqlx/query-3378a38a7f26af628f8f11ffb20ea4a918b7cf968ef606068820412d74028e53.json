@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH old AS (\n                   SELECT token_hash, key_challenge FROM login_challenges\n                   WHERE token_hash = $1 AND expires_at > now() AND key_challenge IS NOT NULL\n                   FOR UPDATE\n               )\n               UPDATE login_challenges l SET key_challenge = NULL\n               FROM old WHERE l.token_hash = old.token_hash\n               RETURNING l.user_id, old.key_challenge AS \"challenge!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "login_challenges",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "challenge!",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "login_challenges",
+            "name": "key_challenge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "3378a38a7f26af628f8f11ffb20ea4a918b7cf968ef606068820412d74028e53"
+}

@@ -166,7 +166,7 @@ pub fn too_many(wait: larder_service::TooManyAttempts) -> String {
 
 /// The message for too many wrong codes.
 #[cfg(feature = "ssr")]
-fn too_many_codes(wait: larder_service::TooManyAttempts) -> String {
+pub(crate) fn too_many_codes(wait: larder_service::TooManyAttempts) -> String {
     format!("Too many wrong codes. {}", try_again_in(wait))
 }
 

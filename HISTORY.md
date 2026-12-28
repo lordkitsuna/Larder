@@ -900,3 +900,7 @@ zipped in the browser (D-069).
 ## Nonce-based script policy (2026-12-27)
 Pages run only Larder's own scripts and inline scripts carrying the
 page's nonce (D-070).
+
+## Security keys (2026-12-27)
+Security keys (WebAuthn) as a second sign-in step beside the authenticator
+app: added and removed in Settings, used at the code step (D-071).

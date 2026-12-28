@@ -1580,7 +1580,8 @@ From the headless tour (phase 13):
   can read the database could make codes, but would also need the
   password, which is stored only as an Argon2id hash. Encrypting secrets
   with a key from the configuration is possible later.
-- Security keys (WebAuthn) are left for later, as the plan said.
+- Security keys (WebAuthn) were left for later, as the plan said; added in
+  D-071.
 
 
 ## D-064 Correctness audit (2026-12-27)
@@ -1720,3 +1721,49 @@ Left for later in D-053; the owner chose it (2026-12-27).
   previews come from an allowlist without script types (D-028), all with
   `nosniff`.
 - Styles stay unlimited: components use `style` attributes.
+
+## D-071 Security keys as a second sign-in step (2026-12-27)
+Left for later in D-063; the owner chose it, with the dependency route and
+the keys' role (2026-12-27).
+- **Role**: a second step beside the authenticator app, not instead of the
+  password. Keys can be added only while two-factor sign-in is on, so the
+  recovery codes always exist; turning it off (by the user or an
+  administrator) removes the keys too. At the code step, "Use a security
+  key" appears when the account has one.
+- **Code**: the relying party's checks are Larder's own
+  (`larder-service/src/webauthn.rs`, about 300 lines), on `ring` for
+  signatures (already compiled in through the database TLS) and
+  `ciborium` for CBOR (already in Cargo.lock); both now direct
+  dependencies with the owner's yes. ES256, EdDSA (Ed25519) and RS256
+  (2048 bits or more). Attestation is not checked ("none"): any key the
+  browser accepts may be added.
+- **Client data** is checked with the specification's limited
+  verification algorithm (level 3, 5.8.1.3) instead of a JSON parser:
+  browsers write `type`, `challenge` and `origin` first, in that order, so
+  the JSON must start with exactly those; `crossOrigin` must be absent or
+  `false`. No JSON crate is needed.
+- **Site**: keys are bound to the host the page was opened at (the relying
+  party id), taken from the request's `Origin`, which the origin check
+  already requires to be this site. A key added at one host name doesn't
+  work at another, and WebAuthn refuses IP addresses: open Larder by name
+  (`localhost` works) to use keys.
+- **Challenges**: 32 random bytes. Adding: one per user in
+  `key_registrations`, five minutes, taken by one `DELETE`. Signing in: a
+  column of the sign-in's `login_challenges` row, taken by one `UPDATE`,
+  so each works once, right or wrong.
+- **Counters**: a key's signature counter must go up (or stay 0 for keys
+  without one); otherwise the answer is refused as a copied key or a
+  replay. Refused answers count against the same per-account limit as
+  wrong codes (D-038).
+- **Adding** needs the current password (limited as signing in is,
+  D-066); removing a key doesn't, as the app still guards the account.
+  Credential ids are unique per user, so someone else's id can't block a
+  registration. User verification (PIN, fingerprint) is "discouraged":
+  the password is the first factor.
+- **Limits**: at most 20 keys per user; client data 4 KiB, authenticator
+  data and attestation objects 16 KiB, signatures 1 KiB, credential ids
+  1023 bytes, RSA moduli 8192 bits, all checked before any CBOR is read.
+  Answers at sign-in may not carry a credential, so no CBOR is read from
+  them before the signature check.
+- **Browser**: `navigator.credentials` through `js_sys`; bytes travel in
+  hex. Tested end to end with Chromium's virtual authenticator.

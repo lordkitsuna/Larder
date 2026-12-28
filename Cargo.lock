@@ -1852,6 +1852,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "blake3",
+ "ciborium",
  "data-encoding",
  "futures",
  "getrandom 0.4.4",
@@ -1864,6 +1865,7 @@ dependencies = [
  "larder-db",
  "larder-store",
  "qrcode",
+ "ring",
  "sha1 0.11.0",
  "sqlx",
  "thiserror 2.0.21",

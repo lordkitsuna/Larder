@@ -9,6 +9,7 @@ mod library_id;
 mod node_id;
 mod preview;
 mod role;
+mod security_key_id;
 mod user_id;
 mod username;
 
@@ -26,6 +27,7 @@ pub use preview::has_thumbnail;
 pub use preview::inline_type;
 pub use preview::preview_kind;
 pub use role::Role;
+pub use security_key_id::SecurityKeyId;
 pub use user_id::UserId;
 pub use username::InvalidUsername;
 pub use username::Username;

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO security_keys (user_id, name, credential_id, public_key, sign_count)\n             VALUES ($1, $2, $3, $4, $5)\n             ON CONFLICT (user_id, credential_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b2d3300504036750a3f105fceac541c081e01c62d91c8f708a5a4b146ec40e20"
+}

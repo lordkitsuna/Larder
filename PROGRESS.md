@@ -57,9 +57,11 @@ startup, and opens the chunk store in `data_dir`. What works:
   sizes, upload-and-download links, history by day, a fuller file page
   (D-056 to D-062).
 - Two-factor sign-in with an authenticator app (TOTP) and recovery codes,
-  turned off by an administrator for someone locked out (D-063).
+  turned off by an administrator for someone locked out (D-063); security
+  keys as the second step too (D-071).
+- Pages run only Larder's own scripts (a nonce-based CSP, D-070).
 
-Decisions: docs/DECISIONS.md D-001 to D-070.
+Decisions: docs/DECISIONS.md D-001 to D-071.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -68,5 +70,5 @@ current-password checks (D-066), search in folder shares (D-067) and a
 deleted owner's groups (D-068). The owner then chose the three items
 left for later (2026-12-27): downloads from encrypted snapshots (done,
 D-069), a nonce-based `script-src` in the CSP (done, D-070), and
-security keys (WebAuthn), which needs a new dependency and so a yes
-first.
+security keys (WebAuthn, done, D-071). The next work is the owner's
+choice.

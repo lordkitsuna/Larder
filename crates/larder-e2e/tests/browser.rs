@@ -452,6 +452,106 @@ async fn two_factor_sign_in() {
 }
 
 #[tokio::test]
+async fn security_key_sign_in() {
+    use chromiumoxide::cdp::browser_protocol::web_authn::AddVirtualAuthenticatorParams;
+    use chromiumoxide::cdp::browser_protocol::web_authn::AuthenticatorProtocol;
+    use chromiumoxide::cdp::browser_protocol::web_authn::AuthenticatorTransport;
+    use chromiumoxide::cdp::browser_protocol::web_authn::EnableParams;
+    use chromiumoxide::cdp::browser_protocol::web_authn::VirtualAuthenticatorOptions;
+    use larder_service::TotpSecret;
+
+    let harness = Harness::start("security_key").await;
+    let page = &harness.page;
+    // Keys are bound to a host name, never an IP address (D-071).
+    let url = harness.url.replace("127.0.0.1", "localhost");
+    page.execute(EnableParams::builder().enable_ui(false).build())
+        .await
+        .expect("WebAuthn can be emulated");
+    page.execute(AddVirtualAuthenticatorParams::new(
+        VirtualAuthenticatorOptions::builder()
+            .protocol(AuthenticatorProtocol::Ctap2)
+            .transport(AuthenticatorTransport::Usb)
+            .has_resident_key(false)
+            .has_user_verification(false)
+            .automatic_presence_simulation(true)
+            .build()
+            .expect("the options are complete"),
+    ))
+    .await
+    .expect("a virtual key is plugged in");
+    page.goto(format!("{url}login").as_str()).await.unwrap();
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.pathname === '/'").await;
+
+    // Keys come beside the app: turn that on first.
+    page.goto(format!("{url}settings").as_str()).await.unwrap();
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_until(
+        page,
+        "document.querySelector('.two-factor input[name=password]') !== null",
+    )
+    .await;
+    type_into(page, ".two-factor input[name=password]", "correct horse").await;
+    click(page, ".two-factor button[type=submit]").await;
+    wait_until(page, "document.querySelector('.totp-qr svg') !== null").await;
+    let key = texts(page, ".totp-key code").await.join("");
+    let secret = TotpSecret::from_base32(&key).expect("the page shows a key");
+    let step = larder_service::step_at(std::time::SystemTime::now());
+    type_into(page, ".two-factor input[name=code]", &secret.code_at(step)).await;
+    click(page, ".two-factor button[type=submit]").await;
+    wait_until(page, "document.querySelector('.add-key') !== null").await;
+    wait_for_text(page, ".security-keys p.muted", "No keys yet.").await;
+
+    // Adding a key: its name and the password, then the key's touch.
+    type_into(page, ".add-key input[name=name]", "Blue key").await;
+    type_into(page, ".add-key input[name=password]", "correct horse").await;
+    click(page, ".add-key button[type=submit]").await;
+    wait_for_text(page, ".key-list .key-name", "Blue key").await;
+    assert!(
+        texts(page, ".key-list li .muted").await[0].ends_with("never used"),
+        "not used yet"
+    );
+    screenshot(page, "security-keys").await;
+
+    // Signing in: the password, then the key instead of a code.
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.search === '?step=code'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_for_text(page, ".key-sign-in button", "Use a security key").await;
+    screenshot(page, "login-security-key").await;
+    click(page, ".key-sign-in button").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+
+    // Settings shows it used; removing it leaves the app.
+    page.goto(format!("{url}settings").as_str()).await.unwrap();
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    wait_for_text(page, ".key-list .key-name", "Blue key").await;
+    assert!(
+        texts(page, ".key-list li .muted").await[0].contains("last used"),
+        "used once"
+    );
+    click_text(page, ".key-list button", "Remove").await;
+    wait_for_text(page, ".security-keys p.muted", "No keys yet.").await;
+    log_out(page).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "alice", "correct horse").await;
+    wait_until(page, "location.search === '?step=code'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let offered: bool = page
+        .evaluate("document.querySelector('.key-sign-in') !== null")
+        .await
+        .expect("checked")
+        .into_value()
+        .expect("a boolean");
+    assert!(!offered, "no key, no button");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn manage_libraries_and_folders() {
     let harness = Harness::start("files").await;
     harness.log_in().await;

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM key_registrations WHERE user_id = $1 AND expires_at > now()\n             RETURNING challenge",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "challenge",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "key_registrations",
+            "name": "challenge"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3d44f3a961debc224eaac8a2f42868f769aea14049b4c44fb0bfad6ccda930b9"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO key_registrations (user_id, challenge, expires_at)\n             VALUES ($1, $2, now() + make_interval(secs => $3))\n             ON CONFLICT (user_id) DO UPDATE\n             SET challenge = EXCLUDED.challenge, expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "75737d629e6d74048d52d3216ec72ccaef4106a45aa9bfc3dffa6e91db56a13c"
+}

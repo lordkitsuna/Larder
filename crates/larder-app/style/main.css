@@ -284,6 +284,51 @@ a {
   padding-left: 24px;
 }
 
+/* Security keys (D-071). */
+.security-keys {
+  max-width: 480px;
+  margin: 16px 0 24px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.security-keys h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.key-list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.key-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.key-list .key-name {
+  font-weight: 600;
+}
+
+.key-list .button {
+  margin-left: auto;
+}
+
+.security-keys .add-key {
+  margin-top: 12px;
+}
+
+.login-card .key-sign-in {
+  margin-top: 12px;
+}
+
 .badge {
   display: inline-block;
   margin-left: 6px;

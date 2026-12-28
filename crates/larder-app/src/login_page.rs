@@ -8,6 +8,7 @@ use crate::auth::LogIn;
 use crate::auth::LogInCode;
 use crate::auth::RestartLogIn;
 use crate::libraries_page::ActionError;
+use crate::security_keys::KeySignIn;
 
 /// Username and password form, then, with two-factor sign-in on, the code
 /// form (`?step=code`, D-063). Works without JavaScript too: the forms post
@@ -68,6 +69,7 @@ fn CodeForm() -> impl IntoView {
                 "Verify"
             </button>
         </ActionForm>
+        <KeySignIn/>
         <ActionForm action=restart attr:class="restart-form">
             <button type="submit" class="link-button">"Start again"</button>
         </ActionForm>

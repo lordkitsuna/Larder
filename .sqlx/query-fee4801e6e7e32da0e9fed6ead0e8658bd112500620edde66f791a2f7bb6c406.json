@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE security_keys SET sign_count = $3, last_used_at = now()\n             WHERE id = $1 AND user_id = $2\n               AND (sign_count < $3 OR (sign_count = 0 AND $3 = 0))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fee4801e6e7e32da0e9fed6ead0e8658bd112500620edde66f791a2f7bb6c406"
+}

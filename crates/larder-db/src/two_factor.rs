@@ -171,7 +171,8 @@ impl Database {
     }
 
     /// Turns two-factor sign-in off (or drops an unfinished setup) with its
-    /// recovery codes; `false` if there was nothing to turn off.
+    /// recovery codes and security keys (D-071); `false` if there was
+    /// nothing to turn off.
     pub async fn disable_two_factor(&self, user_id: UserId) -> Result<bool, DatabaseError> {
         let mut transaction = self.pool().begin().await?;
         let removed = sqlx::query!("DELETE FROM user_totp WHERE user_id = $1", user_id.get())
@@ -179,6 +180,18 @@ impl Database {
             .await?;
         sqlx::query!(
             "DELETE FROM recovery_codes WHERE user_id = $1",
+            user_id.get()
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM security_keys WHERE user_id = $1",
+            user_id.get()
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM key_registrations WHERE user_id = $1",
             user_id.get()
         )
         .execute(&mut *transaction)
