@@ -10,6 +10,7 @@
 //! The editor never deletes a table's structure by deleting text: a
 //! selection across cells empties their paragraphs and joins nothing.
 
+mod paste;
 mod pictures;
 mod tables;
 
@@ -474,6 +475,30 @@ impl Editor {
         paragraph.set_runs(run::normalize(&left));
         // What normalizing drops (carriage returns, characters XML
         // forbids) isn't there to step over.
+        let inserted = run::clean_text(text);
+        Position::new(at.paragraph, at.offset + utf16_len(&inserted))
+    }
+
+    /// Puts `text` at `at` with `format` over the spans and links `base`,
+    /// as part of a change already recorded. The caret after it.
+    fn insert_over(
+        &mut self,
+        at: Position,
+        text: &str,
+        base: &[Arc<Wrapper>],
+        format: &TextProperties,
+    ) -> Position {
+        let wrappers = self.formatted(base, format);
+        let Some(paragraph) = self.paragraph_mut(at.paragraph) else {
+            return at;
+        };
+        let (mut left, right) = split_runs(paragraph.runs(), at.offset, Marks::Left);
+        left.push(Run::Text {
+            text: text.to_owned(),
+            wrappers,
+        });
+        left.extend(right);
+        paragraph.set_runs(run::normalize(&left));
         let inserted = run::clean_text(text);
         Position::new(at.paragraph, at.offset + utf16_len(&inserted))
     }

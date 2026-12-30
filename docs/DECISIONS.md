@@ -2311,3 +2311,62 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   (a saved document draws the picture inline), and a browser test that
   inserts one through the toolbar, sees it at once, and sees it from
   the server after a reload.
+
+## D-083 Formatted paste (2026-12-30)
+- Context: 14.2 pastes HTML from other programs, cleaned into the model.
+  Until now the editor pasted plain text only.
+- Decision:
+  - The browser parses the clipboard's HTML with its own `DOMParser`
+    (no script runs, nothing loads; no HTML parser in the bundle). The
+    page copies the parsed body into plain `PasteNode`s (at most 200,000
+    nodes and 256 levels, only the attributes the cleaner reads).
+  - The cleaning is in `larder-odf` (`pasted_paragraphs`), pure and
+    tested natively. It keeps only what the toolbar can make:
+    - headings (`h1`-`h6`), quotations, preformatted text, alignment
+      (`align`, `text-align`);
+    - lists (`ul`, `ol`, nested; Word's `mso-list` paragraphs as
+      bulleted lists, their written-out bullets dropped);
+    - bold, italic, underline, strikethrough, superscript and subscript,
+      from tags and from `style` (which wins: Google Docs wraps
+      everything in a `<b>` its style makes normal);
+    - colour and highlight as `#rrggbb` (hex, `rgb()`, a few names;
+      see-through and white highlights dropped; a block's background is
+      the page's, never a highlight), size in points (from `pt`, `px`,
+      `em`; 1 to 400), the first font family if it is a font name the
+      page shows;
+    - links that pass `is_safe_link`.
+  - White space collapses as HTML shows it, except in `pre` and where
+    CSS `white-space` keeps it (Google Docs, code editors, Larder's own
+    page). A line break that ends a paragraph shows nothing, as in a
+    browser (`<p><br></p>` is an empty paragraph). Each block element
+    is a paragraph; table cells too, one each. Script, style, head,
+    pictures, media and form controls are left out with their content.
+  - At most 10,000 paragraphs or lines and 1 MiB of text, the same
+    limits as plain paste (shared constants). HTML over 4 MiB (pictures
+    written into it, Word's style sheets) is left for the plain text.
+    If its nodes pass 200,000, the start is pasted and the user told.
+  - `Editor::insert_pasted` puts them in as one undo step. Text keeps
+    its formatting over that at the caret. The first paragraph joins the
+    one at the caret, keeping its kind, unless that one was empty; the
+    others take their kind, alignment and list, and the last carries the
+    text that followed the caret with it (pasting two paragraphs into
+    the middle of a heading leaves its tail as body text).
+  - Lists keep their levels and end where they ended. A pasted list
+    never restyles the list it lands in: at the top level, items of the
+    other kind start a list of their own. When nothing pasted is in a
+    list, paragraphs pasted into a list stay in it, as plain text does.
+  - Without HTML, plain text pastes as before. A clipboard holding only
+    a picture (a screenshot, or an image copied from a page) inserts it
+    as a picture (D-082).
+- Consequences: pictures inside pasted HTML are not brought in (their
+  addresses would load from other sites); copy them as files. Tables
+  paste as their cells' paragraphs, not as tables. Copying within the
+  editor goes through the same cleaner: titles, subtitles, quotations
+  and code come back as body text with their formatting written out,
+  and pictures are left out. A copy format of Larder's own would fix
+  that later.
+- Checked: cleaner tests (Google Docs, Word lists, white space, links,
+  limits), an editor test of the single undo step, and a browser test
+  that pastes HTML with a script and an `onerror` that never run, sees
+  bold, a link and a heading, and keeps them after a reload, and one
+  that pastes a picture file.

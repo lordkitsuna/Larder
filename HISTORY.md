@@ -988,3 +988,9 @@ computer in the text at the caret, scaled to fit the page (D-082). It
 shows at once, is saved in the document with a manifest entry, and
 LibreOffice draws it in the line. Pictures undone before saving aren't
 saved.
+
+## 14.2h Formatted paste (2026-12-30)
+Pasting from a web page, Word or Google Docs keeps headings, lists,
+alignment, bold, italic, underline, colours, sizes, fonts and safe links
+(D-083). The browser parses the HTML; Larder's own code decides what to
+keep. A pasted screenshot goes in as a picture.

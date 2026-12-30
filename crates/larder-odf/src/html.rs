@@ -1076,7 +1076,7 @@ fn font_list(families: &str) -> Option<String> {
 }
 
 /// A font name of letters, digits, spaces, hyphens and underscores.
-fn is_font_name(name: &str) -> bool {
+pub(crate) fn is_font_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && name

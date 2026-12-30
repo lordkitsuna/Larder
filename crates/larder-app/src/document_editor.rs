@@ -28,11 +28,11 @@ const RETRY_DELAY: i32 = 15_000;
 const SAVE_TIMEOUT: u32 = 60_000;
 
 /// The most text a paste takes, in bytes.
-const MAX_PASTE: usize = 1 << 20;
+const MAX_PASTE: usize = larder_odf::MAX_PASTED_BYTES;
 
 /// The most lines a paste takes: each is a paragraph, and adding one costs
 /// a pass over the document.
-const MAX_PASTE_LINES: usize = 10_000;
+const MAX_PASTE_LINES: usize = larder_odf::MAX_PASTED_PARAGRAPHS;
 
 /// Where the document stands against the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -819,16 +819,20 @@ mod client {
         }
     }
 
-    /// Pastes plain text, lines as paragraphs. (Formatted paste comes with
-    /// 14.2's paste step.)
+    /// Pastes what the clipboard holds (D-083): formatted text from its
+    /// HTML, or else its plain text, lines as paragraphs; a picture file
+    /// alone (a screenshot) as a picture.
     pub(super) fn paste(event: web_sys::ClipboardEvent) {
         event.prevent_default();
-        let Some(text) = event
-            .clipboard_data()
-            .and_then(|data| data.get_data("text/plain").ok())
-        else {
+        let Some(data) = event.clipboard_data() else {
             return;
         };
+        // An absent kind reads as empty.
+        let text = data.get_data("text/plain").unwrap_or_default();
+        let html = data.get_data("text/html").unwrap_or_default();
+        // A clipboard of only a picture (a screenshot, or an image copied
+        // from a page, whose HTML holds nothing else) pastes the picture.
+        let picture = || data.files().and_then(|files| files.get(0));
         if text.len() > MAX_PASTE || text.lines().count() > MAX_PASTE_LINES {
             // An alert can't fail in a way worth handling.
             let _ = prelude::window().alert_with_message(
@@ -836,7 +840,93 @@ mod client {
             );
             return;
         }
-        with_session(|session| session.paste_text(&text));
+        // HTML much larger than its text (pictures written into it, Word's
+        // style sheets) is left for the plain text.
+        let parsed = (!html.is_empty() && html.len() <= MAX_PASTE.saturating_mul(4))
+            .then(|| parse_html(&html))
+            .flatten();
+        let cut_short = parsed.as_ref().is_some_and(|(_, complete)| !complete);
+        let pasted = parsed
+            .map(|(body, _)| larder_odf::pasted_paragraphs(&body))
+            .filter(|paragraphs| {
+                paragraphs
+                    .iter()
+                    .any(|paragraph| !paragraph.runs.is_empty())
+            });
+        match pasted {
+            Some(paragraphs) => {
+                with_session(|session| session.paste_formatted(&paragraphs));
+            }
+            None if !text.is_empty() => {
+                with_session(|session| session.paste_text(&text));
+            }
+            None => {
+                if let Some(file) = picture() {
+                    leptos::task::spawn_local(insert_picture(generation(), file));
+                }
+                return;
+            }
+        }
+        if cut_short {
+            // An alert can't fail in a way worth handling.
+            let _ = prelude::window()
+                .alert_with_message("Only the start of that was pasted: it was too large.");
+        }
+    }
+
+    /// The body of `html`, parsed by the browser (no script runs, nothing
+    /// loads), as nodes the paste cleaner reads; and whether all of it fit
+    /// in [`MAX_PASTE_NODES`].
+    fn parse_html(html: &str) -> Option<(larder_odf::PasteNode, bool)> {
+        let parser = web_sys::DomParser::new().ok()?;
+        let document = parser
+            .parse_from_string(html, web_sys::SupportedType::TextHtml)
+            .ok()?;
+        let body = document.body()?;
+        let mut budget = MAX_PASTE_NODES;
+        let node = paste_node(&body, 0, &mut budget)?;
+        Some((node, budget > 0))
+    }
+
+    /// The most nodes of pasted HTML read.
+    const MAX_PASTE_NODES: usize = 200_000;
+
+    /// `node` and what it holds, within `budget` nodes and
+    /// [`larder_odf::MAX_PASTE_DEPTH`] levels. Comments and the like are
+    /// left out.
+    fn paste_node(
+        node: &web_sys::Node,
+        depth: usize,
+        budget: &mut usize,
+    ) -> Option<larder_odf::PasteNode> {
+        if depth > larder_odf::MAX_PASTE_DEPTH || *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
+        match node.node_type() {
+            web_sys::Node::TEXT_NODE => Some(larder_odf::PasteNode::Text(
+                node.text_content().unwrap_or_default(),
+            )),
+            web_sys::Node::ELEMENT_NODE => {
+                let element: &web_sys::Element = node.unchecked_ref();
+                // Only what the cleaner reads.
+                let attributes = ["href", "style", "align", "color", "face", "class"]
+                    .into_iter()
+                    .filter_map(|name| Some((name.to_owned(), element.get_attribute(name)?)))
+                    .collect();
+                let list = node.child_nodes();
+                let children = (0..list.length())
+                    .filter_map(|index| list.item(index))
+                    .filter_map(|child| paste_node(&child, depth + 1, budget))
+                    .collect();
+                Some(larder_odf::PasteNode::Element {
+                    name: element.local_name().to_ascii_lowercase(),
+                    attributes,
+                    children,
+                })
+            }
+            _ => None,
+        }
     }
 
     fn selection_changed() {
@@ -1297,6 +1387,12 @@ mod client {
                 (false, false) => self.type_text(selection, "\t"),
                 (false, true) => {}
             }
+        }
+
+        fn paste_formatted(&mut self, paragraphs: &[larder_odf::PastedParagraph]) {
+            let selection = self.current();
+            let at = self.editor.insert_pasted(selection, paragraphs);
+            self.edited(Redraw::Page, Selection::caret(at));
         }
 
         fn paste_text(&mut self, text: &str) {

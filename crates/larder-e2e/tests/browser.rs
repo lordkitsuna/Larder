@@ -1783,6 +1783,35 @@ async fn pictures_show_in_documents() {
     )
     .await;
     screenshot(page, "editor-picture").await;
+
+    // A picture alone on the clipboard (a screenshot) pastes as a
+    // picture.
+    wait_until(page, editable).await;
+    page.evaluate(format!(
+        "(() => {{
+            const article = document.querySelector('article.odt-editable');
+            article.focus();
+            const p = article.querySelector('[data-p=\"2\"]');
+            const range = document.createRange();
+            range.selectNodeContents(p);
+            range.collapse(false);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            const data = new DataTransfer();
+            data.items.add(new File([new Uint8Array([{}])], 'image.png', {{ type: 'image/png' }}));
+            article.dispatchEvent(new ClipboardEvent('paste', {{
+                clipboardData: data, bubbles: true, cancelable: true }}));
+        }})()",
+        picture.join(",")
+    ))
+    .await
+    .expect("the paste is sent");
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"2\"] .odt-picture')?.src.startsWith('blob:') === true",
+    )
+    .await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
     harness.finish().await;
 }
 
@@ -1850,6 +1879,56 @@ async fn new_documents_open_for_editing() {
     )
     .await;
     screenshot(page, "editor-table").await;
+
+    // Formatted paste: another program's HTML, its formatting kept and
+    // its script left out. (After the reload, once editing is back.)
+    wait_until(
+        page,
+        "document.querySelector('article.odt-editable')?.isContentEditable === true",
+    )
+    .await;
+    page.evaluate(
+        r#"(() => {
+            const article = document.querySelector('article.odt-editable');
+            article.focus();
+            const last = [...article.querySelectorAll('[data-p]')].pop();
+            const range = document.createRange();
+            range.selectNodeContents(last);
+            range.collapse(false);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            const data = new DataTransfer();
+            data.setData('text/plain', 'Pasted heading\nBold and link');
+            data.setData('text/html', '<meta charset="utf-8"><h2>Pasted heading</h2>'
+                + '<p><b>Bold</b> and <a href="https://example.com/">link</a>'
+                + '<img src="x" onerror="window.pwned = true"><script>window.pwned = true</script></p>');
+            article.dispatchEvent(new ClipboardEvent('paste', {
+                clipboardData: data, bubbles: true, cancelable: true }));
+        })()"#,
+    )
+    .await
+    .expect("the paste is sent");
+    let pasted = "(() => {
+        const article = document.querySelector('article.odt-editable');
+        const bold = [...article.querySelectorAll('span')]
+            .find(span => span.textContent === 'Bold');
+        const link = [...article.querySelectorAll('a')]
+            .find(a => a.textContent === 'link');
+        return bold !== undefined && Number(getComputedStyle(bold).fontWeight) >= 600
+            && link?.getAttribute('href') === 'https://example.com/'
+            && [...article.querySelectorAll('[data-p]')]
+                .some(p => p.textContent === 'Pasted heading')
+            && window.pwned === undefined;
+    })()";
+    wait_until(page, pasted).await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_until(page, pasted).await;
+    wait_until(
+        page,
+        "document.querySelector('article.odt-editable')?.isContentEditable === true",
+    )
+    .await;
     // With no name, a default one.
     page.evaluate("history.back()")
         .await
