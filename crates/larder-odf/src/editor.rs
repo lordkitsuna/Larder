@@ -10,8 +10,12 @@
 //! The editor never deletes a table's structure by deleting text: a
 //! selection across cells empties their paragraphs and joins nothing.
 
+mod pictures;
 mod tables;
 
+pub use pictures::InsertedPicture;
+pub use pictures::MAX_PICTURE_BYTES;
+pub use pictures::PictureRefused;
 pub use tables::MAX_TABLE_SIDE;
 pub use tables::TableChange;
 
@@ -173,6 +177,8 @@ pub struct Editor {
     paused: bool,
     /// Where the page loads pictures from (D-081).
     pictures: crate::PictureLinks,
+    /// The parts of the pictures added here (D-082).
+    added_pictures: Vec<String>,
 }
 
 /// What leaves a list when a paragraph moves out of the outermost one.
@@ -226,6 +232,7 @@ impl Editor {
             limits,
             paused: false,
             pictures: crate::PictureLinks::default(),
+            added_pictures: Vec::new(),
             paths: paragraph_paths(&blocks),
             document,
             blocks,
@@ -241,12 +248,22 @@ impl Editor {
     pub fn document(&self) -> TextDocument {
         let mut document = self.document.clone();
         document.set_blocks(&self.blocks);
+        for part in self.unused_pictures() {
+            // A manifest that won't change keeps the part and its entry:
+            // harmless, it is only not removed.
+            let _ = document.remove_part(part);
+        }
         document
     }
 
     /// The `.odt` file as it stands.
     pub fn to_bytes(&self) -> Result<Vec<u8>, OdfError> {
         let bytes = self.document().to_bytes()?;
+        if bytes.len() > crate::MAX_DOCUMENT_BYTES {
+            return Err(OdfError::TooLarge(
+                "the document is larger than Larder opens",
+            ));
+        }
         // Edits can take a document past what Larder opens (a large paste,
         // deep lists): refused here rather than saved unopenable.
         let saved = TextDocument::open(&bytes, &self.limits)?;

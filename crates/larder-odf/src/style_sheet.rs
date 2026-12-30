@@ -420,7 +420,7 @@ fn scaled_size(base: Option<&str>, size: &str) -> Option<String> {
 }
 
 /// A length in points: `pt`, `pc`, `in`, `cm`, `mm` and CSS `px`.
-fn points(length: &str) -> Option<f64> {
+pub(crate) fn points(length: &str) -> Option<f64> {
     let units = [
         ("pt", 1.0),
         ("pc", 12.0),

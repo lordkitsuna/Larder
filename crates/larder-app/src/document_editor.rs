@@ -111,6 +111,8 @@ enum Command {
     /// A new table of this size; `None` asks.
     InsertTable(Option<TableSize>),
     Table(TableChange),
+    /// A picture chosen from the computer (D-082).
+    Picture,
     Save,
 }
 
@@ -355,6 +357,7 @@ fn EditorTools(tools: RwSignal<Tools>) -> impl IntoView {
         {button("⇢", "Increase indent (Tab)", Command::Indent, None)}
         <span class="tool-gap"></span>
         <TableMenu tools/>
+        {button("🖼", "Insert picture", Command::Picture, None)}
         <span class="tool-gap"></span>
         {button("T̸", "Clear formatting (Ctrl+\\)", Command::ClearFormat, None)}
     }
@@ -489,6 +492,9 @@ mod client {
         tools: RwSignal<Tools>,
         timer: Option<Timer>,
         on_selection: Closure<dyn FnMut()>,
+        /// The `blob:` URLs of pictures added, given back when the session
+        /// ends.
+        picture_urls: Vec<String>,
     }
 
     /// A save waiting to start.
@@ -522,6 +528,11 @@ mod client {
                 self.on_selection.as_ref().unchecked_ref(),
             );
             self.clear_timer();
+            for url in &self.picture_urls {
+                // A URL that was made can be given back; nothing to do if
+                // not.
+                let _ = web_sys::Url::revoke_object_url(url);
+            }
         }
     }
 
@@ -633,6 +644,7 @@ mod client {
                     tools,
                     timer: None,
                     on_selection,
+                    picture_urls: Vec::new(),
                 });
             });
             state.set(SaveState::Saved);
@@ -1432,6 +1444,7 @@ mod client {
                         self.edited(Redraw::Page, Selection::caret(at));
                     }
                 }
+                Command::Picture => choose_picture(),
                 Command::Kind(kind) => {
                     self.editor.set_paragraph_kind(selection, kind);
                     self.edited(touched(), selection);
@@ -1533,6 +1546,93 @@ mod client {
                 selection,
             );
         }
+    }
+
+    /// The types a picture may be, for the file chooser.
+    const PICTURE_TYPES: &str = "image/png,image/jpeg,image/gif,image/webp,image/bmp";
+
+    /// Opens the browser's file chooser for a picture, which goes in at
+    /// the selection as it is when the picture has been read.
+    fn choose_picture() {
+        let Ok(input) = prelude::document().create_element("input") else {
+            return;
+        };
+        let Ok(input) = input.dyn_into::<web_sys::HtmlInputElement>() else {
+            return;
+        };
+        input.set_type("file");
+        input.set_accept(PICTURE_TYPES);
+        let started = generation();
+        let chosen = input.clone();
+        // Called once, when a file is chosen; a chooser cancelled never
+        // calls it, and the closure is then kept by the page until it
+        // goes (a few bytes).
+        let on_change = Closure::once_into_js(move || {
+            let Some(file) = chosen.files().and_then(|files| files.get(0)) else {
+                return;
+            };
+            leptos::task::spawn_local(insert_picture(started, file));
+        });
+        input.set_onchange(Some(on_change.unchecked_ref()));
+        input.click();
+    }
+
+    /// Reads `file` and puts it in the document opened at `started`.
+    async fn insert_picture(started: u64, file: web_sys::File) {
+        use wasm_bindgen_futures::JsFuture;
+
+        let refused = |message: &str| {
+            // An alert can't fail in a way worth handling.
+            let _ = prelude::window().alert_with_message(message);
+        };
+        let too_large = format!(
+            "Pictures can be up to {}.",
+            format::format_size(i64::try_from(larder_odf::MAX_PICTURE_BYTES).unwrap_or(i64::MAX))
+        );
+        // Checked before reading: a large file isn't read at all.
+        let limit = u32::try_from(larder_odf::MAX_PICTURE_BYTES).unwrap_or(u32::MAX);
+        if file.size() > f64::from(limit) {
+            refused(&too_large);
+            return;
+        }
+        let Ok(buffer) = JsFuture::from(file.array_buffer()).await else {
+            refused("The picture couldn't be read.");
+            return;
+        };
+        let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
+        let name = file.name();
+        // The file name without its extension, as a title for readers.
+        let title = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        let outcome = with_session_of(started, |session| {
+            let selection = session.current();
+            let inserted = session.editor.insert_picture(selection, bytes, title)?;
+            // Shown from the chosen file until saved.
+            if let Ok(url) = web_sys::Url::create_object_url_with_blob(&file) {
+                session.editor.show_local_picture(&inserted.part, &url);
+                session.picture_urls.push(url);
+            }
+            session.edited(Redraw::Page, Selection::caret(inserted.caret));
+            Ok(())
+        });
+        let message = match outcome {
+            Some(Err(larder_odf::PictureRefused::TooLarge)) => too_large,
+            Some(Err(larder_odf::PictureRefused::NotAPicture)) => {
+                "That isn't a PNG, JPEG, GIF, WebP or BMP picture.".to_owned()
+            }
+            Some(Err(larder_odf::PictureRefused::DocumentFull)) => format!(
+                "The document would be larger than {}, the most Larder opens.",
+                format::format_size(
+                    i64::try_from(larder_odf::MAX_DOCUMENT_BYTES).unwrap_or(i64::MAX)
+                )
+            ),
+            Some(Err(larder_odf::PictureRefused::Unwritable)) => {
+                "This document can't take pictures.".to_owned()
+            }
+            Some(Ok(())) | None => return,
+        };
+        refused(&message);
     }
 
     /// Asks for a table's rows and columns ("3 x 4").

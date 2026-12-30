@@ -20,9 +20,10 @@ use crate::ChunkWriter;
 use crate::FilesError;
 use crate::file_download;
 
-/// The largest document shown, as stored (zipped). Its parts unpack within
-/// [`Limits`]; this keeps the read itself small.
-pub const DOCUMENT_PREVIEW_BYTES: u64 = 32 << 20;
+/// The largest document shown, as stored (zipped): the most the editor
+/// saves. Its parts unpack within [`Limits`]; this keeps the read itself
+/// small. (`usize` to `u64` loses nothing; a constant can't `try_from`.)
+pub const DOCUMENT_PREVIEW_BYTES: u64 = larder_odf::MAX_DOCUMENT_BYTES as u64;
 
 /// Documents rendered at once, server-wide. Rendering is bounded
 /// ([`larder_odf::MAX_HTML`]) but takes a core for a while on a large

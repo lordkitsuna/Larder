@@ -25,6 +25,7 @@ use crate::StyleSheet;
 use crate::TextDocument;
 use crate::TextPosition;
 use crate::TextProperties;
+use crate::is_picture_part;
 use crate::list_markers;
 use crate::namespace;
 
@@ -50,58 +51,6 @@ pub struct PictureLinks {
     /// Pictures not saved yet: part name to URL (a `blob:` URL in the
     /// browser).
     pub local: HashMap<String, String>,
-}
-
-/// The extensions of the picture types a page shows, with their types.
-const PICTURE_TYPES: [(&str, &str); 6] = [
-    ("png", "image/png"),
-    ("jpg", "image/jpeg"),
-    ("jpeg", "image/jpeg"),
-    ("gif", "image/gif"),
-    ("webp", "image/webp"),
-    ("bmp", "image/bmp"),
-];
-
-/// Whether `part` names a picture a page may show from inside a package:
-/// a relative path of letters, digits, `.`, `_`, `-` and `/`, without
-/// `..`, ending in a raster picture's extension. (Drawings such as SVG,
-/// WMF and EMF are left out: they show as a placeholder.)
-#[must_use]
-pub fn is_picture_part(part: &str) -> bool {
-    let plain = part
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
-    let extension = part
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase());
-    plain
-        && !part.is_empty()
-        && part.len() <= 255
-        && !part.starts_with('/')
-        && !part
-            .split('/')
-            .any(|piece| piece.is_empty() || piece == "..")
-        && extension
-            .is_some_and(|extension| PICTURE_TYPES.iter().any(|(known, _)| *known == extension))
-}
-
-/// The media type of a raster picture from its first bytes, whatever its
-/// name says: PNG, JPEG, GIF, WebP or BMP. `None` for anything else.
-#[must_use]
-pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        Some("image/webp")
-    } else if bytes.len() >= 14 && bytes.starts_with(b"BM") {
-        Some("image/bmp")
-    } else {
-        None
-    }
 }
 
 /// [`render_html`], with pictures loaded from `pictures`.

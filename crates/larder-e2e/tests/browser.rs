@@ -1740,6 +1740,48 @@ async fn pictures_show_in_documents() {
     page.reload().await.expect("the page reloads");
     wait_until(page, loaded).await;
     wait_for_text(page, "[data-p=\"1\"]", "Caption").await;
+    wait_until(page, editable).await;
+
+    // A picture chosen from the computer goes in at the caret. The test
+    // stands in for the file chooser, handing over the same picture.
+    let picture: Vec<String> = fixture_picture(bytes).iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "(() => {{
+            const article = document.querySelector('article.odt-editable');
+            article.focus();
+            const p = article.querySelector('[data-p=\"0\"]');
+            const range = document.createRange();
+            range.selectNodeContents(p);
+            range.collapse(false);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            HTMLInputElement.prototype.click = function () {{
+                const files = new DataTransfer();
+                files.items.add(new File([new Uint8Array([{}])], 'Blue box.png', {{ type: 'image/png' }}));
+                this.files = files.files;
+                this.dispatchEvent(new Event('change'));
+            }};
+        }})()",
+        picture.join(",")
+    ))
+    .await
+    .expect("the chooser is stood in for");
+    click(page, ".editor-bar button[aria-label=\"Insert picture\"]").await;
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"0\"] .odt-picture')?.src.startsWith('blob:') === true
+         && document.querySelector('[data-p=\"0\"] .odt-picture').alt === 'Blue box'",
+    )
+    .await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    // Both now come from the saved document.
+    wait_until(
+        page,
+        "[...document.querySelectorAll('article .odt-picture')]
+            .filter(img => img.complete && img.naturalWidth === 40 && img.src.includes('/picture?')).length === 2",
+    )
+    .await;
     screenshot(page, "editor-picture").await;
     harness.finish().await;
 }
@@ -4761,4 +4803,18 @@ async fn search_and_filter_names() {
     )
     .await;
     harness.finish().await;
+}
+
+/// The picture inside the picture test document: a 40 × 20 PNG.
+fn fixture_picture(document: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(document)).expect("the document is a zip");
+    let mut entry = archive
+        .by_name("Pictures/100000000000002800000014E8C38C47.png")
+        .expect("the picture is there");
+    let mut picture = Vec::new();
+    entry.read_to_end(&mut picture).expect("it unpacks");
+    picture
 }

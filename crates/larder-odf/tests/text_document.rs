@@ -877,3 +877,135 @@ fn a_frame_shows_the_first_of_its_pictures_that_loads() {
     );
     assert!(!html.contains("javascript"), "{html}");
 }
+
+#[test]
+fn picture_sizes_are_read_from_their_headers() {
+    use larder_odf::picture_size;
+
+    let sized = |width, height| Some(larder_odf::PictureSize { width, height });
+
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend(40_u32.to_be_bytes());
+    png.extend(20_u32.to_be_bytes());
+    assert_eq!(picture_size(&png), sized(40, 20));
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend([3, 1, 2, 0]);
+    assert_eq!(picture_size(&gif), sized(259, 2));
+    let mut bmp = b"BM".to_vec();
+    bmp.resize(18, 0);
+    bmp.extend(7_i32.to_le_bytes());
+    bmp.extend((-5_i32).to_le_bytes());
+    assert_eq!(picture_size(&bmp), sized(7, 5), "rows top down");
+    // A JPEG with an APP0 segment, then padding, then its frame.
+    let mut jpeg = vec![
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xff, 0xc2, 0x00, 0x11, 8,
+    ];
+    jpeg.extend(300_u16.to_be_bytes());
+    jpeg.extend(640_u16.to_be_bytes());
+    assert_eq!(picture_size(&jpeg), sized(640, 300));
+    assert_eq!(
+        picture_size(&[0xff, 0xd8, 0xff, 0xda]),
+        None,
+        "data before a frame"
+    );
+    let webp = |kind: &[u8], body: &[u8]| {
+        let mut bytes = b"RIFF\0\0\0\0WEBP".to_vec();
+        bytes.extend(kind);
+        bytes.extend([0; 4]);
+        bytes.extend(body);
+        bytes
+    };
+    assert_eq!(
+        picture_size(&webp(b"VP8 ", &[0, 0, 0, 0x9d, 0x01, 0x2a, 100, 0, 50, 0])),
+        sized(100, 50)
+    );
+    // Lossless: 14 bits each, less one.
+    let bits: u32 = 99 | (49 << 14);
+    let mut lossless = vec![0x2f];
+    lossless.extend(bits.to_le_bytes());
+    assert_eq!(picture_size(&webp(b"VP8L", &lossless)), sized(100, 50));
+    assert_eq!(
+        picture_size(&webp(b"VP8X", &[0, 0, 0, 0, 99, 0, 0, 49, 0, 0])),
+        sized(100, 50)
+    );
+    assert_eq!(picture_size(b"\x89PNG\r\n\x1a\n"), None, "cut short");
+}
+
+#[test]
+fn turned_and_unusual_picture_headers_are_read() {
+    use larder_odf::picture_size;
+
+    let sized = |width, height| Some(larder_odf::PictureSize { width, height });
+    // An OS/2 BMP: a 12-byte header with 16-bit sides.
+    let mut bmp = b"BM".to_vec();
+    bmp.resize(14, 0);
+    bmp.extend(12_u32.to_le_bytes());
+    bmp.extend(7_u16.to_le_bytes());
+    bmp.extend(5_u16.to_le_bytes());
+    bmp.extend([1, 0, 24, 0]);
+    assert_eq!(picture_size(&bmp), sized(7, 5));
+
+    // A JPEG whose Exif orientation turns it: its sides swap.
+    let jpeg = |exif: &[u8]| {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe1];
+        let length = u16::try_from(exif.len() + 2).expect("short");
+        bytes.extend(length.to_be_bytes());
+        bytes.extend(exif);
+        bytes.extend([0xff, 0xc0, 0x00, 0x11, 8]);
+        bytes.extend(300_u16.to_be_bytes());
+        bytes.extend(640_u16.to_be_bytes());
+        bytes
+    };
+    let exif = |big: bool, orientation: u16| {
+        let two = |value: u16| {
+            if big {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let four = |value: u32| {
+            if big {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        };
+        let mut bytes = b"Exif\0\0".to_vec();
+        bytes.extend(if big { b"MM" } else { b"II" });
+        bytes.extend(two(42));
+        bytes.extend(four(8));
+        bytes.extend(two(1));
+        bytes.extend(two(0x0112));
+        bytes.extend(two(3));
+        bytes.extend(four(1));
+        bytes.extend(two(orientation));
+        bytes.extend([0, 0]);
+        bytes
+    };
+    assert_eq!(picture_size(&jpeg(&exif(false, 6))), sized(300, 640));
+    assert_eq!(picture_size(&jpeg(&exif(true, 8))), sized(300, 640));
+    assert_eq!(
+        picture_size(&jpeg(&exif(true, 3))),
+        sized(640, 300),
+        "upside down"
+    );
+    assert_eq!(picture_size(&jpeg(b"Exif\0\0junk")), sized(640, 300));
+
+    // Hostile or cut short: no size, and no panic.
+    let whole = jpeg(&exif(false, 1));
+    for end in 0..whole.len() {
+        assert_eq!(picture_size(&whole[..end]), None, "cut at {end}");
+    }
+    let mut past_the_end = vec![0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff];
+    assert_eq!(picture_size(&past_the_end), None);
+    past_the_end.extend([0xff; 64]);
+    assert_eq!(picture_size(&past_the_end), None, "fill to the end");
+    assert_eq!(
+        picture_size(&[0xff, 0xd8, 0xff, 0xe0, 0, 0]),
+        None,
+        "an empty length"
+    );
+    assert_eq!(picture_size(b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0"), None);
+    assert_eq!(picture_size(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f"), None);
+}

@@ -228,8 +228,15 @@ impl Package {
                     .add_directory(entry.path.as_str(), stored)
                     .map_err(zip_error)?;
             } else {
+                // Pictures are compressed already: deflating them again
+                // costs time for nothing (LibreOffice stores them too).
+                let method = if is_compressed_picture(&entry.path) {
+                    stored
+                } else {
+                    deflated
+                };
                 writer
-                    .start_file(entry.path.as_str(), deflated)
+                    .start_file(entry.path.as_str(), method)
                     .map_err(zip_error)?;
                 writer.write_all(&entry.data).map_err(io_error)?;
             }
@@ -246,6 +253,18 @@ fn is_encrypted(manifest: &XmlDocument) -> bool {
                 .child(namespace::MANIFEST, "encryption-data")
                 .is_some()
     })
+}
+
+/// Whether the part at `path` is a picture in a compressed format, by
+/// its extension.
+fn is_compressed_picture(path: &str) -> bool {
+    let extension = path
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+    )
 }
 
 /// The media type a `mimetype` entry holds.

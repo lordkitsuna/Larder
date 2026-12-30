@@ -3,6 +3,10 @@
 /// Caps on what reading one document may allocate. Documents come from
 /// users, so a small file that unpacks to gigabytes or nests without end
 /// is refused rather than followed.
+/// The largest a document is, as stored (zipped), for Larder to show or
+/// edit it: the editor saves nothing larger (D-082).
+pub const MAX_DOCUMENT_BYTES: usize = 32 << 20;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// Entries in the zip.

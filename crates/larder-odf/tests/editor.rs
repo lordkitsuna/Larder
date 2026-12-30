@@ -859,3 +859,208 @@ fn a_shown_picture_is_still_one_place() {
         "{html}"
     );
 }
+
+/// The 40 × 20 PNG of the picture fixture, and the same claiming to be
+/// `width` pixels wide (only its header is read for its size).
+fn png(width: u32) -> Vec<u8> {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/libreoffice-picture.odt"
+    ))
+    .expect("the fixture reads");
+    let mut png = larder_odf::Package::read_entry(
+        &bytes,
+        &Limits::default(),
+        "Pictures/100000000000002800000014E8C38C47.png",
+    )
+    .expect("it reads")
+    .expect("the picture is there");
+    png[16..20].copy_from_slice(&width.to_be_bytes());
+    png
+}
+
+#[test]
+fn pictures_go_in_the_package_and_the_text() {
+    let mut editor = Editor::blank();
+    editor.insert_text(at(0, 0), "ab", None);
+    let larder_odf::InsertedPicture { caret, part } = editor
+        .insert_picture(at(0, 1), png(40), "A <box>")
+        .expect("the picture goes in");
+    assert_eq!(caret, Position::new(0, 2));
+    assert_eq!(part, "Pictures/larder-1.png");
+    assert_eq!(editor.paragraph_text(0), "a\u{fffc}b");
+    // Until saved, the page shows it from where it keeps it.
+    editor.show_local_picture(&part, "blob:here");
+    let html = editor.paragraph_html(0).expect("the paragraph");
+    assert!(
+        html.contains(r#"src="blob:here" alt="A &lt;box&gt;""#),
+        "{html}"
+    );
+
+    let bytes = editor.to_bytes().expect("it saves");
+    let package = larder_odf::Package::read(&bytes, &Limits::default()).expect("it reads");
+    assert_eq!(package.get(&part), Some(png(40).as_slice()));
+    let manifest =
+        String::from_utf8(package.get("META-INF/manifest.xml").unwrap().to_vec()).unwrap();
+    assert!(
+        manifest.contains(
+            r#"manifest:full-path="Pictures/larder-1.png" manifest:media-type="image/png""#
+        ),
+        "{manifest}"
+    );
+    let content = saved_content(&editor);
+    // 40 pixels at 96 to the inch: 1.058 cm.
+    assert!(
+        content.contains(r#"svg:width="1.058cm" svg:height="0.529cm""#),
+        "{content}"
+    );
+    assert!(
+        content.contains(r#"text:anchor-type="as-char""#),
+        "{content}"
+    );
+    let again = reopened(&editor);
+    assert_eq!(again.paragraph_text(0), "a\u{fffc}b");
+
+    // A second one gets the next name, in the part and the frame.
+    let larder_odf::InsertedPicture { part: second, .. } = editor
+        .insert_picture(at(0, 0), png(40), "")
+        .expect("another goes in");
+    assert_eq!(second, "Pictures/larder-2.png");
+    let content = saved_content(&editor);
+    assert!(content.contains(r#"draw:name="Image1""#) && content.contains(r#"draw:name="Image2""#));
+}
+
+#[test]
+fn wide_pictures_fit_the_text_area() {
+    let mut editor = Editor::blank();
+    editor
+        .insert_picture(at(0, 0), png(4000), "")
+        .expect("the picture goes in");
+    let content = saved_content(&editor);
+    // A4 (21 cm) less two 2 cm margins, and the height in proportion.
+    assert!(
+        content.contains(r#"svg:width="17.000cm" svg:height="0.085cm""#),
+        "{content}"
+    );
+}
+
+#[test]
+fn pictures_taken_back_leave_the_package() {
+    let mut editor = Editor::blank();
+    let larder_odf::InsertedPicture { part, .. } = editor
+        .insert_picture(at(0, 0), png(40), "")
+        .expect("the picture goes in");
+    editor.undo(at(0, 1)).expect("undone");
+    let bytes = editor.to_bytes().expect("it saves");
+    let package = larder_odf::Package::read(&bytes, &Limits::default()).expect("it reads");
+    assert_eq!(package.get(&part), None);
+    let manifest =
+        String::from_utf8(package.get("META-INF/manifest.xml").unwrap().to_vec()).unwrap();
+    assert!(!manifest.contains("larder-1"), "{manifest}");
+    // Redone, it is saved again.
+    editor.redo(at(0, 0)).expect("redone");
+    let bytes = editor.to_bytes().expect("it saves");
+    let package = larder_odf::Package::read(&bytes, &Limits::default()).expect("it reads");
+    assert!(package.get(&part).is_some());
+}
+
+#[test]
+fn only_readable_pictures_go_in() {
+    use larder_odf::PictureRefused;
+    let mut editor = Editor::blank();
+    assert_eq!(
+        editor.insert_picture(at(0, 0), b"<svg/>".to_vec(), ""),
+        Err(PictureRefused::NotAPicture)
+    );
+    assert_eq!(
+        editor.insert_picture(at(0, 0), png(0), ""),
+        Err(PictureRefused::NotAPicture),
+        "no size"
+    );
+    let mut huge = png(40);
+    huge.resize(larder_odf::MAX_PICTURE_BYTES + 1, 0);
+    assert_eq!(
+        editor.insert_picture(at(0, 0), huge, ""),
+        Err(PictureRefused::TooLarge)
+    );
+    assert_eq!(editor.undo(at(0, 0)), None, "nothing to undo");
+}
+
+/// The test PNG, padded with zeros to `size` bytes (only its header is
+/// read).
+fn png_of(size: usize) -> Vec<u8> {
+    let mut picture = png(40);
+    picture.resize(size, 0);
+    picture
+}
+
+#[test]
+fn pictures_stop_where_the_document_would_be_too_large() {
+    let mut editor = Editor::blank();
+    let nine = 9 << 20;
+    for _ in 0..3 {
+        editor
+            .insert_picture(at(0, 0), png_of(nine), "")
+            .expect("it fits");
+    }
+    assert_eq!(
+        editor.insert_picture(at(0, 0), png_of(nine), ""),
+        Err(larder_odf::PictureRefused::DocumentFull)
+    );
+    let bytes = editor.to_bytes().expect("what fits saves");
+    assert!(bytes.len() <= larder_odf::MAX_DOCUMENT_BYTES);
+    Editor::open(&bytes, &Limits::default()).expect("and opens again");
+}
+
+#[test]
+fn pictures_nothing_can_bring_back_are_let_go() {
+    let mut editor = Editor::blank();
+    let nine = 9 << 20;
+    // Each undone picture is replaced by the next, so only the last one
+    // undone (redo) and the one inserted count.
+    for _ in 0..3 {
+        editor
+            .insert_picture(at(0, 0), png_of(nine), "")
+            .expect("it fits");
+        editor.undo(at(0, 1)).expect("undone");
+    }
+    editor
+        .insert_picture(at(0, 0), png_of(nine), "")
+        .expect("the parts out of reach no longer count");
+}
+
+#[test]
+fn a_manifest_without_a_prefix_takes_no_picture() {
+    let manifest = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<manifest xmlns="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">"#,
+        r#"<file-entry full-path="/" media-type="application/vnd.oasis.opendocument.text"/>"#,
+        "</manifest>",
+    );
+    let blank = Editor::blank().to_bytes().expect("saves");
+    let mut package = larder_odf::Package::read(&blank, &Limits::default()).expect("reads");
+    package.set("META-INF/manifest.xml", manifest.as_bytes().to_vec());
+    let mut editor =
+        Editor::open(&package.write().expect("writes"), &Limits::default()).expect("it opens");
+    assert_eq!(
+        editor.insert_picture(at(0, 0), png(40), ""),
+        Err(larder_odf::PictureRefused::Unwritable)
+    );
+    assert_eq!(editor.paragraph_text(0), "");
+}
+
+#[test]
+fn tall_pictures_fit_the_text_area_too() {
+    let mut picture = png(40);
+    picture[20..24].copy_from_slice(&100_000_u32.to_be_bytes());
+    let mut editor = Editor::blank();
+    editor
+        .insert_picture(at(0, 0), picture, "")
+        .expect("the picture goes in");
+    let content = saved_content(&editor);
+    // A4 (29.7 cm) less two 2 cm margins.
+    assert!(
+        content.contains(r#"svg:width="0.010cm" svg:height="25.700cm""#),
+        "{content}"
+    );
+}

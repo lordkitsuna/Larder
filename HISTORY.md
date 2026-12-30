@@ -981,3 +981,10 @@ one zip entry at a time, by its bytes' type and with the sandbox
 headers. Pictures linked from other sites, SVG, WMF and EMF still show
 as a placeholder. Checked by unit, database, API and browser tests,
 with a new LibreOffice test document.
+
+## 14.2g Pictures added in the editor (2026-12-30)
+"Insert picture" in the editor's toolbar puts a picture from the
+computer in the text at the caret, scaled to fit the page (D-082). It
+shows at once, is saved in the document with a manifest entry, and
+LibreOffice draws it in the line. Pictures undone before saving aren't
+saved.

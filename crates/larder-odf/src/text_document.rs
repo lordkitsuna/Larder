@@ -48,6 +48,8 @@ const TEXT_MEDIA_TYPES: [&str; 5] = [
 pub struct PageLayout {
     /// The page's width.
     pub width: String,
+    /// The page's height.
+    pub height: String,
     /// The top margin.
     pub margin_top: String,
     /// The bottom margin.
@@ -63,6 +65,7 @@ impl Default for PageLayout {
     fn default() -> Self {
         Self {
             width: "21cm".to_owned(),
+            height: "29.7cm".to_owned(),
             margin_top: "2cm".to_owned(),
             margin_bottom: "2cm".to_owned(),
             margin_left: "2cm".to_owned(),
@@ -312,6 +315,65 @@ impl TextDocument {
         })
     }
 
+    /// Puts `data` in the package at `path` (a picture, say), listed in
+    /// the manifest as `media_type`, in place of any part of that name.
+    pub fn set_part(
+        &mut self,
+        path: &str,
+        data: Vec<u8>,
+        media_type: &str,
+    ) -> Result<(), OdfError> {
+        self.edit_manifest(|root, prefix| {
+            remove_entry(root, path);
+            let attribute = |local: &str, value: &str| Attribute {
+                name: format!("{prefix}:{local}"),
+                namespace: Some(Arc::from(namespace::MANIFEST)),
+                value: value.to_owned(),
+            };
+            root.children.push(Node::Element(Element {
+                name: format!("{prefix}:file-entry"),
+                namespace: Some(Arc::from(namespace::MANIFEST)),
+                attributes: vec![
+                    attribute("full-path", path),
+                    attribute("media-type", media_type),
+                ],
+                children: Vec::new(),
+            }));
+        })?;
+        self.package.set(path, data);
+        Ok(())
+    }
+
+    /// Takes the part at `path` out of the package and the manifest.
+    pub fn remove_part(&mut self, path: &str) -> Result<(), OdfError> {
+        self.edit_manifest(|root, _| remove_entry(root, path))?;
+        self.package.remove(path);
+        Ok(())
+    }
+
+    /// Changes the manifest's root, given the prefix its namespace has
+    /// there. A package without a manifest is left as it is: there is
+    /// nothing to list in. One whose root declares no prefix for its
+    /// namespace (a default namespace only) is refused: its entries
+    /// couldn't be written as this writes them.
+    fn edit_manifest(&mut self, change: impl FnOnce(&mut Element, &str)) -> Result<(), OdfError> {
+        let Some(mut manifest) = self.package.xml(MANIFEST, &self.limits)? else {
+            return Ok(());
+        };
+        let Some(prefix) = manifest.root.attributes.iter().find_map(|attribute| {
+            let prefix = attribute.declared_prefix()?;
+            (!prefix.is_empty() && attribute.value == namespace::MANIFEST)
+                .then(|| prefix.to_owned())
+        }) else {
+            return Err(OdfError::Unwritable(
+                "the manifest has no prefix for its namespace".to_owned(),
+            ));
+        };
+        change(&mut manifest.root, &prefix);
+        self.package.set(MANIFEST, manifest.to_xml()?.into_bytes());
+        Ok(())
+    }
+
     /// The package the document is in: its pictures and other parts.
     #[must_use]
     pub fn package(&self) -> &Package {
@@ -441,6 +503,7 @@ impl TextDocument {
             };
             let fields = [
                 (&mut layout.width, fo("page-width")),
+                (&mut layout.height, fo("page-height")),
                 (&mut layout.margin_top, fo("margin-top")),
                 (&mut layout.margin_bottom, fo("margin-bottom")),
                 (&mut layout.margin_left, fo("margin-left")),
@@ -609,4 +672,13 @@ pub fn list_markers(style: &Element) -> [Option<ListKind>; 10] {
         };
     }
     markers
+}
+
+/// Takes `path`'s entries out of a manifest's root.
+fn remove_entry(root: &mut Element, path: &str) {
+    root.children.retain(|child| {
+        !matches!(child, Node::Element(entry)
+            if entry.is(namespace::MANIFEST, "file-entry")
+                && entry.attribute(namespace::MANIFEST, "full-path") == Some(path))
+    });
 }

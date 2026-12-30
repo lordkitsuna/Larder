@@ -2263,3 +2263,51 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   headers, and a browser
   test that the picture of a LibreOffice document loads at its width,
   and stays through an edit and a reload.
+
+## D-082 Pictures added in the editor (2026-12-30)
+- Context: 14.2's toolbar includes pictures. D-081 shows the pictures a
+  document has; this adds new ones.
+- Decision:
+  - "Insert picture" opens the browser's file chooser (PNG, JPEG, GIF,
+    WebP or BMP, up to 10 MiB, `MAX_PICTURE_BYTES`). The file is read
+    in WASM and checked by its bytes. Its size in pixels comes from its
+    header, read by Larder's own code (no image library in the browser
+    bundle).
+  - The model (`Editor::insert_picture`) puts it in the package as
+    `Pictures/larder-N.ext` with a manifest entry, and puts a frame in
+    the text at the caret:
+    - anchored as a character, so it flows with the text and takes one
+      place, like any object;
+    - named `ImageN`, and titled with the file name without its
+      extension (shown as the picture's alt text);
+    - drawn at its pixel size at 96 to the inch, scaled down in
+      proportion to fit the text area's width and height, in
+      centimetres as LibreOffice writes them. A JPEG whose Exif
+      orientation turns it a quarter (phone photos) has its sides
+      swapped, as browsers show it.
+  - A document is never saved larger than 32 MiB
+    (`MAX_DOCUMENT_BYTES`), the most Larder shows (D-076): a picture that
+    would take it past that is refused, and so is a save that would.
+  - Pictures are stored in the zip as they are, not deflated again
+    (PNG, JPEG, GIF, WebP), as LibreOffice stores them: each autosave
+    then costs a copy, not a compression.
+  - A manifest that names its namespace only as the default can't take
+    a new entry as Larder writes them, so the picture is refused.
+  - Until it is saved, the page shows it from a `blob:` URL of the
+    chosen file (`Editor::show_local_picture`), given back when the
+    editor closes. After a reload it comes from the server, as in D-081.
+  - Undo takes the frame back; the part stays in the model, so redo
+    brings it back. Saving leaves out the parts this editor added that
+    nothing shows any more, with their manifest entries. Parts no undo
+    or redo step can bring back are dropped from memory when the next
+    picture goes in. Parts the document came with are never removed.
+- Consequences: a picture is one undo step and one place in the text.
+  Pictures can't yet be resized, moved or wrapped around: they sit in
+  the line. Pasting or dropping a picture comes with formatted paste.
+  New frame names are unique among the body's paragraphs only, as table
+  names are (D-080): not in headers, footers, text boxes or notes.
+- Checked: model tests (package, manifest, frame, fitting to the page,
+  undo and redo, refusals), header tests for every format, LibreOffice
+  (a saved document draws the picture inline), and a browser test that
+  inserts one through the toolbar, sees it at once, and sees it from
+  the server after a reload.
