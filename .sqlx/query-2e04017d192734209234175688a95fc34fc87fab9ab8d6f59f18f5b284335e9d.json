@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM search_queue q\n             WHERE NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.id = q.file_version_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "2e04017d192734209234175688a95fc34fc87fab9ab8d6f59f18f5b284335e9d"
+}

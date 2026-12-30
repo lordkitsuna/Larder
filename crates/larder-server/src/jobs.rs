@@ -33,6 +33,38 @@ pub fn spawn(database: Database, store: Arc<ChunkStore>, thumbnails: Thumbnails)
     });
 }
 
+/// Time between looks at the search queue when it was empty.
+const INDEX_IDLE: Duration = Duration::from_secs(2);
+
+/// Time before trying the search queue again after the database failed.
+const INDEX_RETRY: Duration = Duration::from_secs(60);
+
+/// Starts the search indexer on the current runtime (D-091): it indexes
+/// queued file versions a batch at a time, and looks at the queue again
+/// every [`INDEX_IDLE`] once it is empty.
+pub fn spawn_indexer(database: Database, store: Arc<ChunkStore>) {
+    tokio::spawn(async move {
+        loop {
+            match larder_service::index_queued(&database, &store).await {
+                Ok(report) if report.taken == 0 => tokio::time::sleep(INDEX_IDLE).await,
+                Ok(report) => {
+                    if report.failed > 0 {
+                        tracing::info!(
+                            "search index: {} indexed, {} left out",
+                            report.indexed,
+                            report.failed
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::error!("search indexing failed: {error}");
+                    tokio::time::sleep(INDEX_RETRY).await;
+                }
+            }
+        }
+    });
+}
+
 /// One run of every job; each logs its own outcome, so one failing does not
 /// keep the others from running.
 async fn run(database: &Database, store: &Arc<ChunkStore>, thumbnails: &Thumbnails) {
@@ -41,13 +73,14 @@ async fn run(database: &Database, store: &Arc<ChunkStore>, thumbnails: &Thumbnai
         Ok(report) => tracing::info!(
             "maintenance in {:?}: {} trash rows and {} history rows pruned \
              in {} libraries; {} deleted libraries purged; {} file versions, \
-             {} chunks and {} orphan chunk files deleted",
+             {} indexed texts, {} chunks and {} orphan chunk files deleted",
             started.elapsed(),
             report.pruned.trash_rows,
             report.pruned.history_rows,
             report.libraries,
             report.purged_libraries,
             report.versions,
+            report.content_texts,
             report.chunks,
             report.orphan_files
         ),

@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-090.
+Decisions: docs/DECISIONS.md D-001 to D-091.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -88,5 +88,6 @@ downloads as Markdown, web pages (D-084) and Word files (D-085), and
 documents in encrypted libraries (D-086) are done: 14.2 is complete.
 14.3, plain text and Markdown editing (D-087), is done. 14.4 is done:
 Word files show and open in the editor (D-088), spreadsheets show as
-tables (D-089) and presentations as slides (D-090). Next, Phase 15
-(full-text search).
+tables (D-089) and presentations as slides (D-090). Phase 15 is under
+way: text files are searchable by their contents (D-091); next, Office
+and OpenDocument text (15.2).

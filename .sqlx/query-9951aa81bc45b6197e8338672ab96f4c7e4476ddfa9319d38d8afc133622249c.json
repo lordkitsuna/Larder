@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO content_text (content_hash, body, language, document)\n                     SELECT $1, $2, s.language, to_tsvector(s.language, $2) FROM search_settings s\n                     ON CONFLICT (content_hash) DO UPDATE\n                     SET body = excluded.body, language = excluded.language,\n                         document = excluded.document, indexed_at = clock_timestamp()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9951aa81bc45b6197e8338672ab96f4c7e4476ddfa9319d38d8afc133622249c"
+}

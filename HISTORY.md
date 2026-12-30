@@ -1035,3 +1035,10 @@ columns with a note.
 Presentations (`.odp`, `.otp`, `.pptx`) now show as slides of their own
 shape, with their text, bullets, pictures and tables where the file puts
 them (D-090). That completes 14.4, Office previews and import.
+
+## 15.1 Content search (2026-12-30)
+The search page now finds files by the words inside them, below the name
+matches, with the words marked in a snippet (D-091). Text, Markdown,
+CSV, JSON, code and web pages are indexed in the background within
+seconds of being written; existing files are indexed after the upgrade.
+Encrypted libraries are never indexed.

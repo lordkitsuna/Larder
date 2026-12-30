@@ -198,6 +198,34 @@ async fn download_in(
     })
 }
 
+/// The first `limit` bytes of the file version `version`, `size` bytes
+/// long, for indexing (D-091).
+pub(crate) async fn read_version(
+    database: &Database,
+    store: Arc<ChunkStore>,
+    version: i64,
+    size: u64,
+    limit: u64,
+) -> Result<Vec<u8>, FilesError> {
+    use futures::StreamExt;
+
+    let file = FileDownload {
+        name: String::new(),
+        size,
+        content_hash: [0; 32],
+        changed_at: 0,
+        version,
+        chunks: database.version_chunks(version).await?,
+    };
+    let end = size.min(limit);
+    let mut stream = std::pin::pin!(file.stream(store, 0..end));
+    let mut bytes = Vec::with_capacity(usize::try_from(end).unwrap_or_default());
+    while let Some(piece) = stream.next().await {
+        bytes.extend(piece.map_err(|error| FilesError::Storage(error.to_string()))?);
+    }
+    Ok(bytes)
+}
+
 impl FileDownload {
     /// Where each chunk starts, in order.
     pub fn chunk_offsets(&self) -> Vec<i64> {

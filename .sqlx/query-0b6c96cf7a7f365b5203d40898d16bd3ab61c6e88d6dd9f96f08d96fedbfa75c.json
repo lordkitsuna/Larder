@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.id AS \"scope_id!\", l.id AS \"library_id!\", l.root_node_id AS \"top!\",\n                      l.name AS \"scope_name!\", true AS \"whole!\"\n               FROM libraries l\n               WHERE l.deleted_at IS NULL AND NOT l.encrypted\n                 AND (l.owner_id = $1\n                      OR EXISTS (SELECT 1 FROM library_shares s\n                                 WHERE s.library_id = l.id AND s.user_id = $1)\n                      OR EXISTS (SELECT 1 FROM group_library_shares g\n                                 JOIN group_members m ON m.group_id = g.group_id AND m.user_id = $1\n                                 WHERE g.library_id = l.id)\n                      OR EXISTS (SELECT 1 FROM library_public_shares a WHERE a.library_id = l.id))\n               UNION ALL\n               SELECT s.id, s.library_id, s.node_id, f.name, false\n               FROM folder_shares s\n               JOIN libraries l ON l.id = s.library_id AND l.deleted_at IS NULL AND NOT l.encrypted\n               JOIN entries f ON f.library_id = s.library_id AND f.node_id = s.node_id\n               WHERE s.user_id = $1\n                  OR s.group_id IN (SELECT m.group_id FROM group_members m WHERE m.user_id = $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "library_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "top!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "scope_name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "whole!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0b6c96cf7a7f365b5203d40898d16bd3ab61c6e88d6dd9f96f08d96fedbfa75c"
+}

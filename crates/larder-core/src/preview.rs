@@ -169,6 +169,30 @@ pub fn preview_kind(name: &str) -> PreviewKind {
     PreviewKind::None
 }
 
+/// How the text of a file is read for content search (D-091).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexedText {
+    /// Text, Markdown, CSV, JSON and source code: read as it is.
+    Plain,
+    /// HTML, XML and SVG: read without their tags.
+    Markup,
+}
+
+/// Text formats read without their tags.
+const MARKUP: &[&str] = &["html", "htm", "xml", "svg", "vue"];
+
+/// How the text of a file called `name` is indexed, if it is (D-091):
+/// the formats shown as text and Markdown.
+#[must_use]
+pub fn indexed_text(name: &str) -> Option<IndexedText> {
+    let extension = extension(name);
+    if MARKUP.contains(&extension.as_str()) {
+        return Some(IndexedText::Markup);
+    }
+    (TEXT.contains(&extension.as_str()) || preview_kind(name) == PreviewKind::Markdown)
+        .then_some(IndexedText::Plain)
+}
+
 /// The `Content-Type` the `view` endpoint serves a file called `name` with,
 /// or `None` if it serves it only as a download.
 pub fn inline_type(name: &str) -> Option<&'static str> {
@@ -183,6 +207,19 @@ pub fn inline_type(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_formats_are_indexed() {
+        assert_eq!(indexed_text("Notes.TXT"), Some(IndexedText::Plain));
+        assert_eq!(indexed_text("read.md"), Some(IndexedText::Plain));
+        assert_eq!(indexed_text("data.csv"), Some(IndexedText::Plain));
+        assert_eq!(indexed_text("main.rs"), Some(IndexedText::Plain));
+        assert_eq!(indexed_text("Makefile"), Some(IndexedText::Plain));
+        assert_eq!(indexed_text("page.html"), Some(IndexedText::Markup));
+        assert_eq!(indexed_text("Logo.svg"), Some(IndexedText::Markup));
+        assert_eq!(indexed_text("photo.jpg"), None);
+        assert_eq!(indexed_text("report.odt"), None);
+    }
 
     #[test]
     fn kinds_and_types() {

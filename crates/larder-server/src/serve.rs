@@ -70,6 +70,10 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         std::sync::Arc::clone(services.chunks.store()),
         services.thumbnails.clone(),
     );
+    crate::jobs::spawn_indexer(
+        services.database.clone(),
+        std::sync::Arc::clone(services.chunks.store()),
+    );
 
     let listener = TcpListener::bind(config.listen)
         .await

@@ -2731,3 +2731,40 @@ tr.selected .star,
   text-align: center;
   color: var(--text-muted);
 }
+
+/* Content search results (D-091). */
+.search-heading {
+  margin: 20px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.content-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.content-result {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.content-result-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.content-snippet {
+  margin: 4px 0 0 30px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.content-snippet mark {
+  background: #fde7c4;
+  color: inherit;
+  font-weight: 600;
+}

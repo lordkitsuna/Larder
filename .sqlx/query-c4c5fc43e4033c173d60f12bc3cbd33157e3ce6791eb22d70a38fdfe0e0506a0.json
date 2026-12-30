@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT language::text AS \"language!\",\n                      querytree(websearch_to_tsquery(language, $1)) AS \"tree!\"\n               FROM search_settings",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "language!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "tree!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "c4c5fc43e4033c173d60f12bc3cbd33157e3ce6791eb22d70a38fdfe0e0506a0"
+}

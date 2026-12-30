@@ -1,4 +1,5 @@
-//! Searching names across every library the user can open (D-058).
+//! Searching names (D-058) and contents (D-091) across every library the
+//! user can open.
 
 use leptos::prelude::*;
 use leptos_meta::Title;
@@ -30,6 +31,27 @@ pub struct SearchResult {
     pub changed_at: i64,
 }
 
+/// A piece of a content match's snippet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnippetPiece {
+    pub text: String,
+    /// One of the words searched for.
+    pub matched: bool,
+}
+
+/// A file whose contents matched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentResult {
+    pub scope_id: String,
+    pub scope_name: String,
+    pub path: String,
+    pub name: String,
+    pub size: i64,
+    pub changed_at: i64,
+    /// Where the words are.
+    pub snippet: Vec<SnippetPiece>,
+}
+
 /// What a search found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchResults {
@@ -41,9 +63,14 @@ pub struct SearchResults {
     /// There may be more than these.
     pub limited: bool,
     pub results: Vec<SearchResult>,
+    /// Files whose contents match, the newest first.
+    pub contents: Vec<ContentResult>,
+    /// There may be more content matches than these.
+    pub more_contents: bool,
 }
 
-/// Entries whose names contain `term`, wherever the user can open them.
+/// Entries whose names contain `term`, and files whose contents match
+/// it, wherever the user can open them.
 #[server(endpoint = "search")]
 pub async fn search_names(term: String) -> Result<SearchResults, ServerFnError> {
     use crate::files_api::server;
@@ -52,7 +79,29 @@ pub async fn search_names(term: String) -> Result<SearchResults, ServerFnError> 
     let hits = larder_service::search(&services.database, &user, &term)
         .await
         .map_err(server::files_error)?;
+    let content_hits = larder_service::search_contents(&services.database, &user, &term)
+        .await
+        .map_err(server::files_error)?;
     Ok(SearchResults {
+        more_contents: content_hits.len() >= larder_service::CONTENT_SEARCH_LIMIT,
+        contents: content_hits
+            .into_iter()
+            .map(|hit| ContentResult {
+                scope_id: hit.scope.to_string(),
+                scope_name: hit.scope_name,
+                name: hit.path.last().cloned().unwrap_or_default(),
+                path: format!("/{}", hit.path.join("/")),
+                size: hit.size,
+                changed_at: hit.changed_at,
+                snippet: larder_service::snippet_parts(&hit.snippet)
+                    .into_iter()
+                    .map(|part| SnippetPiece {
+                        text: part.text,
+                        matched: part.matched,
+                    })
+                    .collect(),
+            })
+            .collect(),
         now: server::now(),
         too_short: term.chars().count() < larder_service::MIN_SEARCH_LENGTH,
         limited: hits.len() >= larder_service::SEARCH_LIMIT,
@@ -101,49 +150,105 @@ fn ResultList(results: SearchResults) -> impl IntoView {
         too_short,
         limited,
         results,
+        contents,
+        more_contents,
     } = results;
     if too_short {
         return view! {
-            <p class="muted search-note">"Type at least two characters of a name to search for."</p>
+            <p class="muted search-note">"Type at least two characters to search for."</p>
         }
         .into_any();
     }
-    if results.is_empty() {
+    if results.is_empty() && contents.is_empty() {
         return view! {
             <div class="empty-state">
-                <p>"No names contain “" {term} "”."</p>
-                <p class="muted">"Encrypted libraries aren't searched: their names are sealed."</p>
+                <p>"Nothing found for “" {term} "”."</p>
+                <p class="muted">"Encrypted libraries aren't searched: their names and contents are sealed."</p>
             </div>
         }
         .into_any();
     }
     let count = results.len();
+    let names = (count > 0).then(|| {
+        view! {
+            <h2 class="search-heading">"Names"</h2>
+            <p class="muted search-note">
+                {if limited {
+                    format!("The first {count} names containing “{term}”.")
+                } else if count == 1 {
+                    format!("1 name contains “{term}”.")
+                } else {
+                    format!("{count} names contain “{term}”.")
+                }}
+            </p>
+            <table class="item-table search-table">
+                <thead>
+                    <tr>
+                        <th class="icon-cell"></th>
+                        <th>"Name"</th>
+                        <th>"Where"</th>
+                        <th class="size-cell">"Size"</th>
+                        <th class="time-cell">"Modified"</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {results.into_iter().map(|result| view! { <ResultRow result now/> }).collect_view()}
+                </tbody>
+            </table>
+        }
+    });
+    let found = contents.len();
+    let matches = (found > 0).then(|| {
+        view! {
+            <h2 class="search-heading">"Contents"</h2>
+            <p class="muted search-note">
+                {if more_contents {
+                    format!("The {found} newest files whose contents match.")
+                } else if found == 1 {
+                    "1 file's contents match.".to_owned()
+                } else {
+                    format!("{found} files' contents match.")
+                }}
+            </p>
+            <ul class="content-results">
+                {contents.into_iter().map(|result| view! { <ContentRow result now/> }).collect_view()}
+            </ul>
+        }
+    });
+    view! { {names} {matches} }.into_any()
+}
+
+/// One file whose contents matched: its name, its place and where the
+/// words are.
+#[component]
+fn ContentRow(result: ContentResult, now: i64) -> impl IntoView {
+    let folder = match result.path.rsplit_once('/') {
+        Some(("", _)) | None => "/".to_owned(),
+        Some((folder, _)) => folder.to_owned(),
+    };
+    let place = if folder == "/" {
+        result.scope_name.clone()
+    } else {
+        format!("{}{folder}", result.scope_name)
+    };
     view! {
-        <p class="muted search-note">
-            {if limited {
-                format!("The first {count} names containing “{term}”.")
-            } else if count == 1 {
-                format!("1 name contains “{term}”.")
-            } else {
-                format!("{count} names contain “{term}”.")
-            }}
-        </p>
-        <table class="item-table search-table">
-            <thead>
-                <tr>
-                    <th class="icon-cell"></th>
-                    <th>"Name"</th>
-                    <th>"Where"</th>
-                    <th class="size-cell">"Size"</th>
-                    <th class="time-cell">"Modified"</th>
-                </tr>
-            </thead>
-            <tbody>
-                {results.into_iter().map(|result| view! { <ResultRow result now/> }).collect_view()}
-            </tbody>
-        </table>
+        <li class="content-result">
+            <div class="content-result-head">
+                <FileIcon name=result.name.clone()/>
+                <a class="item-name" href=file_href(&result.scope_id, &result.path)>{result.name.clone()}</a>
+                <a class="search-place" href=folder_href(&result.scope_id, &folder)>{place}</a>
+                <span class="muted">{format_size(result.size)}</span>
+                <span class="muted" title=utc_date_time(result.changed_at)>{relative_time(now, result.changed_at)}</span>
+            </div>
+            <p class="content-snippet">
+                {result.snippet.into_iter().map(|piece| if piece.matched {
+                    view! { <mark>{piece.text}</mark> }.into_any()
+                } else {
+                    piece.text.into_any()
+                }).collect_view()}
+            </p>
+        </li>
     }
-    .into_any()
 }
 
 /// One entry found: its name opens it, its place opens the folder it is in.

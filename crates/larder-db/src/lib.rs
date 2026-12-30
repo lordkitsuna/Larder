@@ -3,6 +3,7 @@
 
 mod admin;
 mod commit_queue;
+mod content_search;
 mod database;
 mod database_url;
 mod favorites;
@@ -28,6 +29,13 @@ mod users;
 pub use admin::AdminLibraryRecord;
 pub use admin::AdminUserRecord;
 pub use admin::StorageStats;
+pub use content_search::ContentHit;
+pub use content_search::ContentText;
+pub use content_search::IndexOutcome;
+pub use content_search::MATCH_END;
+pub use content_search::MATCH_START;
+pub use content_search::QueueTicket;
+pub use content_search::QueuedVersion;
 pub use database::Database;
 pub use database::DatabaseError;
 pub use database::MIGRATOR;

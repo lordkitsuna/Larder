@@ -514,7 +514,7 @@ beside it.
   owner, 2026-12-29); `.odp` and `.pptx` files are previewed only.
 - Comments and suggestions in documents.
 
-## Phase 15: Full-text search (queued)
+## Phase 15: Full-text search (under way)
 Requested by the owner (2026-12-29). The search page (D-058) finds names;
 this step adds the words inside files.
 
@@ -539,7 +539,7 @@ Facts this rests on:
 - The server cannot read encrypted libraries, so their contents are never
   indexed. The search page says so.
 
-### 15.1 Index and plain text
+### 15.1 Index and plain text (done, D-091)
 - A table of extracted text per content hash, with a `tsvector` column
   and a GIN index. Only current files are covered: old versions and the
   trash are not searched.

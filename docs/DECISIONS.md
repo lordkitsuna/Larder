@@ -2807,3 +2807,119 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   - lengths, group transforms with child offsets, moves, white space,
     symbol fonts and bounded numbers (unit tests);
   - a browser test of both files, their slides and pictures.
+
+## D-091 Content search: index and plain text (2026-12-30)
+- Context: Phase 15 adds the words inside files to search (the owner,
+  2026-12-29): one language per server, set by an administrator, the
+  first 1 MiB of text per file, PostgreSQL's own full-text search. 15.1
+  covers the index and plain text.
+- Decision:
+  - **Storage** (migration 0022): `content_text` holds the text indexed
+    for each content hash, so copies are indexed once: the text (at
+    most 1 MiB, kept for snippets and for reindexing in another
+    language), its language, its `tsvector` (GIN index) and when it was
+    indexed (an index, for newest-first reading). `search_settings` holds
+    the language, `simple` ("any language") until 15.4 adds the
+    setting. Only current files are covered: old versions and the trash
+    aren't searched.
+  - **Queue**: `search_queue` lists file versions to index, each with a
+    number from a sequence. Statement triggers on `entries` (insert and
+    update, with transition tables) add the versions a statement wrote
+    in libraries that aren't encrypted, once per statement over all its
+    rows (D-015); a version already queued gets a new number. The
+    indexer takes off only the rows it read with the numbers it read, so
+    a rename or restore while a batch runs is not lost. No foreign key
+    (its check runs per row): maintenance deletes rows whose version is
+    gone. The migration queues every live file, so files there before
+    it are indexed after it.
+  - **Indexer**: a task of `larder serve` takes the 32 versions queued
+    last, newest first, so new files are searchable within seconds of
+    their commit even while older ones wait, and looks at the queue
+    every 2 seconds once it is empty. Versions already indexed, no
+    longer a live file, in an encrypted or deleted library, or with no
+    name of a text format among their copies are taken off the queue
+    unread. The rest are read (the first 1 MiB, 4 MiB for markup), their
+    text extracted on a blocking thread, and indexed with the queue rows
+    taken off in one transaction, a savepoint per file, oldest first so
+    the newest is indexed last. A text with more words than one
+    `tsvector` holds (1 MB) is halved, up to four times. A file that
+    can't be read, still has too many words, or that the database
+    refuses is logged and not tried again; the rest of the batch goes
+    on.
+  - **Formats**: the formats shown as text, and Markdown
+    (`larder_core::indexed_text`): text, CSV, JSON, code read as they
+    are; HTML, XML, SVG and Vue without their tags, comments, scripts
+    and styles, with CDATA kept as text, inline tags (`<b>`, `<span>`…)
+    not splitting words, and the common character references read
+    (other named ones stay as written). One pass:
+    a hostile file costs no more than its length. Invalid UTF-8 is
+    replaced, and control characters but tabs and line ends are left
+    out. Equal bytes are one content: a file of another type with the
+    same bytes as a text file is found too.
+  - **Removal**: hourly maintenance deletes texts no live file of a
+    library that isn't encrypted or deleted has, holding off new queue
+    rows meanwhile; a batch keeps queued any version it skipped as
+    indexed whose text maintenance deleted, so a file restored while
+    maintenance runs is indexed again. Search only finds live files, so
+    a deleted file stops matching at once. Larder can't undelete a
+    library; if that is added, it must queue the library's files again.
+  - **Search**: the search page shows content matches below name
+    matches, at most 50, newest contents first, each with a snippet
+    (`ts_headline` over the first 20,000 characters, the words marked
+    with control characters indexed text never holds, shown as
+    `<mark>`; a match further in shows the text's start, unmarked).
+    Queries use web search syntax (`websearch_to_tsquery`): words,
+    "phrases", `or`, `-word`. A query with no word to look up (only
+    `-word`s) finds nothing, as does one over 1,000 characters: either
+    would read every text. Access is name search's (D-058, D-067):
+    libraries opened whole, and below folders shared with the user.
+    The scopes are found first and passed to the content query as
+    values, with the language, in one repeatable-read transaction so a
+    share taken back between the two isn't used; the query is planned
+    for its own
+    values (`plan_cache_mode = force_custom_plan`, for that transaction
+    only): how common the words are and how many files the user's
+    libraries hold decide whether the newest contents, the word index
+    or the user's files are read first. The word statistics keep 1,000
+    entries (`SET STATISTICS 1000`), so a rare word is known as rare.
+  - Encrypted libraries are never indexed: the server can't read them.
+    The empty result says so.
+- Benchmark (`bench_content_search` in larder-service, ignored; release
+  build, dev PostgreSQL in its container on the shared SATA SSD array):
+
+  | What | Result |
+  |---|---|
+  | indexing 1,000 files of 4 KiB through the queue | 1.3 s, 790 files/s |
+  | rare word, owner of 100,000 indexed files | 21 ms |
+  | common word (in about 90 % of files) | 6 ms |
+  | two words | 17 ms |
+  | phrase of common words | 7 ms |
+  | a word in no file | 2 ms |
+  | common word, a user who can open no library | 0.5 ms |
+  | common word, a user with 200 of the oldest files | 12 ms |
+  | rare word, the same user | 12 ms |
+  | snippets of 50 texts of 1 MiB, the word 15,000 characters in | 50 ms |
+  | copying a folder of 20,000 files, queued | 414 ms |
+  | the same copy without the queue's trigger | 348 ms |
+
+  Every query is under the 100 ms target. Snippets over the first
+  50,000 characters took 138 ms for the 50 large texts, so the window
+  is 20,000. Before the scopes were passed
+  as values, the last case took 658 ms; before the statistics target, a
+  word in no file took 186 ms; before indexing a batch in one
+  transaction, indexing ran at 57 files/s.
+- Consequences: text files are searchable by their words seconds after
+  they are written. Office files follow in 15.2, PDFs in 15.3, the
+  language setting and the index's administration in 15.4. Results are
+  newest first, not ranked by relevance: ranking would read every
+  match.
+- Checked: database tests for finding contents through whole libraries
+  and folder shares and never another user's, tags and scripts left
+  out, the query syntax, snippets, copies indexed once, new versions,
+  removal after deletion and by maintenance, texts too long for the
+  index shortened, renames not read again, folder shares through
+  groups, libraries shared with everyone, deleted libraries, encrypted
+  libraries never queued, a rename and a deleted text while a batch
+  runs, any copy's text name enough, queries with no word; unit tests for markup,
+  hostile markup, clean bodies, snippets and the text formats; a
+  browser test of a content search, its marks and the link to the file.

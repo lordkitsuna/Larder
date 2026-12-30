@@ -1,0 +1,810 @@
+//! Content search against a real database and a temporary chunk store.
+//! Run with `--features db-tests` and `DATABASE_URL` (AGENTS.md).
+#![cfg(feature = "db-tests")]
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use larder_core::EntryPath;
+use larder_core::LibraryId;
+use larder_core::Permission;
+use larder_core::Role;
+use larder_db::Database;
+use larder_db::MATCH_END;
+use larder_db::MATCH_START;
+use larder_db::UserRecord;
+use larder_service::ChunkWriter;
+use larder_service::FolderRecipient;
+use larder_store::ChunkStore;
+use larder_store::StoreOptions;
+use sqlx::PgPool;
+
+/// A chunk store in a fresh temp folder, removed on drop.
+struct TempStore {
+    root: PathBuf,
+    writer: ChunkWriter,
+}
+
+impl TempStore {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "larder-content-search-{}-{tag}",
+            std::process::id()
+        ));
+        let store = ChunkStore::open(&root, StoreOptions::default()).expect("the temp store opens");
+        Self {
+            root,
+            writer: ChunkWriter::start(store),
+        }
+    }
+}
+
+impl Drop for TempStore {
+    fn drop(&mut self) {
+        // A folder left behind only takes room in the temp folder.
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn user(database: &Database, name: &str) -> UserRecord {
+    let username = name.parse().expect("test usernames are valid");
+    larder_service::create_user(database, &username, "", "long enough", Role::Member)
+        .await
+        .expect("creating a test user works");
+    larder_service::log_in(database, name, "long enough")
+        .await
+        .expect("the test user can log in")
+        .into_session()
+        .expect("no second step")
+        .1
+}
+
+fn path(text: &str) -> EntryPath {
+    text.parse().expect("test paths are valid")
+}
+
+/// Writes `text` to the file at `at`.
+async fn write(
+    database: &Database,
+    store: &TempStore,
+    who: &UserRecord,
+    id: LibraryId,
+    at: &str,
+    text: &[u8],
+) {
+    let body = futures::stream::iter([Ok::<_, String>(text.to_vec())]);
+    larder_service::upload_stream(database, &store.writer, who, id, &path(at), body)
+        .await
+        .expect("the upload works");
+}
+
+/// Indexes everything queued.
+async fn index_all(database: &Database, store: &TempStore) {
+    loop {
+        let report = larder_service::index_queued(database, store.writer.store())
+            .await
+            .expect("indexing works");
+        if report.taken == 0 {
+            break;
+        }
+    }
+}
+
+/// (scope name, path, through a folder share) of each hit, newest first.
+async fn found(database: &Database, who: &UserRecord, term: &str) -> Vec<(String, String, bool)> {
+    larder_service::search_contents(database, who, term)
+        .await
+        .expect("searching works")
+        .into_iter()
+        .map(|hit| {
+            (
+                hit.scope_name,
+                format!("/{}", hit.path.join("/")),
+                hit.folder_share,
+            )
+        })
+        .collect()
+}
+
+fn hits(list: &[(&str, &str, bool)]) -> Vec<(String, String, bool)> {
+    list.iter()
+        .map(|(scope, path, share)| ((*scope).to_owned(), (*path).to_owned(), *share))
+        .collect()
+}
+
+/// Rows of indexed text.
+async fn texts(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM content_text")
+        .fetch_one(pool)
+        .await
+        .expect("counting works")
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn contents_are_found_where_their_users_can_open_them(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("scopes");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Reports"))
+        .await
+        .expect("the folder can be created");
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/notes.txt",
+        b"The quarterly budget, on paper.",
+    )
+    .await;
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/page.html",
+        b"<p>A budget meeting</p><script>hiddenword()</script>",
+    )
+    .await;
+    // Not a text format: not indexed, whatever it holds.
+    write(&database, &store, &alice, id, "/photo.jpg", b"budget").await;
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/Reports/plan.md",
+        b"# Plan\n\nBudget plan for next year.",
+    )
+    .await;
+    index_all(&database, &store).await;
+
+    // The newest first; tags and scripts aren't text.
+    assert_eq!(
+        found(&database, &alice, "budget").await,
+        hits(&[
+            ("Work", "/Reports/plan.md", false),
+            ("Work", "/page.html", false),
+            ("Work", "/notes.txt", false),
+        ])
+    );
+    assert!(found(&database, &alice, "hiddenword").await.is_empty());
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/july.html",
+        b"<p>No <b>zeppelin</b> this time.</p>",
+    )
+    .await;
+    index_all(&database, &store).await;
+    assert_eq!(
+        found(&database, &alice, "zeppelin").await,
+        hits(&[("Work", "/july.html", false)])
+    );
+    // Web search syntax: phrases, `-word`, `or`.
+    assert_eq!(
+        found(&database, &alice, "\"quarterly budget\"").await,
+        hits(&[("Work", "/notes.txt", false)])
+    );
+    assert_eq!(
+        found(&database, &alice, "budget -paper -meeting").await,
+        hits(&[("Work", "/Reports/plan.md", false)])
+    );
+    assert_eq!(found(&database, &alice, "meeting or year").await.len(), 2);
+    // Too short, or no words at all: nothing.
+    assert!(found(&database, &alice, "b").await.is_empty());
+    assert!(found(&database, &alice, "!! ::").await.is_empty());
+
+    // The snippet marks the words.
+    let snippet = larder_service::search_contents(&database, &alice, "quarterly")
+        .await
+        .expect("searching works")
+        .remove(0)
+        .snippet;
+    assert!(
+        snippet.contains(&format!("{MATCH_START}quarterly{MATCH_END}")),
+        "{snippet:?}"
+    );
+
+    // Bob finds nothing, then what a folder share shows him.
+    assert!(found(&database, &bob, "budget").await.is_empty());
+    larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Reports"),
+        FolderRecipient::User("bob".to_owned()),
+        Permission::Read,
+    )
+    .await
+    .expect("sharing works");
+    assert_eq!(
+        found(&database, &bob, "budget").await,
+        hits(&[("Reports", "/plan.md", true)])
+    );
+    // Shared whole too, the library is the way in.
+    larder_service::share_library(&database, &alice, id, "bob", Permission::Read)
+        .await
+        .expect("sharing works");
+    assert_eq!(found(&database, &bob, "budget").await.len(), 3);
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn copies_are_indexed_once_and_removed_with_the_last(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("copies");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    write(&database, &store, &alice, id, "/a.txt", b"shared words").await;
+    larder_service::copy_path(&database, &alice, id, &path("/a.txt"), &path("/"))
+        .await
+        .expect("copying works");
+    write(&database, &store, &alice, id, "/b.txt", b"shared words").await;
+    index_all(&database, &store).await;
+    assert_eq!(texts(&pool).await, 1, "one text for one content");
+    assert_eq!(found(&database, &alice, "shared").await.len(), 3);
+
+    // A new version: the old words go, the new come.
+    write(&database, &store, &alice, id, "/b.txt", b"other words").await;
+    index_all(&database, &store).await;
+    assert_eq!(found(&database, &alice, "shared").await.len(), 2);
+    assert_eq!(found(&database, &alice, "other").await.len(), 1);
+
+    // Deleted files aren't found at once; their text goes with the
+    // hourly maintenance once no live file has it.
+    for file in ["/a.txt", "/a (1).txt"] {
+        larder_service::delete_path(&database, &alice, id, &path(file))
+            .await
+            .expect("deleting works");
+    }
+    assert!(found(&database, &alice, "shared").await.is_empty());
+    let report = larder_service::run_maintenance(&database, store.writer.store(), Duration::ZERO)
+        .await
+        .expect("maintenance works");
+    assert_eq!(report.content_texts, 1, "{report:?}");
+    assert_eq!(texts(&pool).await, 1, "the live file's text stays");
+    assert_eq!(found(&database, &alice, "other").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn texts_with_too_many_words_are_shortened(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("long");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    // 1 MiB of distinct words: more than one index entry holds.
+    let mut text = String::from("firstword ");
+    let mut index = 0_u64;
+    while text.len() < larder_service::MAX_INDEXED_TEXT {
+        text.push_str(&format!("{} ", blake3::hash(&index.to_le_bytes()).to_hex()));
+        index += 1;
+    }
+    write(&database, &store, &alice, id, "/long.txt", text.as_bytes()).await;
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/short.txt",
+        b"firstword too",
+    )
+    .await;
+    let report = larder_service::index_queued(&database, store.writer.store())
+        .await
+        .expect("indexing works");
+    assert_eq!((report.indexed, report.failed), (2, 0), "{report:?}");
+    // Its first half is indexed; the other file in the batch too.
+    assert_eq!(found(&database, &alice, "firstword").await.len(), 2);
+    let kept: i64 = sqlx::query_scalar("SELECT max(length(body))::bigint FROM content_text")
+        .fetch_one(&pool)
+        .await
+        .expect("the length is read");
+    assert!(kept < 600_000, "{kept}");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn the_queue_takes_what_changes_once(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("queue");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    write(&database, &store, &alice, id, "/a.txt", b"words").await;
+    // Not a text format. (Bytes equal to a text file's would be found:
+    // their text is the same.)
+    write(&database, &store, &alice, id, "/b.bin", b"words too").await;
+    index_all(&database, &store).await;
+    let queued = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM search_queue")
+            .fetch_one(&pool)
+            .await
+            .expect("counting works")
+    };
+    assert_eq!(queued().await, 0, "all taken");
+    // A rename queues the version again; it is known, so not read again.
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/a.txt"),
+        &"c.txt".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    assert_eq!(queued().await, 1);
+    let report = larder_service::index_queued(&database, store.writer.store())
+        .await
+        .expect("indexing works");
+    assert_eq!((report.taken, report.indexed), (1, 0), "{report:?}");
+    assert_eq!(
+        found(&database, &alice, "words").await,
+        hits(&[("Work", "/c.txt", false)])
+    );
+}
+
+/// The median of `runs` timings of `query` for `who`, in milliseconds,
+/// and how many files it found.
+async fn timed(database: &Database, who: &UserRecord, query: &str, runs: usize) -> (f64, usize) {
+    let mut times = Vec::with_capacity(runs);
+    let mut count = 0;
+    for _ in 0..runs {
+        let started = std::time::Instant::now();
+        count = larder_service::search_contents(database, who, query)
+            .await
+            .expect("searching works")
+            .len();
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    (times[runs / 2], count)
+}
+
+/// Benchmark (D-091): indexing real files through the indexer, then
+/// queries over 100,000 indexed files. Ignored: it takes minutes. Run
+/// with `--release -- --ignored --nocapture`.
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+#[ignore = "a benchmark"]
+async fn bench_content_search(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("bench");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+
+    // Indexing: 1,000 files of 4 KiB of words, through the queue.
+    for index in 0..1_000 {
+        let text: String = (0..700)
+            .map(|word| format!("word{} ", (index * 7 + word * 13) % 5_000))
+            .collect();
+        write(
+            &database,
+            &store,
+            &alice,
+            id,
+            &format!("/note {index}.txt"),
+            text.as_bytes(),
+        )
+        .await;
+    }
+    let started = std::time::Instant::now();
+    index_all(&database, &store).await;
+    let elapsed = started.elapsed();
+    println!(
+        "indexing 1,000 files of 4 KiB: {:.2} s, {:.0} files/s",
+        elapsed.as_secs_f64(),
+        1_000.0 / elapsed.as_secs_f64()
+    );
+
+    // 100,000 indexed files in all: rows made directly, each of 200
+    // words, rare words rarer (word n about 1 / n² as often).
+    let started = std::time::Instant::now();
+    sqlx::query(
+        "WITH lib AS (
+             SELECT l.id, l.root_node_id,
+                    (SELECT max(c.seq) FROM library_changes c WHERE c.library_id = l.id) AS seq
+             FROM libraries l WHERE l.id = $1
+         ), made AS (
+             SELECT g, sha256(convert_to('bench' || g, 'UTF8')) AS hash,
+                    (SELECT string_agg('word' || floor(5000 * power(random(), 3))::int, ' ')
+                     FROM generate_series(1, 200) WHERE g > 0) AS body
+             FROM generate_series(1, 99000) g
+         ), texts AS (
+             INSERT INTO content_text (content_hash, body, language, document)
+             SELECT hash, body, 'simple', to_tsvector('simple', body) FROM made
+         ), versions AS (
+             INSERT INTO file_versions (library_id, size, content_hash)
+             SELECT lib.id, length(body), hash FROM made, lib
+             RETURNING id, content_hash
+         )
+         INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, file_version_id, valid_from)
+         SELECT lib.id, nextval('node_ids'), lib.root_node_id,
+                'bench ' || v.id || '.txt', false, v.id, lib.seq
+         FROM versions v, lib",
+    )
+    .bind(id.get())
+    .execute(&pool)
+    .await
+    .expect("the rows are made");
+    sqlx::query("TRUNCATE search_queue")
+        .execute(&pool)
+        .await
+        .expect("the queue empties");
+    sqlx::query("ANALYZE")
+        .execute(&pool)
+        .await
+        .expect("statistics are gathered");
+    println!(
+        "made 99,000 more indexed files in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+
+    let bob = user(&database, "bob").await;
+    for (what, query) in [
+        ("a rare word", "word4990"),
+        ("a common word", "word1"),
+        ("two words", "word2 word3000"),
+        ("a phrase", "\"word0 word0\""),
+        ("a word nowhere", "nothing"),
+    ] {
+        let (median, found) = timed(&database, &alice, query, 21).await;
+        println!("{what} ({query}): {median:.1} ms median, {found} files");
+    }
+    let (median, found) = timed(&database, &bob, "word1", 21).await;
+    println!("a common word, for someone who can open none: {median:.1} ms median, {found} files");
+
+    // Someone with a library of their own, 200 files indexed first (the
+    // oldest), among the 100,000.
+    let carol = user(&database, "carol").await;
+    let own = larder_service::create_library(&database, &carol, "Own")
+        .await
+        .expect("the library can be created")
+        .id;
+    sqlx::query(
+        "WITH lib AS (
+             SELECT l.id, l.root_node_id,
+                    (SELECT max(c.seq) FROM library_changes c WHERE c.library_id = l.id) AS seq
+             FROM libraries l WHERE l.id = $1
+         ), oldest AS (
+             SELECT content_hash, body FROM content_text ORDER BY indexed_at LIMIT 200
+         ), versions AS (
+             INSERT INTO file_versions (library_id, size, content_hash)
+             SELECT lib.id, length(body), content_hash FROM oldest, lib
+             RETURNING id
+         )
+         INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, file_version_id, valid_from)
+         SELECT lib.id, nextval('node_ids'), lib.root_node_id,
+                'own ' || v.id || '.txt', false, v.id, lib.seq
+         FROM versions v, lib",
+    )
+    .bind(own.get())
+    .execute(&pool)
+    .await
+    .expect("the rows are made");
+    sqlx::query("ANALYZE")
+        .execute(&pool)
+        .await
+        .expect("statistics are gathered");
+    for (what, query) in [("a common word", "word1"), ("a rare word", "word4990")] {
+        let (median, found) = timed(&database, &carol, query, 21).await;
+        println!("{what}, for someone with 200 old files: {median:.1} ms median, {found} files");
+    }
+
+    // Snippets of large texts: 50 files of 1 MiB, the word 15,000
+    // characters in, so each snippet reads most of what it may.
+    let dave = user(&database, "dave").await;
+    let big = larder_service::create_library(&database, &dave, "Big")
+        .await
+        .expect("the library can be created")
+        .id;
+    for index in 0..50 {
+        let mut body = "filler ".repeat(15_000 / 7);
+        body.push_str("needle ");
+        body.push_str(&format!("{index} "));
+        while body.len() < (1 << 20) - 16 {
+            body.push_str("padding ");
+        }
+        write(
+            &database,
+            &store,
+            &dave,
+            big,
+            &format!("/big {index}.txt"),
+            body.as_bytes(),
+        )
+        .await;
+    }
+    index_all(&database, &store).await;
+    let (median, found) = timed(&database, &dave, "needle", 11).await;
+    println!("snippets of 50 texts of 1 MiB: {median:.1} ms median, {found} files");
+
+    // A copy of a folder of 20,000 indexed files: what the queue's
+    // trigger adds (D-015).
+    larder_service::create_folder(&database, &alice, id, &path("/Many"))
+        .await
+        .expect("the folder can be created");
+    sqlx::query(
+        "WITH lib AS (
+             SELECT l.id, (SELECT max(c.seq) FROM library_changes c WHERE c.library_id = l.id) AS seq,
+                    (SELECT e.node_id FROM entries e WHERE e.library_id = l.id AND e.name = 'Many'
+                     AND e.is_folder) AS folder
+             FROM libraries l WHERE l.id = $1
+         ), versions AS (
+             SELECT v.id, row_number() OVER (ORDER BY v.id) AS n FROM file_versions v
+             WHERE v.library_id = $1 ORDER BY v.id LIMIT 20000
+         )
+         INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, file_version_id, valid_from)
+         SELECT lib.id, nextval('node_ids'), lib.folder, 'many ' || v.n || '.txt', false, v.id, lib.seq
+         FROM versions v, lib",
+    )
+    .bind(id.get())
+    .execute(&pool)
+    .await
+    .expect("the rows are made");
+    sqlx::query("TRUNCATE search_queue")
+        .execute(&pool)
+        .await
+        .expect("the queue empties");
+    let started = std::time::Instant::now();
+    larder_service::copy_path(&database, &alice, id, &path("/Many"), &path("/"))
+        .await
+        .expect("copying works");
+    println!(
+        "copying a folder of 20,000 files: {:.0} ms, {} queued",
+        started.elapsed().as_secs_f64() * 1000.0,
+        queued(&pool).await
+    );
+    // The same copy without the queue's triggers, to compare.
+    sqlx::query("ALTER TABLE entries DISABLE TRIGGER entries_search_insert")
+        .execute(&pool)
+        .await
+        .expect("the trigger is off");
+    let started = std::time::Instant::now();
+    larder_service::copy_path(&database, &alice, id, &path("/Many"), &path("/"))
+        .await
+        .expect("copying works");
+    println!(
+        "the same copy without queueing: {:.0} ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+}
+
+/// Rows in the search queue.
+async fn queued(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM search_queue")
+        .fetch_one(pool)
+        .await
+        .expect("counting works")
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn changes_while_a_batch_runs_are_kept(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("race");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    write(&database, &store, &alice, id, "/a.bin", b"renamed words").await;
+    // A batch reads the version as `a.bin`; it is renamed to a text name
+    // before the batch ends.
+    let read = database.search_queue(32).await.expect("the queue reads");
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/a.bin"),
+        &"a.txt".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    let tickets: Vec<_> = read.iter().map(|version| version.ticket).collect();
+    database
+        .index_contents(Vec::new(), &tickets)
+        .await
+        .expect("the batch ends");
+    assert_eq!(queued(&pool).await, 1, "queued again, so kept");
+    index_all(&database, &store).await;
+    assert_eq!(
+        found(&database, &alice, "renamed").await,
+        hits(&[("Work", "/a.txt", false)])
+    );
+
+    // Maintenance deletes a text after a batch read it as indexed: the
+    // version stays queued, and is indexed again.
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/a.txt"),
+        &"b.txt".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    let read = database.search_queue(32).await.expect("the queue reads");
+    assert!(read[0].indexed, "{read:?}");
+    sqlx::query("DELETE FROM content_text")
+        .execute(&pool)
+        .await
+        .expect("the text goes");
+    let mut ticket = read[0].ticket;
+    ticket.known = Some(read[0].content_hash);
+    database
+        .index_contents(Vec::new(), &[ticket])
+        .await
+        .expect("the batch ends");
+    assert_eq!(queued(&pool).await, 1, "its text is gone, so kept");
+    index_all(&database, &store).await;
+    assert_eq!(
+        found(&database, &alice, "renamed").await,
+        hits(&[("Work", "/b.txt", false)])
+    );
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn any_text_name_of_a_content_is_enough(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("names");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    // A copy renamed to a text name: one version, two names.
+    write(&database, &store, &alice, id, "/notes.bak", b"backup words").await;
+    larder_service::copy_path(&database, &alice, id, &path("/notes.bak"), &path("/"))
+        .await
+        .expect("copying works");
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/notes (1).bak"),
+        &"notes.txt".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    // The same bytes, a text file written first and another type after,
+    // so the other comes first in the batch.
+    write(&database, &store, &alice, id, "/x.txt", b"twin words").await;
+    write(&database, &store, &alice, id, "/x.bin", b"twin words").await;
+    index_all(&database, &store).await;
+    assert_eq!(found(&database, &alice, "backup").await.len(), 2);
+    assert_eq!(found(&database, &alice, "twin").await.len(), 2);
+    assert_eq!(queued(&pool).await, 0);
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn groups_everyone_and_deleted_libraries(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("groups");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let carol = user(&database, "carol").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    larder_service::create_folder(&database, &alice, id, &path("/Team"))
+        .await
+        .expect("the folder can be created");
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/Team/plan.txt",
+        b"team words",
+    )
+    .await;
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/private.txt",
+        b"team words, private",
+    )
+    .await;
+    index_all(&database, &store).await;
+
+    // A folder shared with a group: its members find what is inside.
+    let group = larder_service::create_group(&database, &alice, "Crew")
+        .await
+        .expect("the group can be made");
+    larder_service::add_group_member(&database, &alice, group.id, "bob")
+        .await
+        .expect("bob joins");
+    larder_service::share_folder(
+        &database,
+        &alice,
+        id,
+        &path("/Team"),
+        FolderRecipient::Group(group.id),
+        Permission::Read,
+    )
+    .await
+    .expect("sharing works");
+    assert_eq!(
+        found(&database, &bob, "team").await,
+        hits(&[("Team", "/plan.txt", true)])
+    );
+    assert!(found(&database, &carol, "team").await.is_empty());
+    // Only `-word`s: nothing to look up, nothing found.
+    assert!(found(&database, &alice, "-team").await.is_empty());
+    assert!(
+        found(&database, &alice, &"team ".repeat(300))
+            .await
+            .is_empty()
+    );
+
+    // Shared with everyone: carol finds both.
+    larder_service::share_with_all(&database, &alice, id, Some(Permission::Read))
+        .await
+        .expect("sharing works");
+    assert_eq!(found(&database, &carol, "team").await.len(), 2);
+
+    // A deleted library is searched by no one, and its texts go.
+    larder_service::delete_library(&database, &alice, id)
+        .await
+        .expect("deleting works");
+    assert!(found(&database, &alice, "team").await.is_empty());
+    assert!(found(&database, &carol, "team").await.is_empty());
+    assert_eq!(texts(&pool).await, 2);
+    let report = larder_service::run_maintenance(&database, store.writer.store(), Duration::ZERO)
+        .await
+        .expect("maintenance works");
+    assert_eq!(report.content_texts, 2, "{report:?}");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn encrypted_libraries_are_never_queued(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let alice = user(&database, "alice").await;
+    let key = larder_crypto::Key::from_bytes([9; 32]);
+    let kek = larder_crypto::Key::from_bytes([1; 32]);
+    let record = larder_service::LibraryKeyRecord {
+        salt: vec![1; 16],
+        kdf_memory_kib: 64 * 1024,
+        kdf_iterations: 3,
+        kdf_parallelism: 1,
+        wrapped_key: larder_crypto::wrap_key(&kek, &key, &[1; 24]),
+        key_check: larder_crypto::key_check(&key).to_vec(),
+    };
+    let library = larder_service::create_encrypted_library(&database, &alice, "Vault", record)
+        .await
+        .expect("created");
+    // A sealed file, as the browser commits one.
+    sqlx::query(
+        "WITH v AS (
+             INSERT INTO file_versions (library_id, size, content_hash)
+             VALUES ($1, 5, sha256('sealed'::bytea)) RETURNING id
+         )
+         INSERT INTO entries (library_id, node_id, parent_node_id, name, is_folder, file_version_id, valid_from)
+         SELECT l.id, 1000, l.root_node_id, 'sealed.txt', false, v.id,
+                (SELECT max(seq) FROM library_changes c WHERE c.library_id = l.id)
+         FROM libraries l, v WHERE l.id = $1",
+    )
+    .bind(library.id.get())
+    .execute(&pool)
+    .await
+    .expect("the file is made");
+    assert_eq!(queued(&pool).await, 0, "nothing of it is queued");
+}

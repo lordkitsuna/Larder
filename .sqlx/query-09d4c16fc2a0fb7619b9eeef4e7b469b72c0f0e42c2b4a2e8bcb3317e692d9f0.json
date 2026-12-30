@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM content_text t\n             WHERE NOT EXISTS (\n                 SELECT 1 FROM file_versions v\n                 JOIN entries e ON e.file_version_id = v.id\n                 JOIN libraries l ON l.id = e.library_id\n                      AND NOT l.encrypted AND l.deleted_at IS NULL\n                 WHERE v.content_hash = t.content_hash)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "09d4c16fc2a0fb7619b9eeef4e7b469b72c0f0e42c2b4a2e8bcb3317e692d9f0"
+}

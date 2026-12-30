@@ -25,6 +25,8 @@ pub struct MaintenanceReport {
     /// Libraries deleted more than 30 days ago, now purged.
     pub purged_libraries: u64,
     pub versions: u64,
+    /// Indexed texts no live file has any more (D-091).
+    pub content_texts: u64,
     /// Chunks whose rows and files were deleted.
     pub chunks: u64,
     /// Chunk files without a row (left by a crash), deleted.
@@ -62,6 +64,7 @@ pub async fn run_maintenance(
         }
     }
     report.versions = database.delete_unreferenced_versions().await?;
+    report.content_texts = database.delete_unused_content_text().await?;
     let grace_seconds = i64::try_from(grace.as_secs()).unwrap_or(i64::MAX);
     let limit = i64::try_from(BATCH).unwrap_or(i64::MAX);
     loop {

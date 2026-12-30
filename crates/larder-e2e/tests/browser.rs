@@ -5418,6 +5418,9 @@ async fn search_and_filter_names() {
 
     // Nothing found says so.
     wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate("document.querySelector('.top-search input').value = ''")
+        .await
+        .expect("the field is cleared");
     type_into(page, ".top-search input", "nothing like this").await;
     page.evaluate("document.querySelector('.top-search').requestSubmit()")
         .await
@@ -5425,9 +5428,97 @@ async fn search_and_filter_names() {
     wait_for_text(
         page,
         ".empty-state p",
-        "No names contain “nothing like this”.",
+        "Nothing found for “nothing like this”.",
     )
     .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn search_file_contents() {
+    let harness = Harness::start("contents").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Minutes").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Minutes").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [ \
+           new File(['The committee approved the zeppelin budget.'], 'june.txt'), \
+           new File(['<p>No <b>zeppelin</b> this time.</p>'], 'july.html'), \
+           new File(['zeppelin'], 'zeppelin.jpg')])",
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.upload-list .upload-done').length === 3",
+    )
+    .await;
+
+    // The indexer runs in the background: the page is loaded again until
+    // its matches show.
+    type_into(page, ".top-search input", "zeppelin budget").await;
+    page.evaluate("document.querySelector('.top-search').requestSubmit()")
+        .await
+        .expect("the search is submitted");
+    wait_until(
+        page,
+        "(() => { \
+           if (document.querySelector('.content-result')) return true; \
+           if (Date.now() - Number(sessionStorage.lastLoad || 0) > 1000) { \
+             sessionStorage.lastLoad = Date.now(); location.reload(); } \
+           return false; })()",
+    )
+    .await;
+    // Both words, in the text file only; the picture is found by its name.
+    assert_eq!(
+        texts(page, ".content-result a.item-name").await,
+        ["june.txt"]
+    );
+    assert_eq!(
+        texts(page, ".content-snippet mark").await,
+        ["zeppelin", "budget"]
+    );
+    assert_eq!(
+        texts(page, ".content-snippet").await,
+        ["committee approved the zeppelin budget"]
+    );
+    assert_eq!(
+        texts(page, ".search-table a.item-name").await,
+        Vec::<String>::new()
+    );
+    screenshot(page, "content-search").await;
+
+    // One word finds the web page too, its tags left out.
+    page.evaluate("document.querySelector('.top-search input').value = ''")
+        .await
+        .expect("the field is cleared");
+    type_into(page, ".top-search input", "zeppelin").await;
+    page.evaluate("document.querySelector('.top-search').requestSubmit()")
+        .await
+        .expect("the search is submitted");
+    wait_until(
+        page,
+        "(() => { \
+           if (document.querySelectorAll('.content-result').length === 2) return true; \
+           if (Date.now() - Number(sessionStorage.lastLoad || 0) > 1000) { \
+             sessionStorage.lastLoad = Date.now(); location.reload(); } \
+           return false; })()",
+    )
+    .await;
+    assert_eq!(
+        texts(page, ".search-table a.item-name").await,
+        ["zeppelin.jpg"]
+    );
+    click_text(page, ".content-result a.item-name", "july.html").await;
+    wait_for_text(page, ".crumb.current", "july.html").await;
     harness.finish().await;
 }
 

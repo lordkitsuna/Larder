@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "LOCK TABLE search_queue IN ROW EXCLUSIVE MODE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ec9d9b5713435e2d8caaa313c4d7435afcc1e65d09c879e75a97e7ebc2c0fdc8"
+}

@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE scopes AS (\n                   SELECT * FROM unnest($4::uuid[], $5::uuid[], $6::bigint[], $7::text[], $8::boolean[])\n                       AS s (scope_id, library_id, top, scope_name, whole)\n               ), whole_hits AS (\n                   -- Live files with matching contents in libraries the\n                   -- user opens whole, the newest contents first.\n                   SELECT e.library_id, e.node_id, e.parent_node_id, e.name, e.valid_from,\n                          v.size, t.content_hash, t.indexed_at\n                   FROM content_text t\n                   JOIN file_versions v ON v.content_hash = t.content_hash\n                   JOIN entries e ON e.file_version_id = v.id\n                   WHERE t.document @@ websearch_to_tsquery($3::text::regconfig, $1)\n                     AND t.language = $3::text::regconfig\n                     AND e.library_id = ANY($9::uuid[])\n                     AND cardinality($9::uuid[]) > 0\n                   ORDER BY t.indexed_at DESC, e.library_id, e.node_id\n                   LIMIT $2\n               ), share_hits AS (\n                   -- In libraries reached only through folder shares:\n                   -- those below a shared folder.\n                   SELECT e.library_id, e.node_id, e.parent_node_id, e.name, e.valid_from,\n                          v.size, t.content_hash, t.indexed_at\n                   FROM content_text t\n                   JOIN file_versions v ON v.content_hash = t.content_hash\n                   JOIN entries e ON e.file_version_id = v.id\n                   WHERE t.document @@ websearch_to_tsquery($3::text::regconfig, $1)\n                     AND t.language = $3::text::regconfig\n                     AND e.library_id = ANY($10::uuid[])\n                     AND cardinality($10::uuid[]) > 0\n                     AND EXISTS (\n                         WITH RECURSIVE above AS (\n                             SELECT e.parent_node_id AS at\n                             UNION ALL\n                             SELECT p.parent_node_id\n                             FROM above a\n                             JOIN entries p ON p.library_id = e.library_id AND p.node_id = a.at\n                             WHERE p.parent_node_id IS NOT NULL\n                         )\n                         SELECT 1 FROM above a\n                         JOIN scopes s ON s.library_id = e.library_id AND s.top = a.at\n                     )\n                   ORDER BY t.indexed_at DESC, e.library_id, e.node_id\n                   LIMIT $2\n               ), first AS (\n                   SELECT * FROM (SELECT * FROM whole_hits UNION ALL SELECT * FROM share_hits) h\n                   ORDER BY indexed_at DESC, library_id, node_id\n                   LIMIT $2\n               ), up AS (\n                   -- Each hit's ancestors: `at` is the folder above `names`.\n                   SELECT h.library_id, h.node_id AS hit, h.parent_node_id AS at, ARRAY[h.name] AS names\n                   FROM first h\n                   UNION ALL\n                   SELECT u.library_id, u.hit, p.parent_node_id, p.name || u.names\n                   FROM up u\n                   JOIN entries p ON p.library_id = u.library_id AND p.node_id = u.at\n                   WHERE p.parent_node_id IS NOT NULL\n               ), found AS (\n                   SELECT DISTINCT ON (u.library_id, u.hit)\n                          s.scope_id, s.scope_name, s.whole, u.library_id, u.hit, u.names\n                   FROM up u\n                   JOIN scopes s ON s.library_id = u.library_id AND s.top = u.at\n                   ORDER BY u.library_id, u.hit, s.whole DESC\n               )\n               SELECT f.scope_id AS \"scope_id!\", f.scope_name AS \"scope_name!\", f.whole AS \"whole!\",\n                      f.names AS \"names!\", h.size AS \"size!\",\n                      extract(epoch FROM c.created_at)::bigint AS \"changed_at!\",\n                      ts_headline($3::text::regconfig, left(t.body, 20000),\n                                  websearch_to_tsquery($3::text::regconfig, $1),\n                                  E'StartSel=\\x01, StopSel=\\x02, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \"')\n                          AS \"snippet!\"\n               FROM found f\n               JOIN first h ON h.library_id = f.library_id AND h.node_id = f.hit\n               JOIN content_text t ON t.content_hash = h.content_hash\n               JOIN library_changes c ON c.library_id = h.library_id AND c.seq = h.valid_from\n               ORDER BY h.indexed_at DESC, h.library_id, h.node_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "scope_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "scope_name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "whole!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "changed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "snippet!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "UuidArray",
+        "UuidArray",
+        "Int8Array",
+        "TextArray",
+        "BoolArray",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "2bb2baa95855e642a6da86008e8b4c05a3c7f7ccc98c2836318c0a0f29514a2b"
+}
