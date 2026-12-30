@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in Larder doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: please don't report them here. See SECURITY.md.
+        Leave out passwords, database URLs, share-link tokens and private file names.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a library
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Larder version
+      description: The output of `larder --version`, or the commit.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      placeholder: e.g. Firefox 140 on Linux
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup and logs
+      description: How Larder runs (directly, behind Caddy or nginx), and relevant lines from its log.
+      render: text

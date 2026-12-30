@@ -4,11 +4,12 @@ Larder is one executable that serves the web interface, the API and the
 files. It needs PostgreSQL and a directory for file contents.
 
 ## Requirements
-- Linux on x86_64. The release binary is static (musl), so it runs on any
-  distribution; build it with `scripts/release.sh` (D-054). The ordinary
+- Linux on x86_64, and a `larder` binary. There are no prebuilt releases
+  yet: build one as [BUILDING.md](BUILDING.md) explains. The static build
+  (`scripts/release.sh`, D-054) runs on any distribution; the ordinary
   build (`cargo leptos build --release --precompress`, giving
-  `target/release/larder`) works too, on systems with the glibc it was
-  built against.
+  `target/release/larder`) works on systems with the glibc it was built
+  against.
 - PostgreSQL 19, reachable from the server.
 - A directory for file contents on a disk with room for everything users
   store. Larder writes chunk files there and calls `syncfs` on it (see

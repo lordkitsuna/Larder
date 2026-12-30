@@ -912,3 +912,9 @@ the details panel flickered. The view is now built only for another folder
 and updates its rows in place; the browser test checks the filter keeps
 focus while a file lands. The router also states the 2 MiB request-body
 limit for server functions (axum's default) and tests it.
+
+## Project front page (2026-12-29)
+A README (what Larder is, features and gaps, screenshots from the browser
+tests, a quick start checked against a scratch database), docs/BUILDING.md
+(tools, builds, development, tests), CONTRIBUTING.md, SECURITY.md, and
+GitHub issue forms and a pull request template.

@@ -117,7 +117,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
   step's section of `PLAN.md` (`rg -n '^## |^### ' PLAN.md`). Search
   `HISTORY.md`, never read it in full. Gotchas: `rg -n -i '<keyword>' docs/`.
 - `docs/`: `ARCHITECTURE.md`, `DECISIONS.md`, `INSTALL.md`, `BACKUP.md`,
-  `inventory/`. `dist/`: the systemd unit.
+  `BUILDING.md`, `inventory/`, `screenshots/` (for the README). `dist/`: the systemd unit.
 
 | Path | Job |
 |---|---|

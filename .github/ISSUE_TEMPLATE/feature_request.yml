@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest something Larder should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Settled choices are recorded in docs/DECISIONS.md; please check there first.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: The problem or task, rather than a particular solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: What you'd like to see. If Seafile does it, how Seafile does it.
+  - type: textarea
+    id: cost
+    attributes:
+      label: Anything it needs
+      description: New dependencies, changes to stored data, security trade-offs, if you know of any.
