@@ -55,6 +55,8 @@ pub enum TreeError {
     ChunksMissing,
     #[error("a folder cannot be moved or copied into itself")]
     IntoItself,
+    #[error("the file changed since it was opened")]
+    Changed,
     #[error(transparent)]
     Database(#[from] DatabaseError),
 }

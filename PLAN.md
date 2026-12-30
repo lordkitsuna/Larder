@@ -456,7 +456,7 @@ Facts this rests on:
   - malformed and hostile packages: zip bombs, deep nesting, huge
     attributes.
 
-### 14.2 The editor
+### 14.2 The editor (under way; version-checked saves done, D-075)
 - A file page for `.odt` files, in the browser:
   - **Toolbar:** undo and redo; paragraph style; font and size; bold,
     italic, underline and strikethrough; text colour and highlight;
@@ -468,8 +468,9 @@ Facts this rests on:
   - Content it cannot edit yet shows as a read-only block.
 - Static first: the server renders the document as HTML, so it shows at
   once and can be read without WASM; WASM then takes over editing.
-- Pages as on paper (page size and margins from the document), or one
-  continuous page, as the owner prefers when it is built.
+- One continuous page at the document's page width and margins, page
+  breaks shown as a line (the owner's choice, 2026-12-30). New documents
+  are A4.
 - Saving:
   - autosave a few seconds after typing stops, as a new version, with
     the conflict check above;

@@ -157,6 +157,28 @@ pub async fn commit_file(
     commit_file_as(database, user, library_id, path, chunks, SaveAs::NewVersion).await
 }
 
+/// [`commit_file`] for a save from an editor that opened version `base` of
+/// the file: refused with [`FilesError::Changed`] if the file is at another
+/// version now.
+pub async fn save_file(
+    database: &Database,
+    user: &UserRecord,
+    library_id: LibraryId,
+    path: &EntryPath,
+    chunks: &[ChunkId],
+    base: i64,
+) -> Result<CommittedFile, FilesError> {
+    commit_file_as(
+        database,
+        user,
+        library_id,
+        path,
+        chunks,
+        SaveAs::IfCurrent { base },
+    )
+    .await
+}
+
 /// [`commit_file`], choosing what happens when a file has the name.
 pub(crate) async fn commit_file_as(
     database: &Database,
@@ -168,7 +190,7 @@ pub(crate) async fn commit_file_as(
 ) -> Result<CommittedFile, FilesError> {
     let (parent_path, name) = path.split_last().ok_or(FilesError::IsAFolder)?;
     let scope = writable(database, user, library_id).await?;
-    scope.real(path)?;
+    check_base(database, scope.id(), &scope.real(path)?, save_as).await?;
     let (library_id, parent_path) = (scope.id(), scope.real(&parent_path)?);
     let parent = database
         .resolve_path(library_id, parent_path.names())
@@ -185,7 +207,7 @@ pub(crate) async fn commit_file_as(
         database.chunks_size(&version.chunk_ids).await?,
         chunk_count,
     );
-    if save_as == SaveAs::NewVersion
+    if save_as.replaces()
         && let Some(old) = database
             .resolve_path(library_id, scope.real(path)?.names())
             .await?
@@ -204,6 +226,25 @@ pub(crate) async fn commit_file_as(
     Ok(database
         .commit_file(library_id, parent.node_id, name, &version, user.id, save_as)
         .await?)
+}
+
+/// For a save over version `base`, refuses at once if the file at
+/// `real_path` isn't at it now, before the quota check or the body: the
+/// commit checks again, under the library's lock.
+async fn check_base(
+    database: &Database,
+    library_id: LibraryId,
+    real_path: &EntryPath,
+    save_as: SaveAs,
+) -> Result<(), FilesError> {
+    let SaveAs::IfCurrent { base } = save_as else {
+        return Ok(());
+    };
+    match database.resolve_path(library_id, real_path.names()).await? {
+        Some(entry) if entry.is_folder => Err(FilesError::IsAFolder),
+        Some(entry) if entry.file_version_id == Some(base) => Ok(()),
+        _ => Err(FilesError::Changed),
+    }
 }
 
 /// BLAKE3 over the ordered chunk ids: equal contents give equal hashes.
@@ -242,6 +283,27 @@ where
     .await
 }
 
+/// [`upload_stream`] for a save from an editor that opened version `base`
+/// of the file: refused with [`FilesError::Changed`] if the file is at
+/// another version now.
+pub async fn save_stream<S, B, E>(
+    database: &Database,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    library_id: LibraryId,
+    path: &EntryPath,
+    body: S,
+    base: i64,
+) -> Result<CommittedFile, FilesError>
+where
+    S: futures::Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
+    let save_as = SaveAs::IfCurrent { base };
+    upload_stream_as(database, writer, user, library_id, path, body, save_as).await
+}
+
 /// [`upload_stream`], choosing what happens when a file has the name.
 pub(crate) async fn upload_stream_as<S, B, E>(
     database: &Database,
@@ -267,10 +329,11 @@ where
     // chunks from the browser only (D-041).
     scope.plain()?;
     let real_id = scope.id();
+    check_base(database, real_id, &scope.real(path)?, save_as).await?;
     // The owner's quota, checked as the body arrives: an upload past it
     // stops at once rather than filling the disk first (D-053). The commit
     // checks again, exactly.
-    let replaced = if save_as == SaveAs::NewVersion {
+    let replaced = if save_as.replaces() {
         database
             .resolve_path(real_id, scope.real(path)?.names())
             .await?

@@ -1939,3 +1939,35 @@ The last part of the text model (14.1) before the editor.
   superscript, font and size; centred paragraph; numbered and bulleted
   lists), converted to flat XML and text, keeps every style, and shows
   `1.`, `2.` and `•`.
+
+## D-075 Editor saves name the version they opened (2026-12-30)
+Phase 14's editor saves a document as a new version, but only over the
+version it opened, so two people editing the same file can't silently
+overwrite each other.
+- **The check**: `SaveAs::IfCurrent { base }` commits only if the file's
+  current version is `base`; otherwise `TreeError::Changed`, and nothing
+  changes. It is made inside the commit transaction, after
+  `begin_change` has locked the library row, so no other commit can
+  land between the check and the save: of two saves over the same
+  version, one wins and the other is refused. A file deleted or renamed
+  away is refused too, unless something brings `base` back (a trash
+  restore, a rename back, restoring that version): then what the editor
+  opened is what is there, and the save goes in. A folder at the path is
+  409, as for any commit. The service checks `base` once before the
+  quota check and the body too, so a stale save fails fast and as a
+  conflict, not as "quota exceeded".
+- **Service**: `save_stream` (whole file, chunked on the server) and
+  `save_file` (chunks uploaded first, as encrypted libraries do, D-041),
+  beside `upload_stream` and `commit_file`, which still replace whatever
+  is there.
+- **API**: `PUT /libraries/{id}/upload?path=…&base=<version>` and
+  `POST /libraries/{id}/files` with `"base": <version>`. A stale `base`
+  is **412 Precondition Failed**, kept apart from 409, which already
+  means a folder or missing chunks are in the way. Every library commit
+  and upload response now also carries `"version"`, the new file
+  version: the `base` of the next save (share-link uploads don't: their
+  uploaders get no ids).
+- The conflict UI (keep a copy or reload) comes with the editor in 14.2.
+- **Tests**: the service (a save over the version opened, a stale one
+  refused and changing nothing, chunk commits, a missing file) and the
+  API (200 then 412).

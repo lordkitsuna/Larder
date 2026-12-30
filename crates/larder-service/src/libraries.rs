@@ -45,6 +45,8 @@ pub enum FilesError {
     ChunksMissing,
     #[error("a folder cannot be moved or copied into itself")]
     IntoItself,
+    #[error("the file changed since it was opened")]
+    Changed,
     #[error("a chunk must be between 1 byte and 16 MiB (40 bytes more when sealed)")]
     ChunkSize,
     #[error("the chunk's content does not match its id")]
@@ -98,6 +100,7 @@ impl From<TreeError> for FilesError {
             TreeError::IsAFolder => Self::IsAFolder,
             TreeError::ChunksMissing => Self::ChunksMissing,
             TreeError::IntoItself => Self::IntoItself,
+            TreeError::Changed => Self::Changed,
             TreeError::Database(error) => Self::Database(error),
         }
     }

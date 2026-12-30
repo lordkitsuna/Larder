@@ -938,3 +938,9 @@ tables (everything else kept whole), adds formatting as shared automatic
 styles (text, paragraph, bulleted and numbered lists), and makes new blank
 documents with the usual styles. LibreOffice reads a Larder-made document
 with every format intact (D-074). The text model of 14.1 is done.
+
+## 14.2a Saves over the version opened (2026-12-30)
+Saves from the coming editor carry the file version they started from and
+are refused (412) if another version landed meanwhile, checked inside the
+commit transaction. Upload and commit responses now give the new version
+(D-075). The owner chose a continuous page and A4 for the editor.

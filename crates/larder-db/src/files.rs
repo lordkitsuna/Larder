@@ -37,11 +37,28 @@ pub struct CommittedFile {
 /// What a commit does when the name is taken by a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveAs {
-    /// The file gets a new version (ordinary uploads and saves).
+    /// The file gets a new version (ordinary uploads, and commits without
+    /// a base version).
     NewVersion,
     /// The new file takes the first free "name (n).ext" (upload links,
     /// which never replace anything).
     NewFile,
+    /// The file gets a new version only if its current one is `base`: a
+    /// save from an editor that opened that version. Refused with
+    /// [`TreeError::Changed`] if another version landed meanwhile, or the
+    /// file is gone.
+    IfCurrent {
+        /// The file version the save started from.
+        base: i64,
+    },
+}
+
+impl SaveAs {
+    /// Whether the commit may replace a file of the name.
+    #[must_use]
+    pub fn replaces(self) -> bool {
+        !matches!(self, SaveAs::NewFile)
+    }
 }
 
 /// One entry below the folders a zip download starts from.
@@ -353,6 +370,26 @@ async fn commit_in(
         Some(_) => {}
     }
 
+    if let SaveAs::IfCurrent { base } = save_as {
+        // The library row lock taken by `begin_change` keeps this true
+        // until the commit.
+        let current = sqlx::query!(
+            "SELECT is_folder, file_version_id FROM entries
+                 WHERE library_id = $1 AND parent_node_id = $2 AND name = $3",
+            library_id.get(),
+            parent.get(),
+            name.as_str(),
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        match current {
+            // A folder in the way is the same error as for any commit.
+            Some(row) if row.is_folder => return Err(TreeError::IsAFolder),
+            Some(row) if row.file_version_id == Some(base) => {}
+            _ => return Err(TreeError::Changed),
+        }
+    }
+
     let chunk_ids: Vec<Vec<u8>> = version.chunk_ids.iter().map(|id| id.to_vec()).collect();
     let all_uploaded = sqlx::query_scalar!(
         r#"SELECT count(*) = (SELECT count(DISTINCT id) FROM unnest($2::bytea[]) id) AS "ok!"
@@ -400,7 +437,7 @@ async fn commit_in(
     // The library row lock taken by `begin_change` keeps the free name
     // free until the commit.
     let name = match save_as {
-        SaveAs::NewVersion => name.clone(),
+        SaveAs::NewVersion | SaveAs::IfCurrent { .. } => name.clone(),
         SaveAs::NewFile => {
             free_name(
                 &mut *transaction,

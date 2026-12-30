@@ -115,6 +115,19 @@ async fn fetch(
     (parts.status, parts.headers, body.to_vec())
 }
 
+/// A commit's response, `{"size":…,"replaced":…,"version":…}`: the part
+/// before the version, and the version.
+fn committed(body: &str) -> (&str, i64) {
+    let (fields, version) = body
+        .split_once(r#","version":"#)
+        .unwrap_or_else(|| panic!("a version in {body}"));
+    let version = version
+        .trim_end_matches('}')
+        .parse::<i64>()
+        .unwrap_or_else(|_| panic!("a numeric version in {body}"));
+    (fields, version)
+}
+
 fn text(headers: &header::HeaderMap, name: header::HeaderName) -> &str {
     headers
         .get(name)
@@ -230,7 +243,7 @@ async fn chunks_are_negotiated_uploaded_and_committed(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, r#"{"size":300000,"replaced":false}"#);
+    assert_eq!(committed(&body).0, r#"{"size":300000,"replaced":false"#);
     let (_, body) = send(
         &app,
         Method::POST,
@@ -241,7 +254,8 @@ async fn chunks_are_negotiated_uploaded_and_committed(pool: PgPool) {
     )
     .await;
     assert_eq!(
-        body, r#"{"size":300000,"replaced":true}"#,
+        committed(&body).0,
+        r#"{"size":300000,"replaced":true"#,
         "the same path again is a new version"
     );
 
@@ -317,7 +331,7 @@ async fn whole_files_can_be_streamed(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, r#"{"size":9437184,"replaced":false}"#);
+    assert_eq!(committed(&body).0, r#"{"size":9437184,"replaced":false"#);
 
     let (status, body) = send(
         &app,
@@ -1604,4 +1618,33 @@ async fn encrypted_libraries_take_sealed_chunks_only(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, sealed);
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn editor_saves_name_the_version_they_opened(pool: PgPool) {
+    let (app, cookie, library, _store) = setup(pool).await;
+    let octets = "application/octet-stream";
+    let url = format!("/api/v1/libraries/{library}/upload?path=/plan.odt");
+    let (status, body) = send(&app, Method::PUT, &url, &cookie, octets, b"one".to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let opened = committed(&body).1;
+
+    let save = format!("{url}&base={opened}");
+    let (status, body) = send(&app, Method::PUT, &save, &cookie, octets, b"two".to_vec()).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a save over the version opened: {body}"
+    );
+    let (fields, saved) = committed(&body);
+    assert_eq!(fields, r#"{"size":3,"replaced":true"#, "{body}");
+    assert_ne!(saved, opened, "the save is a new version");
+
+    let (status, body) = send(&app, Method::PUT, &save, &cookie, octets, b"old".to_vec()).await;
+    assert_eq!(
+        status,
+        StatusCode::PRECONDITION_FAILED,
+        "a save over a version that isn't current: {body}"
+    );
+    assert!(body.contains("changed since it was opened"), "{body}");
 }

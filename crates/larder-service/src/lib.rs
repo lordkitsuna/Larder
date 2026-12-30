@@ -249,6 +249,8 @@ pub use two_factor::two_factor_status;
 pub use uploads::commit_file;
 pub use uploads::max_chunk_size;
 pub use uploads::needed_chunks;
+pub use uploads::save_file;
+pub use uploads::save_stream;
 pub use uploads::upload_chunk;
 pub use uploads::upload_stream;
 pub use webauthn::KeyAnswer;

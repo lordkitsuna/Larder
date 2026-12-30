@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT is_folder, file_version_id FROM entries\n                 WHERE library_id = $1 AND parent_node_id = $2 AND name = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_folder",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "is_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "file_version_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "entries",
+            "name": "file_version_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "6ceb57c5f19a0de28f936c1d847b741e65d50a546c35d32dd66880e9b730acba"
+}

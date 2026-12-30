@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use larder_core::EntryPath;
+use larder_core::Permission;
 use larder_core::Role;
 use larder_db::Database;
 use larder_db::UserRecord;
@@ -1301,4 +1302,168 @@ async fn commits_made_together_are_committed_together(pool: PgPool) {
         .await
         .expect("listed");
     assert_eq!(versions.len(), 2, "both versions of f00.txt are kept");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn saves_go_over_the_version_they_opened_only(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("save");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Docs")
+        .await
+        .unwrap()
+        .id;
+    let doc = path("/plan.odt");
+    let first =
+        larder_service::upload_stream(&database, &store.writer, &alice, id, &doc, body(b"one"))
+            .await
+            .unwrap();
+
+    // An editor opened the first version and saves over it.
+    let saved = larder_service::save_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &doc,
+        body(b"two"),
+        first.file_version_id,
+    )
+    .await
+    .unwrap();
+    assert!(saved.replaced, "the save is a new version of the file");
+
+    // Another editor still holds the first version: its save is refused.
+    let stale = larder_service::save_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &doc,
+        body(b"three"),
+        first.file_version_id,
+    )
+    .await;
+    assert!(matches!(stale, Err(FilesError::Changed)), "got {stale:?}");
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/plan.odt").await,
+        b"two",
+        "the refused save changed nothing"
+    );
+
+    // Chunk commits (encrypted libraries) check the same way.
+    let data = bytes("four", 1_000);
+    let chunk = ChunkId::for_data(&data);
+    larder_service::upload_chunk(&database, &store.writer, &alice, id, chunk, data)
+        .await
+        .unwrap();
+    let stale =
+        larder_service::save_file(&database, &alice, id, &doc, &[chunk], first.file_version_id)
+            .await;
+    assert!(matches!(stale, Err(FilesError::Changed)), "got {stale:?}");
+    let next =
+        larder_service::save_file(&database, &alice, id, &doc, &[chunk], saved.file_version_id)
+            .await
+            .unwrap();
+    assert_ne!(next.file_version_id, saved.file_version_id, "a new version");
+
+    // A file deleted meanwhile, or never there, isn't saved over either.
+    let missing = larder_service::save_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/gone.odt"),
+        body(b"x"),
+        next.file_version_id,
+    )
+    .await;
+    assert!(
+        matches!(missing, Err(FilesError::Changed)),
+        "got {missing:?}"
+    );
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn of_two_saves_over_one_version_one_wins(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("race");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Docs")
+        .await
+        .unwrap()
+        .id;
+    larder_service::share_library(&database, &alice, id, "bob", Permission::ReadWrite)
+        .await
+        .unwrap();
+    let doc = path("/plan.odt");
+    let mut base =
+        larder_service::upload_stream(&database, &store.writer, &alice, id, &doc, body(b"0"))
+            .await
+            .unwrap()
+            .file_version_id;
+    // Two people (separate commits), then one person twice (commits that
+    // may share a batch).
+    for (first, second) in [(&alice, &bob), (&alice, &alice)] {
+        let (a, b) = futures::join!(
+            larder_service::save_stream(
+                &database,
+                &store.writer,
+                first,
+                id,
+                &doc,
+                body(b"a"),
+                base
+            ),
+            larder_service::save_stream(
+                &database,
+                &store.writer,
+                second,
+                id,
+                &doc,
+                body(b"b"),
+                base
+            ),
+        );
+        let won: Vec<_> = [&a, &b]
+            .into_iter()
+            .filter_map(|result| result.as_ref().ok())
+            .collect();
+        let refused = [&a, &b]
+            .into_iter()
+            .filter(|result| matches!(result, Err(FilesError::Changed)))
+            .count();
+        assert_eq!(
+            (won.len(), refused),
+            (1, 1),
+            "one wins, one is refused: {a:?} {b:?}"
+        );
+        base = won.first().expect("one won").file_version_id;
+    }
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn a_folder_in_the_way_of_a_save_is_a_folder_error(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("folder");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Docs")
+        .await
+        .unwrap()
+        .id;
+    larder_service::ensure_folder(&database, &alice, id, &path("/plan.odt"))
+        .await
+        .unwrap();
+    let saved = larder_service::save_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/plan.odt"),
+        body(b"x"),
+        1,
+    )
+    .await;
+    assert!(matches!(saved, Err(FilesError::IsAFolder)), "got {saved:?}");
 }

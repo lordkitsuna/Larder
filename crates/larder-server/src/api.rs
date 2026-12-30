@@ -102,6 +102,8 @@ impl From<FilesError> for ApiError {
                 StatusCode::CONFLICT
             }
             FilesError::ChunksMissing | FilesError::Encrypted => StatusCode::CONFLICT,
+            // An editor's save over a version that is no longer current.
+            FilesError::Changed => StatusCode::PRECONDITION_FAILED,
             FilesError::ReadOnly | FilesError::OwnerOnly | FilesError::WholeLibraryOnly => {
                 StatusCode::FORBIDDEN
             }
@@ -220,6 +222,10 @@ async fn upload_chunk(
 struct CommitRequest {
     path: String,
     chunks: Vec<String>,
+    /// For a save from an editor: the file version it opened. The save is
+    /// refused (412) if the file is at another version now.
+    #[serde(default)]
+    base: Option<i64>,
 }
 
 /// What a file commit or upload did.
@@ -227,6 +233,8 @@ struct CommitRequest {
 struct Committed {
     size: i64,
     replaced: bool,
+    /// The new file version: the `base` of the next save.
+    version: i64,
 }
 
 impl From<CommittedFile> for Committed {
@@ -234,26 +242,29 @@ impl From<CommittedFile> for Committed {
         Self {
             size: file.size,
             replaced: file.replaced,
+            version: file.file_version_id,
         }
     }
 }
 
 /// `POST /libraries/{library}/files` `{"path": "/a/b.txt", "chunks": [...]}`:
-/// puts a file made of uploaded chunks at `path`.
+/// puts a file made of uploaded chunks at `path`. With `"base": <version>`,
+/// only over that version of the file.
 async fn commit_file(
     State(state): State<AppState>,
     SignedIn(user): SignedIn,
     Path(library): Path<String>,
     Json(request): Json<CommitRequest>,
 ) -> Result<Json<Committed>, ApiError> {
-    let committed = larder_service::commit_file(
-        &state.services.database,
-        &user,
-        library_id(&library)?,
-        &entry_path(&request.path)?,
-        &chunk_ids(&request.chunks)?,
-    )
-    .await?;
+    let database = &state.services.database;
+    let (library, path) = (library_id(&library)?, entry_path(&request.path)?);
+    let chunks = chunk_ids(&request.chunks)?;
+    let committed = match request.base {
+        Some(base) => {
+            larder_service::save_file(database, &user, library, &path, &chunks, base).await
+        }
+        None => larder_service::commit_file(database, &user, library, &path, &chunks).await,
+    }?;
     Ok(Json(committed.into()))
 }
 
@@ -283,10 +294,14 @@ async fn ensure_folder(
 #[derive(Debug, Deserialize)]
 struct UploadQuery {
     path: String,
+    /// For a save from an editor: the file version it opened (see
+    /// [`CommitRequest`]).
+    base: Option<i64>,
 }
 
 /// `PUT /libraries/{library}/upload?path=/a/b.txt` with the whole file as the
-/// body: chunked on the server.
+/// body: chunked on the server. With `&base=<version>`, only over that
+/// version of the file.
 async fn upload_stream(
     State(state): State<AppState>,
     SignedIn(user): SignedIn,
@@ -294,15 +309,16 @@ async fn upload_stream(
     Query(query): Query<UploadQuery>,
     body: Body,
 ) -> Result<Json<Committed>, ApiError> {
-    let committed = larder_service::upload_stream(
-        &state.services.database,
-        &state.services.chunks,
-        &user,
-        library_id(&library)?,
-        &entry_path(&query.path)?,
-        body.into_data_stream(),
-    )
-    .await?;
+    let services = &state.services;
+    let (library, path) = (library_id(&library)?, entry_path(&query.path)?);
+    let body = body.into_data_stream();
+    let (database, chunks) = (&services.database, &services.chunks);
+    let committed = match query.base {
+        Some(base) => {
+            larder_service::save_stream(database, chunks, &user, library, &path, body, base).await
+        }
+        None => larder_service::upload_stream(database, chunks, &user, library, &path, body).await,
+    }?;
     Ok(Json(committed.into()))
 }
 
