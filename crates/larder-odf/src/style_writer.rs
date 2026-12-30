@@ -22,7 +22,7 @@ const BULLETS: [&str; 3] = ["\u{2022}", "\u{25E6}", "\u{25AA}"];
 const NUMBER_FORMATS: [&str; 3] = ["1", "a", "i"];
 
 /// The kind of marker a list style gives its items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ListKind {
     /// Bullets.
     Bulleted,

@@ -1675,6 +1675,98 @@ async fn documents_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn word_files_show_and_open_in_the_editor() {
+    let harness = Harness::start("wordfile").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Docs").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let file = |bytes: &[u8], name: &str| {
+        let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+        format!("new File([new Uint8Array([{}])], '{name}')", list.join(","))
+    };
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [{}, {}])",
+        file(
+            include_bytes!("../../larder-odf/tests/fixtures/libreoffice-text.docx"),
+            "plan.docx"
+        ),
+        file(
+            include_bytes!("../../larder-odf/tests/fixtures/libreoffice-picture.docx"),
+            "picture.docx"
+        ),
+    ))
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 2",
+    )
+    .await;
+
+    // Shown as a document, its picture read from the Word file; not
+    // editable as it is, and not converted to other formats.
+    click_text(page, "a.item-name", "picture.docx").await;
+    wait_until(
+        page,
+        "(() => {
+            const img = document.querySelector('article .odt-picture');
+            return img !== null && img.complete && img.naturalWidth === 40;
+        })()",
+    )
+    .await;
+    screenshot(page, "word-file").await;
+    let offered: bool = page
+        .evaluate(
+            "document.querySelector('article.odt-editable') === null
+             && document.querySelector('a[title=\"Download as Markdown\"]') === null",
+        )
+        .await
+        .expect("checked")
+        .into_value()
+        .expect("a boolean");
+    assert!(offered, "neither edited in place nor converted");
+
+    // "Open in editor" makes an editable copy beside it.
+    click_text(page, ".breadcrumbs a.crumb", "Docs").await;
+    click_text(page, "a.item-name", "plan.docx").await;
+    wait_for_text(page, "article h1", "Quarterly plan").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar button", "Open in editor").await;
+    wait_for_text(page, ".crumb.current", "plan.odt").await;
+    wait_until(
+        page,
+        "document.querySelector('article.odt-editable')?.isContentEditable === true",
+    )
+    .await;
+    wait_for_text(page, "article h1", "Quarterly plan").await;
+    assert_eq!(
+        texts(page, "article li").await,
+        [
+            "First point",
+            "Second point\n\nNested point",
+            "Nested point",
+            "Step one",
+            "Step two"
+        ]
+    );
+    click_text(page, ".breadcrumbs a.crumb", "Docs").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 3",
+    )
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn pictures_show_in_documents() {
     let harness = Harness::start("picture").await;
     harness.log_in().await;

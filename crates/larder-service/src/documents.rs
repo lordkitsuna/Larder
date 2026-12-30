@@ -65,6 +65,7 @@ pub async fn document_preview(
         return Ok(None);
     };
     let links = pictures(version);
+    let word = is_word_file(path);
     // Unzipping and parsing take a while on a large document: off the
     // async threads.
     let permit = RENDERING
@@ -75,7 +76,7 @@ pub async fn document_preview(
     // future, but the render runs on, and still counts.
     let html = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        render(&bytes, &links)
+        render(&bytes, &links, word)
     })
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
@@ -107,11 +108,28 @@ async fn read_document(
     Ok(Some((bytes, file.version)))
 }
 
-/// `bytes` as HTML, if they are a text document within the limits.
-fn render(bytes: &[u8], pictures: &PictureLinks) -> Option<String> {
+/// Whether the file at `path` is a Word file, which Larder shows as a
+/// document but doesn't edit (D-088).
+#[must_use]
+pub fn is_word_file(path: &EntryPath) -> bool {
+    path.split_last().is_some_and(|(_, name)| {
+        name.as_str()
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("docx"))
+    })
+}
+
+/// `bytes` as HTML, if they are a text document (or a `word` file) within
+/// the limits.
+fn render(bytes: &[u8], pictures: &PictureLinks, word: bool) -> Option<String> {
     let limits = Limits::default();
     // Whatever is wrong with the file, the page offers its download
     // instead: the reason isn't the viewer's concern.
+    if word {
+        let mut editor = larder_odf::Editor::from_docx(bytes, &limits).ok()?;
+        editor.set_picture_links(pictures.clone());
+        return editor.html();
+    }
     let document = TextDocument::open(bytes, &limits).ok()?;
     let blocks = document.blocks(&limits).ok()?;
     larder_odf::render_html_with(&document, &blocks, pictures)
@@ -150,12 +168,20 @@ pub async fn document_picture(
         return Ok(None);
     };
     let part = part.to_owned();
+    let word = is_word_file(path);
     let picture = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        // Only this part is unpacked.
-        let picture = larder_odf::Package::read_entry(&bytes, &Limits::default(), &part)
-            .ok()
-            .flatten()?;
+        // Only this part is unpacked. A Word file's are where the preview
+        // names them after (D-088).
+        let limits = Limits::default();
+        let picture = if word {
+            let inside = larder_odf::word_picture_source(&part)?;
+            larder_odf::Package::read_zip_entry(&bytes, &limits, &inside)
+        } else {
+            larder_odf::Package::read_entry(&bytes, &limits, &part)
+        }
+        .ok()
+        .flatten()?;
         let media_type = larder_odf::picture_type(&picture)?;
         Some(DocumentPicture {
             bytes: picture,
@@ -249,6 +275,71 @@ pub async fn document_export(
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
     Ok(bytes.map(|bytes| DocumentExport { name, bytes }))
+}
+
+/// Makes a text document of the Word file at `path`, beside it: the same
+/// name ending in `.odt`, or "name (n).odt" if that is taken, with what
+/// Larder keeps of the Word file (D-088). The Word file is not changed.
+/// `None` if it isn't a Word file Larder reads. Not in encrypted
+/// libraries, whose content only browsers read (D-041).
+pub async fn import_word_file(
+    database: &Database,
+    store: Arc<ChunkStore>,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<Option<CommittedFile>, FilesError> {
+    crate::libraries::writable(database, user, id)
+        .await?
+        .plain()?;
+    let Some((folder, file_name)) = path.split_last() else {
+        return Ok(None);
+    };
+    if !is_word_file(path) {
+        return Ok(None);
+    }
+    let stem = file_name
+        .as_str()
+        .rsplit_once('.')
+        .map_or(file_name.as_str(), |(stem, _)| stem);
+    let name: EntryName = format!("{stem}.odt")
+        .parse()
+        .map_err(FilesError::InvalidName)?;
+    let Some((bytes, _)) = read_document(database, store, user, id, path, None).await? else {
+        return Ok(None);
+    };
+    let permit = RENDERING
+        .acquire()
+        .await
+        .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let document = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        // Whatever is wrong with the Word file, the answer is the same:
+        // Larder can't read it.
+        let Ok(editor) = larder_odf::Editor::from_docx(&bytes, &Limits::default()) else {
+            return Ok(None);
+        };
+        editor.to_bytes().map(Some)
+    })
+    .await
+    .map_err(|error| FilesError::Storage(error.to_string()))?
+    .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let Some(document) = document else {
+        return Ok(None);
+    };
+    let body = futures::stream::iter([Ok::<_, Infallible>(document)]);
+    crate::uploads::upload_stream_as(
+        database,
+        writer,
+        user,
+        id,
+        &folder.join(name),
+        body,
+        SaveAs::NewFile,
+    )
+    .await
+    .map(Some)
 }
 
 /// Makes a new, empty text document (A4, one paragraph) named `name` in

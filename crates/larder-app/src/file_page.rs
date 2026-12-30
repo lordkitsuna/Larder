@@ -11,6 +11,7 @@ use leptos_router::hooks::use_query_map;
 use crate::auth::error_message;
 use crate::files_api::DeleteEntry;
 use crate::files_api::FileShown;
+use crate::files_api::OpenWordFile;
 use crate::files_api::RenameEntry;
 use crate::files_api::Viewer;
 use crate::files_api::file_preview;
@@ -132,9 +133,36 @@ fn FileView(preview: FileShown) -> impl IntoView {
             None => view! { <span class="button subtle disabled" aria-disabled="true">{label}</span> }.into_any(),
         }
     };
+    // A Word file is shown as a document, but edited as an `.odt` copy
+    // (D-088).
+    let word = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("docx"));
+    let open_word = ServerAction::<OpenWordFile>::new();
+    {
+        let navigate = use_navigate();
+        Effect::new(move |_| {
+            if let Some(Ok(made)) = open_word.value().get() {
+                navigate(&file_href(&made.library_id, &made.path), Default::default());
+            }
+        });
+    }
+    let word_button = (word && can_write && viewer == Viewer::Document && html.is_some()).then(|| {
+        let (id, path) = place.get_value();
+        view! {
+            <ActionForm action=open_word attr:class="inline-form">
+                <input type="hidden" name="library_id" value=id/>
+                <input type="hidden" name="path" value=path/>
+                <button type="submit" class="button subtle" disabled=move || open_word.pending().get()
+                    title="Make an editable copy beside it: the Word file stays as it is">
+                    "Open in editor"
+                </button>
+            </ActionForm>
+        }
+    });
     // A document Larder reads also downloads as Markdown, a web page
     // (D-084) or a Word file (D-085): what was last saved.
-    let exports = (viewer == Viewer::Document && html.is_some()).then(|| {
+    let exports = (viewer == Viewer::Document && !word && html.is_some()).then(|| {
         let href = |format: &str| format!("{}&format={format}", export_href(&library.id, &path));
         view! {
             <a class="button subtle" href=href("md") download rel="external" title="Download as Markdown">"Markdown"</a>
@@ -143,7 +171,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
         }
     });
     // Documents open for editing for those who may change them (D-078).
-    let editable = (viewer == Viewer::Document && can_write)
+    let editable = (viewer == Viewer::Document && !word && can_write)
         .then(|| html.clone().zip(version))
         .flatten();
     // Text and Markdown up to 1 MiB open in the plain editor, asked for
@@ -211,6 +239,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
             </div>
             <div class="toolbar">
                 {edit_button}
+                {word_button}
                 {sibling(previous, "‹", "Previous file")}
                 {sibling(next, "›", "Next file")}
                 <a class="button subtle" href=history_href(&library.id, &path)>"History"</a>
@@ -229,6 +258,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
             {format_size(size)} " · modified "
             <span title=utc_date_time(changed_at)>{relative_time(now, changed_at)}</span>
         </p>
+        <ActionError value=open_word.value()/>
         {not_editable}
         {body}
         {more}

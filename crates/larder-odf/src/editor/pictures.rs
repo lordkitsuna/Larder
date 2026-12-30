@@ -161,6 +161,18 @@ impl Editor {
     /// The frame showing `part`, of `size` in pixels, as a character of
     /// the text.
     fn new_frame(&mut self, part: &str, title: &str, size: PictureSize) -> Element {
+        let name = self.free_frame_name();
+        self.frame_named(part, title, size, name)
+    }
+
+    /// The frame showing `part`, of `size` in pixels, named `name`.
+    pub(super) fn frame_named(
+        &mut self,
+        part: &str,
+        title: &str,
+        size: PictureSize,
+        name: String,
+    ) -> Element {
         let draw = self.document.prefix(namespace::DRAW, "draw");
         let svg = self.document.prefix(namespace::SVG, "svg");
         let xlink = self.document.prefix(namespace::XLINK, "xlink");
@@ -195,7 +207,7 @@ impl Editor {
             name: format!("{draw}:frame"),
             namespace: Some(Arc::from(namespace::DRAW)),
             attributes: vec![
-                attribute(&draw, namespace::DRAW, "name", self.free_frame_name()),
+                attribute(&draw, namespace::DRAW, "name", name),
                 attribute(&text, namespace::TEXT, "anchor-type", "as-char".to_owned()),
                 attribute(&svg, namespace::SVG, "width", width),
                 attribute(&svg, namespace::SVG, "height", height),

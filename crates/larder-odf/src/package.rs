@@ -35,6 +35,43 @@ pub struct PackageEntry {
     pub data: Vec<u8>,
 }
 
+/// `bytes` as a zip of no more entries than `limits` allow.
+fn open_archive<'a>(
+    bytes: &'a [u8],
+    limits: &Limits,
+) -> Result<ZipArchive<Cursor<&'a [u8]>>, OdfError> {
+    let archive =
+        ZipArchive::new(Cursor::new(bytes)).map_err(|error| OdfError::Zip(error.to_string()))?;
+    if archive.len() > limits.max_entries {
+        return Err(OdfError::TooLarge("too many entries"));
+    }
+    Ok(archive)
+}
+
+/// The entry `path` of `archive`, unpacked within `limits`; `None` if
+/// there is none.
+fn one_entry(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    path: &str,
+    limits: &Limits,
+) -> Result<Option<Vec<u8>>, OdfError> {
+    let Some(index) = archive.index_for_name(path) else {
+        return Ok(None);
+    };
+    if archive
+        .by_index_raw(index)
+        .map_err(|error| OdfError::Zip(error.to_string()))?
+        .encrypted()
+    {
+        return Err(OdfError::Encrypted);
+    }
+    let mut file = archive
+        .by_index(index)
+        .map_err(|error| OdfError::Zip(error.to_string()))?;
+    let declared = file.size();
+    read_limited(&mut file, declared, limits).map(Some)
+}
+
 impl Package {
     /// Reads an OpenDocument file within `limits`.
     ///
@@ -42,11 +79,34 @@ impl Package {
     /// packages protected with a password, and packages past the limits,
     /// whatever sizes their zip headers claim.
     pub fn read(bytes: &[u8], limits: &Limits) -> Result<Self, OdfError> {
-        let mut archive = ZipArchive::new(Cursor::new(bytes))
-            .map_err(|error| OdfError::Zip(error.to_string()))?;
-        if archive.len() > limits.max_entries {
-            return Err(OdfError::TooLarge("too many entries"));
+        let package = Self::read_zip(bytes, limits)?;
+        match package.media_type() {
+            Some(media_type) if media_type.starts_with(MEDIA_TYPE_PREFIX) => {}
+            _ => return Err(OdfError::NotOpenDocument),
         }
+        if let Some(manifest) = package.xml(MANIFEST, limits)?
+            && is_encrypted(&manifest)
+        {
+            return Err(OdfError::Encrypted);
+        }
+        Ok(package)
+    }
+
+    /// One entry of any zip (a Word file's picture, say), unpacked within
+    /// `limits` without unpacking the others; `None` if there is no such
+    /// entry (D-088).
+    pub fn read_zip_entry(
+        bytes: &[u8],
+        limits: &Limits,
+        path: &str,
+    ) -> Result<Option<Vec<u8>>, OdfError> {
+        one_entry(&mut open_archive(bytes, limits)?, path, limits)
+    }
+
+    /// Reads any zip within `limits`, as [`Package::read`] does, but
+    /// without asking for OpenDocument: a Word file, say (D-088).
+    pub(crate) fn read_zip(bytes: &[u8], limits: &Limits) -> Result<Self, OdfError> {
+        let mut archive = open_archive(bytes, limits)?;
         let mut entries = Vec::with_capacity(archive.len());
         let mut total: u64 = 0;
         for index in 0..archive.len() {
@@ -75,17 +135,7 @@ impl Package {
             }
             entries.push(PackageEntry { path, data });
         }
-        let package = Self { entries };
-        match package.media_type() {
-            Some(media_type) if media_type.starts_with(MEDIA_TYPE_PREFIX) => {}
-            _ => return Err(OdfError::NotOpenDocument),
-        }
-        if let Some(manifest) = package.xml(MANIFEST, limits)?
-            && is_encrypted(&manifest)
-        {
-            return Err(OdfError::Encrypted);
-        }
-        Ok(package)
+        Ok(Self { entries })
     }
 
     /// One entry of an OpenDocument file, unpacked within `limits`,
@@ -98,28 +148,9 @@ impl Package {
         limits: &Limits,
         path: &str,
     ) -> Result<Option<Vec<u8>>, OdfError> {
-        let mut archive = ZipArchive::new(Cursor::new(bytes))
-            .map_err(|error| OdfError::Zip(error.to_string()))?;
-        if archive.len() > limits.max_entries {
-            return Err(OdfError::TooLarge("too many entries"));
-        }
-        let one = |archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str| {
-            let Some(index) = archive.index_for_name(path) else {
-                return Ok(None);
-            };
-            if archive
-                .by_index_raw(index)
-                .map_err(|error| OdfError::Zip(error.to_string()))?
-                .encrypted()
-            {
-                return Err(OdfError::Encrypted);
-            }
-            let mut file = archive
-                .by_index(index)
-                .map_err(|error| OdfError::Zip(error.to_string()))?;
-            let declared = file.size();
-            read_limited(&mut file, declared, limits).map(Some)
-        };
+        let mut archive = open_archive(bytes, limits)?;
+        let one =
+            |archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str| one_entry(archive, path, limits);
         let media_type = one(&mut archive, MIMETYPE)?;
         let is_open_document = media_type
             .as_deref()

@@ -2532,3 +2532,9 @@ tr.selected .star,
     border-top: 1px solid var(--border);
   }
 }
+
+/* A one-button form in a toolbar (D-088). */
+.toolbar .inline-form {
+  display: inline-flex;
+  margin: 0;
+}

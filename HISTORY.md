@@ -1018,3 +1018,9 @@ Text, Markdown, CSV and code files up to 1 MiB now have an "Edit" button
 for those who may change them. It opens a plain editor that saves as
 you type, over the version read, keeps the file's line ends, and draws
 Markdown beside the text (D-087).
+
+## 14.4a Word files (2026-12-30)
+Word files (`.docx`) now show as documents, pictures included, and "Open
+in editor" makes an editable `.odt` copy beside them, with headings,
+lists, emphasis, links, tables and pictures kept (D-088). The Word file
+itself is never changed.

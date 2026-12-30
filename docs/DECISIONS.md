@@ -2585,3 +2585,83 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   with mixed line ends has no "Edit". A unit test pins which line ends
   are taken. Not tested: leaving the page mid-save or after a failed
   save; reviewed only.
+
+## D-088 Word files shown, and opened as documents (2026-12-30)
+- Context: 14.4 asks for `.docx` previews rendered on the server, and an
+  "Open in editor" that makes an `.odt` copy beside the Word file with
+  basic formatting kept, the original untouched, reading hostile input
+  within the limits of 14.1.
+- Decision:
+  - One importer serves both: `Editor::from_docx` (larder-odf) reads the
+    Word file into a new text document. The preview renders that
+    document as any other; "Open in editor" saves it beside the Word
+    file as "name.odt", or "name (n).odt" if taken.
+  - The importer reads the zip within the `Limits` (the same reader as
+    OpenDocument, without asking for its `mimetype`), and every XML part
+    with the same depth and node caps. Past any limit the file is
+    refused, never cut short:
+    - all text counts against `max_text`, and so does a share for each
+      paragraph, run, picture and table cell (covered and padding cells
+      included), so a small file can't make millions of them;
+    - tables are at most 64 grid columns (Word's own limit is 63);
+    - at most 2,000 kinds of formatting; each is made once, and runs
+      that show nothing make none;
+    - pictures together stay within `MAX_DOCUMENT_BYTES`.
+  - Kept:
+    - kinds of paragraph from style names ("heading N", "Title",
+      "Subtitle", "Quote", "Intense Quote", "HTML Preformatted") or
+      outline levels (0 to 8 headings, past the sixth shown as the
+      sixth; 9 body text), following `basedOn` at most 16 deep;
+    - alignment;
+    - lists: bulleted or numbered per level from `numbering.xml`,
+      through list styles (`numStyleLink`) and a list's own overrides;
+      the list and level each from the paragraph, else its style;
+      nested levels inside the item before, a nested level of another
+      list id included, as Word and Larder's own Word files write them;
+      the same list after a paragraph or table goes on counting
+      (`text:continue-numbering`). The preview, like the editor's own
+      split lists, still counts each list from 1: a follow-up;
+    - bold, italic, underline, strikethrough, superscript and subscript,
+      from styles and from the text;
+    - fonts, sizes, colours and highlights only where set on the text:
+      styles' fonts would bury it;
+    - external links that pass `is_safe_link`; links within the
+      document (`w:anchor`) keep their text only;
+    - tables with column spans, joined cells and header rows. A cell
+      joined to nothing as wide above it, or across the header's edge,
+      is a cell of its own, its content kept;
+    - raster pictures at the size the Word file shows them, with their
+      description.
+  - Dropped: hidden text (by the run or its styles) and deleted text,
+    field codes (their results stay), symbols (`w:sym`, private font
+    characters), other drawings (shapes, charts, EMF and WMF), comments,
+    notes, headers and footers, page setup.
+  - Both ISO 29500 namespaces (transitional and Strict) are read.
+  - A picture is stored as `Pictures/` and its path in the Word file
+    (targets' `%XX` escapes undone), or, where that path can't be a
+    part name (a space, other letters), `Pictures/larder-word-` and the
+    path in hexadecimal. `word_picture_source` turns either back, so
+    the preview's picture endpoint reads it straight from the `.docx`,
+    one zip entry, without converting the file again.
+  - The file page shows a `.docx` as a document, with "Open in editor"
+    for writers. A Word file is neither edited in place nor offered as
+    Markdown, web page or Word downloads.
+  - Not in encrypted libraries: the server can't read their files
+    (D-041). Their Word files keep the download only.
+- Consequences: Word files show at once, and edit as OpenDocument.
+  Formatting the editor has no control for is lost in the copy.
+- Checked:
+  - tests on Word files that LibreOffice made (headings, emphasis,
+    colour, link, nested and numbered lists, centring, table, picture at
+    its shown size);
+  - a round trip through Larder's own Word files;
+  - hand-made files: spans and joined cells, header rows, hidden,
+    deleted and unsafe content, style loops, Strict namespaces, damaged
+    and oversized files, pictures out of reach, pictures with spaces
+    and other letters in their names, wide and huge tables, thousands
+    of formats and pictures, fields, page breaks, alternate content,
+    styles that hide text, outline levels, list styles, overrides and
+    lists that go on counting, cells joined to nothing;
+  - LibreOffice opens the `.odt` made and shows it as the Word file;
+  - a browser test of the preview with its picture and of "Open in
+    editor".

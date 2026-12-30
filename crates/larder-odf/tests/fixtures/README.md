@@ -10,3 +10,6 @@ or printer), by converting files in this folder:
   (`soffice --headless --convert-to odt:writer8`);
 - `libreoffice-sheet.ods` from a three-line CSV with one formula
   (`soffice --headless --convert-to ods`).
+- `libreoffice-text.docx` and `libreoffice-picture.docx` from the two
+  `.odt` files above
+  (`soffice --headless --convert-to "docx:MS Word 2007 XML"`).

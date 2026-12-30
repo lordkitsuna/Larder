@@ -39,7 +39,7 @@ struct Style {
 }
 
 /// Character formatting. `None` means "as the parent style has it".
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct TextProperties {
     /// Bold (`fo:font-weight` bold, or 600 and up).
     pub bold: Option<bool>,
@@ -63,7 +63,7 @@ pub struct TextProperties {
 }
 
 /// Superscript and subscript.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextPosition {
     /// On the line.
     Normal,
@@ -89,7 +89,7 @@ pub struct ParagraphProperties {
 }
 
 /// Paragraph alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Align {
     /// The start of the line in the writing direction.
     Start,

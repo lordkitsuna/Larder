@@ -124,9 +124,9 @@ fn extension(name: &str) -> String {
     }
 }
 
-/// OpenDocument text documents and templates. Never served inline: shown
-/// rendered, or downloaded.
-const DOCUMENTS: &[&str] = &["odt", "ott"];
+/// OpenDocument text documents and templates, and Word files (D-088).
+/// Never served inline: shown rendered, or downloaded.
+const DOCUMENTS: &[&str] = &["odt", "ott", "docx"];
 
 /// Extensions the server makes thumbnails of (D-030).
 const THUMBNAILS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
@@ -177,6 +177,7 @@ mod tests {
         assert_eq!(preview_kind("clip.webm"), PreviewKind::Video);
         assert_eq!(preview_kind("archive.zip"), PreviewKind::None);
         assert_eq!(preview_kind("Plan.ODT"), PreviewKind::Document);
+        assert_eq!(preview_kind("Plan.docx"), PreviewKind::Document);
         assert_eq!(
             inline_type("Plan.ODT"),
             None,

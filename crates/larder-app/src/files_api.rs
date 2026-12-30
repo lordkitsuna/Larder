@@ -627,6 +627,36 @@ pub async fn create_document(
     })
 }
 
+/// Makes a text document of the Word file at `path`, beside it, and
+/// gives where (D-088). The Word file stays as it is.
+#[server(endpoint = "open_word_file")]
+pub async fn open_word_file(
+    library_id: String,
+    path: String,
+) -> Result<NewDocument, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let path = server::entry_path(&path)?;
+    let committed = larder_service::import_word_file(
+        &services.database,
+        std::sync::Arc::clone(services.chunks.store()),
+        &services.chunks,
+        &user,
+        server::library_id(&library_id)?,
+        &path,
+    )
+    .await
+    .map_err(server::files_error)?
+    .ok_or_else(|| ServerFnError::new("Larder can't read this Word file."))?;
+    let folder = path
+        .split_last()
+        .map(|(folder, _)| folder)
+        .unwrap_or_default();
+    Ok(NewDocument {
+        path: folder.join(committed.name).to_string(),
+        library_id,
+    })
+}
+
 /// A document [`create_document`] made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewDocument {

@@ -15,6 +15,7 @@ mod export;
 mod paste;
 mod pictures;
 mod tables;
+mod word_import;
 
 pub use docx::MAX_DOCX_XML;
 pub use export::MAX_MARKDOWN;
@@ -24,6 +25,7 @@ pub use pictures::MAX_PICTURE_BYTES;
 pub use pictures::PictureRefused;
 pub use tables::MAX_TABLE_SIDE;
 pub use tables::TableChange;
+pub use word_import::word_picture_source;
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;

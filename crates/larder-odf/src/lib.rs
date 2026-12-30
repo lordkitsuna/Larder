@@ -52,6 +52,7 @@ pub use editor::PictureRefused;
 pub use editor::Position;
 pub use editor::Selection;
 pub use editor::TableChange;
+pub use editor::word_picture_source;
 pub use element::Attribute;
 pub use element::Element;
 pub use element::Node;
