@@ -182,6 +182,15 @@ pub fn download_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// Where the document at `path` downloads converted from; the format
+/// (`md`, `html`) goes on the end as `&format=` (D-084).
+#[must_use]
+pub fn export_href(library_id: &str, path: &str) -> String {
+    let mut href = format!("/api/v1/libraries/{library_id}/export?path=");
+    push_query_value(&mut href, path);
+    href
+}
+
 /// Where the pictures inside `version` of the document at `path` load from:
 /// a picture's part name (such as `Pictures/a.png`) goes on the end
 /// (D-081). A version never changes, so the browser may keep them.

@@ -594,8 +594,33 @@ impl<'d> Renderer<'d> {
     }
 }
 
+/// The text an object in a paragraph shows, for exports that keep text:
+/// a note's citation, a field's text as last shown, `[Picture]`; `None`
+/// for bookmarks, comments and the like.
+pub(crate) fn object_text(node: &Node) -> Option<String> {
+    let Node::Element(element) = node else {
+        return None;
+    };
+    if element.is(namespace::TEXT, "note") {
+        let mut citation = String::new();
+        if let Some(cited) = element.child(namespace::TEXT, "note-citation") {
+            text_content(cited, &mut citation);
+        }
+        return Some(citation);
+    }
+    if element.is(namespace::DRAW, "frame") {
+        return Some("[Picture]".to_owned());
+    }
+    if is_mark(element) || element.is(namespace::OFFICE, "annotation") {
+        return None;
+    }
+    let mut text = String::new();
+    text_content(element, &mut text);
+    (!text.is_empty()).then_some(text)
+}
+
 /// The text a block outside the editor's reach shows, if any.
-fn other_text(node: &Node) -> Option<String> {
+pub(crate) fn other_text(node: &Node) -> Option<String> {
     let Node::Element(element) = node else {
         return None;
     };
@@ -827,9 +852,10 @@ impl Pictures<'_> {
         if !is_picture_part(part) {
             return None;
         }
-        // Only the editor's own URLs for pictures not saved yet.
+        // Only the editor's own URLs for pictures not saved yet, or an
+        // export's pictures written in: neither can run anything.
         if let Some(local) = self.links.local.get(part)
-            && local.starts_with("blob:")
+            && (local.starts_with("blob:") || local.starts_with("data:image/"))
         {
             return Some(local.clone());
         }
@@ -988,7 +1014,7 @@ fn text_html(out: &mut String, text: &str) {
 }
 
 /// Escapes `text` for HTML text or a double-quoted attribute.
-fn escape(out: &mut String, text: &str) {
+pub(crate) fn escape(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '&' => out.push_str("&amp;"),

@@ -1694,3 +1694,67 @@ async fn pictures_in_documents_are_served_safely(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "signed in only");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn documents_download_as_markdown_and_web_pages(pool: PgPool) {
+    let (app, cookie, library, _store) = setup(pool).await;
+    let fixture = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-picture.odt");
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{library}/upload?path=/Notes.odt"),
+        &cookie,
+        "application/octet-stream",
+        fixture.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let base = format!("/api/v1/libraries/{library}/export?path=/Notes.odt&format=");
+    let (status, headers, body) =
+        fetch(&app, Method::GET, &format!("{base}md"), &cookie, &[]).await;
+    let markdown = String::from_utf8_lossy(&body).into_owned();
+    assert_eq!(status, StatusCode::OK, "{markdown}");
+    let media_type = text(&headers, header::CONTENT_TYPE);
+    assert!(media_type.starts_with("text/markdown"), "{media_type}");
+    let disposition = text(&headers, header::CONTENT_DISPOSITION);
+    assert!(disposition.contains("Notes.md"), "{disposition}");
+    assert!(markdown.starts_with("Before the picture."), "{markdown}");
+
+    let (status, headers, body) =
+        fetch(&app, Method::GET, &format!("{base}html"), &cookie, &[]).await;
+    let page = String::from_utf8(body).expect("UTF-8");
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let media_type = text(&headers, header::CONTENT_TYPE);
+    assert!(media_type.starts_with("text/html"), "{media_type}");
+    let disposition = text(&headers, header::CONTENT_DISPOSITION);
+    assert!(disposition.starts_with("attachment"), "{disposition}");
+    assert!(disposition.contains("Notes.html"), "{disposition}");
+    let policy = text(&headers, header::CONTENT_SECURITY_POLICY);
+    assert!(policy.starts_with("sandbox"), "{policy}");
+    assert!(page.contains("<title>Notes</title>"), "{page}");
+    assert!(page.contains("data:image/png;base64,"), "{page}");
+
+    let (status, _, _) = fetch(&app, Method::GET, &format!("{base}docx"), &cookie, &[]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "docx isn't offered yet");
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{library}/upload?path=/plain.odt"),
+        &cookie,
+        "application/octet-stream",
+        b"not a zip".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{library}/export?path=/plain.odt&format=md"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not a document");
+    let (status, _, _) = fetch(&app, Method::GET, &format!("{base}md"), "", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "signed in only");
+}

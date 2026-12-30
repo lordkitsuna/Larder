@@ -2370,3 +2370,58 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   that pastes HTML with a script and an `onerror` that never run, sees
   bold, a link and a heading, and keeps them after a reload, and one
   that pastes a picture file.
+
+## D-084 Documents downloaded as Markdown or a web page (2026-12-30)
+- Context: 14.2 offers a document as `.odt` (the file itself), `.docx`,
+  `.html` or `.md`, each carrying what the model knows. This is the
+  last two; `.docx` is its own step.
+- Decision:
+  - `Editor::to_markdown` writes CommonMark with GitHub's tables and
+    strikethrough: headings (a title as `#`, a subtitle as `##`),
+    paragraphs, quotations, code paragraphs as one fenced block, lists
+    with their kinds (from the list style) and nesting, links that the
+    page would follow, bold, italic and strikethrough.
+    - Every item gets its marker, whatever it starts with (`- - a` for
+      one that starts with a list); its content is indented by its
+      marker's width, so `100.` items keep theirs.
+    - Text Markdown reads as marks is escaped (`!` only before `[`, `&`
+      only before what would make a character reference). Each line's
+      start is made safe: leading spaces and tabs go (they would make
+      code), and a line starting with `-`, `+`, `=` or a number and
+      `.`/`)` is escaped.
+    - Emphasis uses `**`, `*`, `~~` where CommonMark's flanking rules
+      let them read, and `<strong>`, `<em>`, `<del>` otherwise (next to
+      punctuation, across a line break, touching other marks).
+    - A table whose cells hold one line each is a pipe table, its first
+      row the header, at its list's indent; otherwise its cells are
+      paragraphs. Objects show their text (a note's citation, a field's
+      text, `[Picture]`). Lists past 48 columns of indent go no deeper.
+    - At most `MAX_MARKDOWN` (8 MiB), else no export.
+    - Checked against cmark-gfm by hand: each test's output reads as
+      meant.
+  - `Editor::to_web_page` is the page Larder shows, as one file: its
+    own style sheet (the page's look, with a print layout), the
+    pictures written in as `data:` URLs (only PNG, JPEG, GIF, WebP and
+    BMP, by their bytes), and the file's name as its title. Within
+    `MAX_HTML` before the pictures go in and `MAX_WEB_PAGE` (64 MiB)
+    after: a picture shown many times is encoded once but counted each
+    time, so a small file can't make a huge page. The pictures go in in
+    one pass over the page.
+  - `GET /api/v1/libraries/{id}/export?path=&format=md|html` converts
+    on the server within the two server-wide render permits it shares
+    with previews (taken before the read), and sends an attachment named after the document,
+    with nosniff and the sandbox CSP. 404 for what Larder can't read.
+  - The file page of a readable document shows "Markdown" and "Web
+    page" beside Download. They convert what was last saved; the
+    editor saves within moments of a change.
+- Consequences: Markdown has no underline, colours, sizes, fonts,
+  alignment or highlight, and these are left out; so are notes' bodies,
+  comments and pictures. Encrypted libraries get no conversion (the
+  server can't read them) until the browser does it (14.2, encrypted
+  documents).
+- Checked: model tests of both exports (structure, escapes and line
+  starts, emphasis fallbacks, list markers and indents, tables in lists,
+  the size limits, a picture shown many times, base64, a LibreOffice
+  document with a picture), a database test of the
+  endpoint (types, names, CSP, bad format, a broken file, signed in
+  only), and a browser test that downloads both from the file page.

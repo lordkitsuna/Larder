@@ -1,0 +1,85 @@
+/* A Larder document saved as a web page (D-084): one page of the
+   document's width, as Larder shows it. */
+body {
+  margin: 0;
+  background: #f1f3f4;
+}
+
+.odt-page {
+  box-sizing: border-box;
+  margin: 24px auto;
+  background: #fff;
+  color: #000;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  font-family: "Liberation Serif", "Times New Roman", serif;
+  font-size: 12pt;
+  line-height: 1.15;
+  overflow-wrap: break-word;
+}
+
+.odt-p {
+  margin: 0;
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+
+.odt-page-break {
+  border-top: 1px dashed #bbb;
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.odt-list {
+  margin: 0;
+  padding-left: 0.5in;
+}
+
+.odt-list-header {
+  list-style: none;
+}
+
+.odt-table {
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+
+.odt-table.odt-wide {
+  width: 100%;
+}
+
+.odt-table td {
+  border: 1px solid #c0c0c0;
+  padding: 2px 6px;
+  vertical-align: top;
+}
+
+.odt-page a {
+  color: #000080;
+}
+
+.odt-picture {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+
+.odt-other {
+  margin: 4px 0;
+  padding-left: 8px;
+  border-left: 3px solid #ddd;
+  color: #5f6368;
+  white-space: pre-wrap;
+}
+
+@media print {
+  body {
+    background: none;
+  }
+
+  .odt-page {
+    margin: 0;
+    box-shadow: none;
+    padding: 0 !important;
+    max-width: none !important;
+  }
+}

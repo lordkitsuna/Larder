@@ -62,6 +62,7 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/{library}/view", get(view))
         .route("/libraries/{library}/thumbnail", get(thumbnail))
         .route("/libraries/{library}/picture", get(document_picture))
+        .route("/libraries/{library}/export", get(document_export))
         .route("/libraries/{library}/zip", get(download_zip))
         // Encrypted libraries: sealed bytes for the browser (D-042).
         .route("/libraries/{library}/sealed", get(sealed_file))
@@ -663,6 +664,66 @@ async fn document_picture(
             .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
             .header("cross-origin-resource-policy", "same-origin"),
         Body::from(picture.bytes),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct ExportQuery {
+    /// The document.
+    path: String,
+    /// `md` or `html`.
+    format: String,
+}
+
+/// `GET /libraries/{library}/export?path=/a.odt&format=md`: a text
+/// document downloaded as Markdown or as a web page (D-084). 404 if it
+/// isn't one Larder reads.
+async fn document_export(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<ExportQuery>,
+) -> Result<Response, ApiError> {
+    let format = match query.format.as_str() {
+        "md" => larder_service::ExportFormat::Markdown,
+        "html" => larder_service::ExportFormat::WebPage,
+        _ => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "the format is md or html".to_owned(),
+            ));
+        }
+    };
+    let export = larder_service::document_export(
+        &state.services.database,
+        Arc::clone(state.services.chunks.store()),
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        format,
+    )
+    .await?
+    .ok_or_else(|| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "not a document Larder reads".to_owned(),
+        )
+    })?;
+    Ok(finish(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, format.media_type())
+            .header(header::CONTENT_LENGTH, export.text.len())
+            .header(
+                header::CONTENT_DISPOSITION,
+                content_disposition(&export.name),
+            )
+            .header(header::CACHE_CONTROL, "private, no-cache")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            // Opened from a link anyway, the page runs nothing.
+            .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
+            .header("cross-origin-resource-policy", "same-origin"),
+        Body::from(export.text),
     ))
 }
 

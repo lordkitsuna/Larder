@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-083.
+Decisions: docs/DECISIONS.md D-001 to D-084.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -83,5 +83,6 @@ packages and XML (D-072), paragraph runs and styles (D-073), blocks, new
 styles and new documents (D-074). 14.2 is under way: saves over the
 version opened (D-075), documents shown as a page (D-076) and the
 editing in the browser (D-077, D-078), new documents (D-079),
-tables (D-080), pictures (D-081, D-082) and formatted paste (D-083)
-are done; next, exports.
+tables (D-080), pictures (D-081, D-082), formatted paste (D-083) and
+Markdown and web-page downloads (D-084) are done; next, `.docx`
+downloads.

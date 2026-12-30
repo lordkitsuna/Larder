@@ -994,3 +994,9 @@ Pasting from a web page, Word or Google Docs keeps headings, lists,
 alignment, bold, italic, underline, colours, sizes, fonts and safe links
 (D-083). The browser parses the HTML; Larder's own code decides what to
 keep. A pasted screenshot goes in as a picture.
+
+## 14.2i Markdown and web-page downloads (2026-12-30)
+A document's page now offers it as Markdown or as a single web page
+with its pictures inside, beside the usual download (D-084). Markdown
+keeps headings, lists, quotations, code, tables, links, bold, italic and
+strikethrough.

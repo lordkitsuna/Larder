@@ -10,10 +10,13 @@
 //! The editor never deletes a table's structure by deleting text: a
 //! selection across cells empties their paragraphs and joins nothing.
 
+mod export;
 mod paste;
 mod pictures;
 mod tables;
 
+pub use export::MAX_MARKDOWN;
+pub use export::MAX_WEB_PAGE;
 pub use pictures::InsertedPicture;
 pub use pictures::MAX_PICTURE_BYTES;
 pub use pictures::PictureRefused;

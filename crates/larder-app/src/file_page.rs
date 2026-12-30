@@ -15,6 +15,7 @@ use crate::files_api::RenameEntry;
 use crate::files_api::Viewer;
 use crate::files_api::file_preview;
 use crate::format::download_href;
+use crate::format::export_href;
 use crate::format::file_href;
 use crate::format::folder_href;
 use crate::format::format_size;
@@ -127,6 +128,15 @@ fn FileView(preview: FileShown) -> impl IntoView {
             None => view! { <span class="button subtle disabled" aria-disabled="true">{label}</span> }.into_any(),
         }
     };
+    // A document Larder reads also downloads as Markdown or a web page
+    // (D-084): what was last saved.
+    let exports = (viewer == Viewer::Document && html.is_some()).then(|| {
+        let href = |format: &str| format!("{}&format={format}", export_href(&library.id, &path));
+        view! {
+            <a class="button subtle" href=href("md") download rel="external" title="Download as Markdown">"Markdown"</a>
+            <a class="button subtle" href=href("html") download rel="external" title="Download as a web page">"Web page"</a>
+        }
+    });
     // Documents open for editing for those who may change them (D-078).
     let editable = (viewer == Viewer::Document && can_write)
         .then(|| html.clone().zip(version))
@@ -169,6 +179,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
                     <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Rename)>"Rename"</button>
                     <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Delete)>"Delete"</button>
                 })}
+                {exports}
                 <a class="button" href=download_href(&library.id, &path) download rel="external">"Download"</a>
             </div>
         </div>

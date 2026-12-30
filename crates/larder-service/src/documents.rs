@@ -25,9 +25,10 @@ use crate::file_download;
 /// small. (`usize` to `u64` loses nothing; a constant can't `try_from`.)
 pub const DOCUMENT_PREVIEW_BYTES: u64 = larder_odf::MAX_DOCUMENT_BYTES as u64;
 
-/// Documents rendered at once, server-wide. Rendering is bounded
-/// ([`larder_odf::MAX_HTML`]) but takes a core for a while on a large
-/// document; anyone with a share link can ask for one.
+/// Documents rendered or exported at once, server-wide. Each is bounded
+/// ([`larder_odf::MAX_HTML`], [`larder_odf::MAX_MARKDOWN`],
+/// [`larder_odf::MAX_WEB_PAGE`]) but takes a core and memory for a while
+/// on a large document; anyone with a share link can ask for a preview.
 static RENDERING: Semaphore = Semaphore::const_new(2);
 
 /// Pictures read out of documents at once, server-wide (D-081). Each read
@@ -164,6 +165,85 @@ pub async fn document_picture(
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
     Ok(picture)
+}
+
+/// A format a text document is downloaded as (D-084).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Markdown, `.md`.
+    Markdown,
+    /// A web page of its own, its pictures written in, `.html`.
+    WebPage,
+}
+
+impl ExportFormat {
+    /// The file extension, without the dot.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::WebPage => "html",
+        }
+    }
+
+    /// The media type.
+    #[must_use]
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Markdown => "text/markdown; charset=utf-8",
+            Self::WebPage => "text/html; charset=utf-8",
+        }
+    }
+}
+
+/// A text document converted for download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentExport {
+    /// The file's name: the document's, with the format's extension.
+    pub name: String,
+    /// What is downloaded.
+    pub text: String,
+}
+
+/// The document at `path`, read as `user`, as `format`. `None` if it
+/// isn't a text document Larder can read, or is past the limits
+/// [`document_preview`] keeps to.
+pub async fn document_export(
+    database: &Database,
+    store: Arc<ChunkStore>,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    format: ExportFormat,
+) -> Result<Option<DocumentExport>, FilesError> {
+    let Some((_, file_name)) = path.split_last() else {
+        return Ok(None);
+    };
+    let stem = file_name
+        .as_str()
+        .rsplit_once('.')
+        .map_or(file_name.as_str(), |(stem, _)| stem)
+        .to_owned();
+    let name = format!("{stem}.{}", format.extension());
+    // The permit first: the read holds the whole document in memory.
+    let permit = RENDERING
+        .acquire()
+        .await
+        .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let Some((bytes, _)) = read_document(database, store, user, id, path, None).await? else {
+        return Ok(None);
+    };
+    let text = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let editor = larder_odf::Editor::open(&bytes, &Limits::default()).ok()?;
+        match format {
+            ExportFormat::Markdown => editor.to_markdown(),
+            ExportFormat::WebPage => editor.to_web_page(&stem),
+        }
+    })
+    .await
+    .map_err(|error| FilesError::Storage(error.to_string()))?;
+    Ok(text.map(|text| DocumentExport { name, text }))
 }
 
 /// Makes a new, empty text document (A4, one paragraph) named `name` in
