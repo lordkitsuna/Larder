@@ -15,6 +15,11 @@ pub struct Limits {
     pub max_depth: usize,
     /// XML nodes (elements, text, comments) in one part.
     pub max_nodes: usize,
+    /// What a text document's paragraphs may read as, all together:
+    /// characters, plus a share for each run and each span around it.
+    /// One `text:s` can stand for any number of spaces, so this caps what
+    /// the XML limits can't.
+    pub max_text: usize,
 }
 
 impl Default for Limits {
@@ -25,6 +30,7 @@ impl Default for Limits {
             max_total_size: 256 << 20,
             max_depth: 256,
             max_nodes: 4_000_000,
+            max_text: 16_000_000,
         }
     }
 }

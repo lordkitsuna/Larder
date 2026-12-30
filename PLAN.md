@@ -435,7 +435,7 @@ Facts this rests on:
   JavaScript. This is still to be confirmed in a spike, together with
   IME input (composition events) and paste.
 
-### 14.1 OpenDocument package and model (larder-odf, no I/O; server and WASM; package and XML done, D-072)
+### 14.1 OpenDocument package and model (larder-odf, no I/O; server and WASM; package and XML done, D-072; paragraph runs and styles done, D-073)
 - Read and write the package: `mimetype`, `META-INF/manifest.xml`,
   `content.xml`, `styles.xml`, `meta.xml`, `settings.xml` and embedded
   pictures.

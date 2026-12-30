@@ -63,7 +63,7 @@ startup, and opens the chunk store in `data_dir`. What works:
 - Phase 14 under way: OpenDocument packages and lossless XML trees in
   `larder-odf` (D-072).
 
-Decisions: docs/DECISIONS.md D-001 to D-072.
+Decisions: docs/DECISIONS.md D-001 to D-073.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -77,5 +77,6 @@ its filter's focus as uploads land (no decision). The owner then planned
 Phases 14 to 17 (2026-12-29): a Rust-built document editor saving
 OpenDocument files, with Office previews and import (14); full-text
 search (15); spreadsheets (16); real-time editing together (17). Their
-decisions are in each PLAN.md section. Under way: 14.1, now the text
-document model over larder-odf's trees.
+decisions are in each PLAN.md section. Under way: 14.1, with packages and
+XML (D-072) and paragraph runs and styles (D-073) done; next, lists and
+tables as blocks, and new formatting as automatic styles.

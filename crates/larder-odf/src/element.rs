@@ -58,10 +58,7 @@ impl Element {
 
     /// The value of the attribute `local` in `namespace`.
     pub fn attribute(&self, namespace: &str, local: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|attribute| attribute.is(namespace, local))
-            .map(|attribute| attribute.value.as_str())
+        find_attribute(&self.attributes, namespace, local)
     }
 
     /// The child elements, in order.
@@ -112,6 +109,19 @@ impl Attribute {
 }
 
 /// The part of a qualified name after its prefix.
-fn local_part(name: &str) -> &str {
+/// The value of the attribute `local` in `namespace` among `attributes`.
+pub(crate) fn find_attribute<'a>(
+    attributes: &'a [Attribute],
+    namespace: &str,
+    local: &str,
+) -> Option<&'a str> {
+    attributes
+        .iter()
+        .find(|attribute| attribute.is(namespace, local))
+        .map(|attribute| attribute.value.as_str())
+}
+
+/// The part of a qualified name after its prefix.
+pub(crate) fn local_part(name: &str) -> &str {
     name.split_once(':').map_or(name, |(_, local)| local)
 }

@@ -925,3 +925,9 @@ written as the standard requires, and XML parts as trees that write back
 everything they read (D-072). Dependencies quick-xml and flate2, with the
 owner's yes. Documents made with LibreOffice round-trip, and LibreOffice
 reads Larder's output identically.
+
+## 14.1b Paragraph runs and styles (2026-12-29)
+`larder-odf` reads a text document's paragraphs as runs of plain text with
+their spans and links, following LibreOffice's whitespace rules case by
+case, writes edited runs back so they read the same, and resolves named and
+automatic styles to the formatting shown (D-073).

@@ -1820,3 +1820,63 @@ previews and search of Phases 14 to 16.
     LibreOffice (`tests/fixtures`, with how they were made).
   - Checked by hand once: LibreOffice converts Larder's rewritten files
     to the same text and CSV as the originals.
+
+## D-073 OpenDocument: paragraphs as runs, styles resolved (2026-12-29)
+The text model of Phase 14 sits over D-072's trees.
+- **Paragraphs are the unit of change.** A paragraph or heading the
+  editor hasn't touched keeps its XML exactly. An edited one is rebuilt
+  from its runs (`read_runs`, `write_runs`); the paragraph element keeps
+  its own attributes.
+- **Runs**: text as plain characters (`'\t'` for a tab, `'\n'` for a line
+  break), each with the chain of `text:span` and `text:a` elements around
+  it, attributes and all (shared, `Arc`). Anything else inside a
+  paragraph (pictures, notes, fields, bookmarks, comments) is an object
+  run, kept whole, in its place; so is an empty span, or one holding only
+  whitespace that collapsed (its whitespace dropped). A wrapper keeps the
+  namespace declarations written on it: a run moved out of it in 14.2 may
+  need them declared elsewhere.
+- **Whitespace as LibreOffice reads it** (each case checked against
+  LibreOffice's own text export, and kept as a test):
+  - a run of spaces, tabs and newlines in the XML is one space, across
+    span boundaries; at the start of a paragraph it is dropped;
+  - `text:s` (with `text:c`), `text:tab` and `text:line-break` are literal,
+    and a space just after them is kept;
+  - marks (bookmarks, reference, change and index marks, empty spans,
+    comments) don't end a run of whitespace; anything else does: fields,
+    notes, frames, annotations, ruby, even `text:soft-page-break`.
+  Writing spells runs back with the same rules: the first space of a run
+  as a character where it can't collapse, the rest as one `text:s`.
+  `write_runs` first normalizes its runs (`normalize`): a carriage return
+  becomes a line break, characters XML forbids go, empty text goes, and
+  neighbours with the same wrappers join. Reading back gives exactly the
+  normalized runs.
+- **A text budget** (`Limits::max_text`, 16 million by default; a
+  `TextBudget` shared by a document's paragraphs): each character costs 1,
+  each run 8 plus 1 per span around it. One `text:s` can stand for any
+  number of spaces, and deep spans are copied into every run, so the XML
+  limits alone don't bound what reading builds. `TextDocument::open` reads
+  every paragraph once against it.
+- **Styles** (`StyleSheet`): common styles from `styles.xml`, automatic
+  styles from `content.xml`, default styles and font faces. A name is
+  looked up among the automatic styles first, then the common ones;
+  parents (`style:parent-style-name`) are always common, at most 32 deep,
+  so loops end. Resolved: bold, italic, underline, strikethrough, font,
+  size, colour, highlight, superscript and subscript; alignment, margins
+  and indent. A percentage size over a length becomes points (`pt`, `pc`,
+  `in`, `cm`, `mm`, `px`), over a percentage one percentage; one that
+  isn't a positive finite number is ignored. The automatic styles of
+  `styles.xml` belong to headers, footers and page layouts and are left
+  out of the body's.
+- **Text documents** (`TextDocument`): media types text, text-template,
+  text-master, text-master-template and text-web (LibreOffice's documents
+  from web pages); `content.xml` must be `office:document-content`. The
+  body's paragraphs are found through lists, sections and tables only.
+  Paragraphs in notes, frames and annotations belong to those objects;
+  tracked deletions and generated indexes are not the body's text.
+- **Tests**: whitespace cases beside LibreOffice's output, runs written
+  and read back (normalized), the budget, style chains and sizes, and the
+  LibreOffice fixture read paragraph by paragraph (through lists and
+  tables), with its formatting resolved and every paragraph rewritten
+  without change. Checked by hand once: LibreOffice reads an edited
+  paragraph with leading, double and trailing spaces, a tab and a break
+  exactly as written.
