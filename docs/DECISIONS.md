@@ -2923,3 +2923,74 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   runs, any copy's text name enough, queries with no word; unit tests for markup,
   hostile markup, clean bodies, snippets and the text formats; a
   browser test of a content search, its marks and the link to the file.
+
+## D-092 Content search: office files (2026-12-30)
+- Context: 15.2 adds the words of office files to content search
+  (D-091): the formats Larder previews (D-088, D-089, D-090).
+- Decision:
+  - **Formats** (`larder_core::indexed_text`): `.odt`, `.ott`, `.ods`,
+    `.ots`, `.odp`, `.otp`, `.docx`, `.xlsx` and `.pptx`, files up to
+    32 MiB as stored, as previews take (D-082). Bigger ones are logged
+    and not indexed. Of the names a content's copies have, an office
+    one decides how its bytes are read.
+  - **What is read** (`larder_odf::office_text`): only the parts that
+    hold words, from a zip opened once, each part unpacked once and
+    read once however many sheets or slides name it:
+    - OpenDocument: `content.xml` (after the `mimetype` and manifest
+      checks every OpenDocument read makes), the text of paragraphs
+      and headings wherever they are (tables, frames, notes, comments),
+      each paragraph apart, spaces, tabs and line breaks kept. Left
+      out: text deleted under tracked changes, comments' authors and
+      dates, note numbers, shapes' titles and descriptions. Sheet names
+      aren't words here.
+    - Word: the main part, then headers, footers, footnotes, endnotes
+      and comments; the text of runs, with their tabs and breaks, each
+      paragraph apart (text boxes too). Deleted text, field codes, tab
+      stops and the fallback copy of `mc:AlternateContent` are left out.
+    - Excel: each sheet's name, then its cells row by row, shared
+      strings put in their cells (so strings no cell uses aren't
+      words; at most 1,048,576 kept, in one string), inline strings,
+      and values: numbers as stored (a date is its serial number),
+      formula results, not formulas. Phonetic readings are left out.
+    - PowerPoint: the slides in the presentation's order, each followed
+      by its notes; DrawingML text, each paragraph apart, without slide
+      numbers and dates filled in by fields.
+    - Hidden sheets and slides are read, unlike in previews: their words
+      are in the file anyone who can open it gets.
+  - **Limits**: 32 MiB unpacked a part, 64 MiB all parts together, at
+    most 4,096 parts (relationships and notes count). Only the first
+    32 MiB of a larger part is unpacked and read (a small file that
+    unpacks to gigabytes costs 32 MiB), and once the total or the count is
+    reached the words read so far are the file's; a file that reaches
+    it before any words is refused. Parts holding words are read as a
+    stream of XML events, not built into trees; relationship parts,
+    small, are. Reading stops once 1 MiB of text is gathered. A part
+    that turns out malformed partway gives the words before the fault;
+    unreadable relationships leave out what they lead to.
+  - A file that isn't a zip, has no main part (a zip of another kind),
+    isn't OpenDocument where it should be, or is protected with a
+    password is logged and not tried again (D-091).
+- Benchmark (`bench_office_text` in larder-odf, ignored; release): a Word
+  file of 30 MiB of XML, 105 KiB zipped, gives its first 1 MiB of text
+  in 23 ms, and all 18 MB of its text in 117 ms. A presentation naming
+  one 6 MiB slide 4,096 times reads it once (a test).
+- Consequences: office files are found by their words like text files,
+  with snippets of their text. Excel dates are found by their serial
+  numbers, not as shown; showing them as formatted would need the
+  number formats the preview reads (D-089), left for later. Word and
+  slide reading here is separate from the previews' readers, which
+  build trees of whole parts for layout; they share the relationship
+  readers.
+- Checked: tests of the words of each fixture format; the text limit
+  (never inside a character, nothing after a cut); a part far past the
+  entry limit read only that far; the total keeping the words before
+  it; files that aren't zips and zips of another kind refused; tracked
+  changes, Word fallbacks, tab stops and field codes left out;
+  paragraphs inside paragraphs (comments, notes, frames, Word text
+  boxes) kept apart, comment authors, note numbers and titles left out;
+  a slide named 4,096 times read once, its notes read and their filled
+  in fields left out; Strict names, inline strings, phonetic readings,
+  hidden sheets, a sheet named twice, an attribute of another namespace
+  called `id`; malformed parts; a database test that finds each fixture
+  by its words, a copy named as text read as Word, and a broken `.docx`
+  logged; the format list in larder-core.

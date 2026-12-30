@@ -176,18 +176,51 @@ pub enum IndexedText {
     Plain,
     /// HTML, XML and SVG: read without their tags.
     Markup,
+    /// Office files: their words unpacked (D-092).
+    Office(OfficeText),
+}
+
+/// The kind of office file whose words are indexed (D-092).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfficeText {
+    /// OpenDocument text, spreadsheets, presentations and their
+    /// templates.
+    OpenDocument,
+    /// `.docx`.
+    Word,
+    /// `.xlsx`.
+    Excel,
+    /// `.pptx`.
+    PowerPoint,
 }
 
 /// Text formats read without their tags.
 const MARKUP: &[&str] = &["html", "htm", "xml", "svg", "vue"];
 
-/// How the text of a file called `name` is indexed, if it is (D-091):
-/// the formats shown as text and Markdown.
+/// How the text of a file called `name` is indexed, if it is: the
+/// formats shown as text and Markdown (D-091), and the office files
+/// shown as documents, spreadsheets and slides (D-092).
 #[must_use]
 pub fn indexed_text(name: &str) -> Option<IndexedText> {
     let extension = extension(name);
     if MARKUP.contains(&extension.as_str()) {
         return Some(IndexedText::Markup);
+    }
+    let office = match extension.as_str() {
+        "docx" => Some(OfficeText::Word),
+        "xlsx" => Some(OfficeText::Excel),
+        "pptx" => Some(OfficeText::PowerPoint),
+        other
+            if DOCUMENTS.contains(&other)
+                || SPREADSHEETS.contains(&other)
+                || PRESENTATIONS.contains(&other) =>
+        {
+            Some(OfficeText::OpenDocument)
+        }
+        _ => None,
+    };
+    if let Some(office) = office {
+        return Some(IndexedText::Office(office));
     }
     (TEXT.contains(&extension.as_str()) || preview_kind(name) == PreviewKind::Markdown)
         .then_some(IndexedText::Plain)
@@ -218,7 +251,21 @@ mod tests {
         assert_eq!(indexed_text("page.html"), Some(IndexedText::Markup));
         assert_eq!(indexed_text("Logo.svg"), Some(IndexedText::Markup));
         assert_eq!(indexed_text("photo.jpg"), None);
-        assert_eq!(indexed_text("report.odt"), None);
+        assert_eq!(indexed_text("report.pdf"), None);
+        for (name, kind) in [
+            ("report.odt", OfficeText::OpenDocument),
+            ("Sums.OTS", OfficeText::OpenDocument),
+            ("deck.odp", OfficeText::OpenDocument),
+            ("letter.docx", OfficeText::Word),
+            ("budget.xlsx", OfficeText::Excel),
+            ("talk.pptx", OfficeText::PowerPoint),
+        ] {
+            assert_eq!(
+                indexed_text(name),
+                Some(IndexedText::Office(kind)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

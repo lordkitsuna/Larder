@@ -808,3 +808,112 @@ async fn encrypted_libraries_are_never_queued(pool: PgPool) {
     .expect("the file is made");
     assert_eq!(queued(&pool).await, 0, "nothing of it is queued");
 }
+
+/// A document the editors' tests use, from larder-odf.
+fn office_fixture(file: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/../larder-odf/tests/fixtures/{file}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("the fixture is there")
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn office_files_are_found_by_their_words(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("office");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    for (name, fixture) in [
+        ("/plan.odt", "libreoffice-text.odt"),
+        ("/plan.docx", "libreoffice-text.docx"),
+        ("/budget.ods", "libreoffice-budget.ods"),
+        ("/budget.xlsx", "libreoffice-budget.xlsx"),
+        ("/deck.odp", "libreoffice-deck.odp"),
+        ("/deck.pptx", "libreoffice-deck.pptx"),
+    ] {
+        write(
+            &database,
+            &store,
+            &alice,
+            id,
+            name,
+            &office_fixture(fixture),
+        )
+        .await;
+    }
+    // A copy named as text: the bytes are still read as a Word file.
+    larder_service::copy_path(&database, &alice, id, &path("/plan.docx"), &path("/"))
+        .await
+        .expect("copying works");
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/plan (1).docx"),
+        &"plan.txt".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    // Not what its name says: logged, taken off the queue, not found.
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/broken.docx",
+        b"quarterly, but no zip",
+    )
+    .await;
+    let mut failed = 0;
+    loop {
+        let report = larder_service::index_queued(&database, store.writer.store())
+            .await
+            .expect("indexing works");
+        failed += report.failed;
+        if report.taken == 0 {
+            break;
+        }
+    }
+    assert_eq!(failed, 1, "the broken file");
+    assert_eq!(queued(&pool).await, 0);
+
+    let mut names: Vec<String> = found(&database, &alice, "quarterly")
+        .await
+        .into_iter()
+        .map(|(_, path, _)| path)
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "/deck.odp",
+            "/deck.pptx",
+            "/plan.docx",
+            "/plan.odt",
+            "/plan.txt"
+        ]
+    );
+    let mut names: Vec<String> = found(&database, &alice, "\"line two\"")
+        .await
+        .into_iter()
+        .map(|(_, path, _)| path)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["/budget.ods", "/budget.xlsx"]);
+    // Snippets from the words, not the zip.
+    let hits = larder_service::search_contents(&database, &alice, "editor")
+        .await
+        .expect("searching works");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    for hit in hits {
+        let words: String = larder_service::snippet_parts(&hit.snippet)
+            .into_iter()
+            .map(|part| part.text)
+            .collect();
+        assert!(words.contains("Ship the editor"), "{words:?}");
+    }
+}

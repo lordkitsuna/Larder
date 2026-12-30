@@ -23,3 +23,6 @@ or printer), by converting files in this folder:
   nested bullets with bold text and other letters, and one with a
   picture and a table (`soffice --headless --convert-to odp`, and
   `--convert-to "pptx:Impress MS PowerPoint 2007 XML"`).
+
+The same files are read for their words by `tests/search_text.rs` and by
+larder-service's content search tests (D-092).

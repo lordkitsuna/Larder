@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use larder_core::IndexedText;
+use larder_core::OfficeText;
 use larder_db::ContentHit;
 use larder_db::ContentText;
 use larder_db::Database;
@@ -13,8 +14,13 @@ use larder_db::DatabaseError;
 use larder_db::IndexOutcome;
 use larder_db::QueuedVersion;
 use larder_db::UserRecord;
+use larder_odf::Limits;
+use larder_odf::OdfError;
+use larder_odf::OfficeFormat;
+use larder_odf::office_text;
 use larder_store::ChunkStore;
 
+use crate::documents::DOCUMENT_PREVIEW_BYTES;
 use crate::libraries::FilesError;
 use crate::search::MIN_SEARCH_LENGTH;
 
@@ -72,10 +78,17 @@ pub async fn index_queued(
     let mut taken = HashSet::new();
     for version in &queued {
         let mut ticket = version.ticket;
+        // Of the names its copies have, an office one first: the bytes
+        // are a zip, whatever another name says.
         let kind = version
             .names
             .iter()
-            .find_map(|name| larder_core::indexed_text(name));
+            .filter_map(|name| larder_core::indexed_text(name))
+            .min_by_key(|kind| match kind {
+                IndexedText::Office(_) => 0,
+                IndexedText::Markup => 1,
+                IndexedText::Plain => 2,
+            });
         if version.indexed {
             // Taken off only if its text is still there when the batch
             // ends (maintenance may delete it meanwhile).
@@ -140,15 +153,23 @@ async fn read_text(
     version: &QueuedVersion,
     kind: IndexedText,
 ) -> Result<String, IndexError> {
+    let size = u64::try_from(version.size).unwrap_or(u64::MAX);
     let read = match kind {
         IndexedText::Plain => u64::try_from(MAX_INDEXED_TEXT).unwrap_or(u64::MAX),
         IndexedText::Markup => MAX_MARKUP_READ,
+        // Zipped: the whole file, if it is one the previews open.
+        IndexedText::Office(_) if size > DOCUMENT_PREVIEW_BYTES => {
+            return Err(IndexError::Read(format!(
+                "{size} bytes, more than office files indexed ({DOCUMENT_PREVIEW_BYTES})"
+            )));
+        }
+        IndexedText::Office(_) => size,
     };
     let bytes = crate::downloads::read_version(
         database,
         Arc::clone(store),
         version.ticket.file_version_id,
-        u64::try_from(version.size).unwrap_or_default(),
+        size,
         read,
     )
     .await
@@ -158,25 +179,49 @@ async fn read_text(
     })?;
     tokio::task::spawn_blocking(move || indexed_body(&bytes, kind))
         .await
+        .map_err(|error| IndexError::Read(error.to_string()))?
         .map_err(|error| IndexError::Read(error.to_string()))
 }
 
+/// What an office file may unpack to while its words are read: less
+/// than a preview may, as the indexer reads files nobody asked to see.
+/// A part past `max_entry_size` is read that far (D-092).
+fn office_limits() -> Limits {
+    Limits {
+        max_entry_size: 32 << 20,
+        max_total_size: 64 << 20,
+        ..Limits::default()
+    }
+}
+
 /// The text indexed for `bytes`, of `kind`: UTF-8 (other bytes replaced),
-/// tags left out of markup, control characters but tabs and line ends
-/// left out, at most [`MAX_INDEXED_TEXT`].
-#[must_use]
-pub fn indexed_body(bytes: &[u8], kind: IndexedText) -> String {
-    let text = String::from_utf8_lossy(bytes);
+/// tags left out of markup, the words of office files unpacked, control
+/// characters but tabs and line ends left out, at most
+/// [`MAX_INDEXED_TEXT`].
+///
+/// # Errors
+/// An office file that can't be read: not of its format, protected with
+/// a password, or unpacking past the limits.
+pub fn indexed_body(bytes: &[u8], kind: IndexedText) -> Result<String, OdfError> {
     let text = match kind {
-        IndexedText::Plain => text.into_owned(),
-        IndexedText::Markup => markup_text(&text),
+        IndexedText::Plain => String::from_utf8_lossy(bytes).into_owned(),
+        IndexedText::Markup => markup_text(&String::from_utf8_lossy(bytes)),
+        IndexedText::Office(office) => {
+            let format = match office {
+                OfficeText::OpenDocument => OfficeFormat::OpenDocument,
+                OfficeText::Word => OfficeFormat::Word,
+                OfficeText::Excel => OfficeFormat::Excel,
+                OfficeText::PowerPoint => OfficeFormat::PowerPoint,
+            };
+            office_text(bytes, format, MAX_INDEXED_TEXT, &office_limits())?
+        }
     };
     let mut body: String = text
         .chars()
         .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
         .collect();
     cut(&mut body, MAX_INDEXED_TEXT);
-    body
+    Ok(body)
 }
 
 /// Cuts `text` to at most `bytes`, at a character's start.
@@ -422,10 +467,10 @@ mod tests {
 
     #[test]
     fn bodies_are_clean_and_bounded() {
-        let body = indexed_body(b"a\x00b\x01c\td\ne\xff", IndexedText::Plain);
+        let body = indexed_body(b"a\x00b\x01c\td\ne\xff", IndexedText::Plain).expect("text reads");
         assert_eq!(body, "abc\td\ne\u{fffd}");
         let long = "é".repeat(MAX_INDEXED_TEXT);
-        let body = indexed_body(long.as_bytes(), IndexedText::Plain);
+        let body = indexed_body(long.as_bytes(), IndexedText::Plain).expect("text reads");
         assert!(body.len() <= MAX_INDEXED_TEXT && body.len() > MAX_INDEXED_TEXT - 2);
     }
 }

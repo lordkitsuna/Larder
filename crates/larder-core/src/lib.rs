@@ -23,6 +23,7 @@ pub use group_role::GroupRole;
 pub use library_id::LibraryId;
 pub use node_id::NodeId;
 pub use preview::IndexedText;
+pub use preview::OfficeText;
 pub use preview::PreviewKind;
 pub use preview::has_thumbnail;
 pub use preview::indexed_text;

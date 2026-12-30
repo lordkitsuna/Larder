@@ -21,7 +21,7 @@ pub const MANIFEST: &str = "META-INF/manifest.xml";
 const MEDIA_TYPE_PREFIX: &str = "application/vnd.oasis.opendocument.";
 
 /// An OpenDocument package: every entry of the zip, in order, unpacked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Package {
     entries: Vec<PackageEntry>,
 }
@@ -36,7 +36,7 @@ pub struct PackageEntry {
 }
 
 /// `bytes` as a zip of no more entries than `limits` allow.
-fn open_archive<'a>(
+pub(crate) fn open_archive<'a>(
     bytes: &'a [u8],
     limits: &Limits,
 ) -> Result<ZipArchive<Cursor<&'a [u8]>>, OdfError> {
@@ -70,6 +70,59 @@ fn one_entry(
         .map_err(|error| OdfError::Zip(error.to_string()))?;
     let declared = file.size();
     read_limited(&mut file, declared, limits).map(Some)
+}
+
+/// Refuses `archive` as [`Package::read_entry`] does, from its `mimetype`
+/// and manifest: not OpenDocument, or protected with a password.
+pub(crate) fn check_open_document(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    limits: &Limits,
+) -> Result<(), OdfError> {
+    let media_type = one_entry(archive, MIMETYPE, limits)?;
+    let is_open_document = media_type
+        .as_deref()
+        .and_then(media_type_of)
+        .is_some_and(|media_type| media_type.starts_with(MEDIA_TYPE_PREFIX));
+    if !is_open_document {
+        return Err(OdfError::NotOpenDocument);
+    }
+    if let Some(manifest) = one_entry(archive, MANIFEST, limits)?
+        && is_encrypted(&XmlDocument::from_bytes(&manifest, MANIFEST, limits)?)
+    {
+        return Err(OdfError::Encrypted);
+    }
+    Ok(())
+}
+
+/// The first `max` bytes of the entry `path` of `archive`, unpacked;
+/// `None` if there is none. For reading words, where the start of a part
+/// too large to unpack whole still has some (D-092): no more than `max`
+/// is ever unpacked, whatever the zip's headers claim.
+pub(crate) fn entry_start(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    path: &str,
+    max: u64,
+) -> Result<Option<Vec<u8>>, OdfError> {
+    use std::io::Read;
+
+    let Some(index) = archive.index_for_name(path) else {
+        return Ok(None);
+    };
+    if archive
+        .by_index_raw(index)
+        .map_err(|error| OdfError::Zip(error.to_string()))?
+        .encrypted()
+    {
+        return Err(OdfError::Encrypted);
+    }
+    let file = archive
+        .by_index(index)
+        .map_err(|error| OdfError::Zip(error.to_string()))?;
+    let mut data = Vec::new();
+    file.take(max)
+        .read_to_end(&mut data)
+        .map_err(|error| OdfError::Zip(error.to_string()))?;
+    Ok(Some(data))
 }
 
 impl Package {
@@ -149,22 +202,8 @@ impl Package {
         path: &str,
     ) -> Result<Option<Vec<u8>>, OdfError> {
         let mut archive = open_archive(bytes, limits)?;
-        let one =
-            |archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str| one_entry(archive, path, limits);
-        let media_type = one(&mut archive, MIMETYPE)?;
-        let is_open_document = media_type
-            .as_deref()
-            .and_then(media_type_of)
-            .is_some_and(|media_type| media_type.starts_with(MEDIA_TYPE_PREFIX));
-        if !is_open_document {
-            return Err(OdfError::NotOpenDocument);
-        }
-        if let Some(manifest) = one(&mut archive, MANIFEST)?
-            && is_encrypted(&XmlDocument::from_bytes(&manifest, MANIFEST, limits)?)
-        {
-            return Err(OdfError::Encrypted);
-        }
-        one(&mut archive, path)
+        check_open_document(&mut archive, limits)?;
+        one_entry(&mut archive, path, limits)
     }
 
     /// An empty package of `media_type`, with no manifest yet.

@@ -560,7 +560,7 @@ Facts this rests on:
   - removal after deletion;
   - e2e for a content search.
 
-### 15.2 Office and OpenDocument text
+### 15.2 Office and OpenDocument text (done, D-092)
 Text from `.odt`, `.ods`, `.odp`, `.docx`, `.xlsx` and `.pptx`, with limits
 on how much is unpacked, so a small zip that expands to gigabytes is
 refused.

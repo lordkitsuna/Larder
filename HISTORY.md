@@ -1042,3 +1042,9 @@ matches, with the words marked in a snippet (D-091). Text, Markdown,
 CSV, JSON, code and web pages are indexed in the background within
 seconds of being written; existing files are indexed after the upgrade.
 Encrypted libraries are never indexed.
+
+## 15.2 Office files in content search (2026-12-30)
+OpenDocument text, spreadsheets and presentations, and Word, Excel and
+PowerPoint files are now found by their words, with snippets (D-092).
+Only the parts holding words are unpacked, within limits, so a small
+file that unpacks to gigabytes is refused.
