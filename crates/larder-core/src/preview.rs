@@ -14,6 +14,8 @@ pub enum PreviewKind {
     Document,
     /// Spreadsheets, rendered to HTML tables on the server (D-089).
     Spreadsheet,
+    /// Presentations, rendered to HTML slides on the server (D-090).
+    Slides,
     /// No viewer: offer the download.
     None,
 }
@@ -134,6 +136,10 @@ const DOCUMENTS: &[&str] = &["odt", "ott", "docx"];
 /// Never served inline: shown rendered, or downloaded.
 const SPREADSHEETS: &[&str] = &["ods", "ots", "xlsx"];
 
+/// OpenDocument presentations and templates, and PowerPoint files
+/// (D-090). Never served inline: shown rendered, or downloaded.
+const PRESENTATIONS: &[&str] = &["odp", "otp", "pptx"];
+
 /// Extensions the server makes thumbnails of (D-030).
 const THUMBNAILS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
@@ -156,6 +162,9 @@ pub fn preview_kind(name: &str) -> PreviewKind {
     }
     if SPREADSHEETS.contains(&extension.as_str()) {
         return PreviewKind::Spreadsheet;
+    }
+    if PRESENTATIONS.contains(&extension.as_str()) {
+        return PreviewKind::Slides;
     }
     PreviewKind::None
 }
@@ -189,6 +198,8 @@ mod tests {
         assert_eq!(preview_kind("Plan.docx"), PreviewKind::Document);
         assert_eq!(preview_kind("Sums.ODS"), PreviewKind::Spreadsheet);
         assert_eq!(preview_kind("Sums.xlsx"), PreviewKind::Spreadsheet);
+        assert_eq!(preview_kind("Talk.ODP"), PreviewKind::Slides);
+        assert_eq!(preview_kind("Talk.pptx"), PreviewKind::Slides);
         assert_eq!(
             inline_type("Plan.ODT"),
             None,

@@ -491,7 +491,7 @@ A plain editor (a text area) for text, Markdown, CSV and code files up to
 1 MiB, with the same versioning and conflict check, and a Markdown preview
 beside it.
 
-### 14.4 Office preview and import (under way; done: Word files D-088, spreadsheets D-089)
+### 14.4 Office preview and import (done: Word files D-088, spreadsheets D-089, presentations D-090)
 - Previews in the browser, rendered on the server:
   - `.docx` as a document;
   - `.xlsx` as tables, one per sheet;
@@ -503,6 +503,10 @@ beside it.
 - Follow-up: the preview and editor count a list that goes on
   counting (`text:continue-numbering`) from 1 again; LibreOffice and
   Word files count on (D-088).
+- Follow-up: pictures in documents and slides on a shared link load
+  from the signed-in picture endpoint (D-081), so a visitor who isn't
+  signed in sees them broken. Serve them through the link, or show the
+  placeholder there (D-090).
 
 ### Not in this phase
 - Real-time editing by several people at once: Phase 17.

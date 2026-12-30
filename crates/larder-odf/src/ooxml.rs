@@ -16,6 +16,61 @@ pub(crate) const R: [&str; 2] = [
     "http://purl.oclc.org/ooxml/officeDocument/relationships",
 ];
 
+/// DrawingML, where pictures are.
+pub(crate) const A: [&str; 2] = [
+    "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "http://purl.oclc.org/ooxml/drawingml/main",
+];
+
+/// Markup compatibility: one choice of content, and its fallback.
+pub(crate) const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+/// Where the pictures of a Word or PowerPoint file go in what Larder
+/// makes of it: their path in the file follows (D-088, D-090).
+pub(crate) const OFFICE_PICTURES: &str = "Pictures/";
+
+/// The start of the name of a picture whose path in the Word file can't
+/// be a part name as it is: the path follows in hexadecimal.
+const HEX_NAMED: &str = "larder-word-";
+
+/// The part of a Word or PowerPoint file that the picture `part`, in
+/// what [`crate::Editor::from_docx`] or [`crate::slides_html`] made of
+/// it, was read from (D-088, D-090). `None` for a part
+/// that names none.
+#[must_use]
+pub fn office_picture_source(part: &str) -> Option<String> {
+    let inside = part.strip_prefix(OFFICE_PICTURES)?;
+    let Some(hex) = inside.strip_prefix(HEX_NAMED) else {
+        return Some(inside.to_owned());
+    };
+    let (hex, _) = hex.rsplit_once('.')?;
+    let digits = hex.as_bytes();
+    if digits.len() % 2 != 0 {
+        return None;
+    }
+    let bytes = digits
+        .chunks(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// The name a picture at `source` in the file is stored under, its
+/// `extension` given, so [`office_picture_source`] finds it again; `None`
+/// if its path is too long for a part name.
+pub(crate) fn picture_part(source: &str, extension: &str) -> Option<String> {
+    let named = format!("{OFFICE_PICTURES}{source}");
+    if crate::is_picture_part(&named) && !source.starts_with(HEX_NAMED) {
+        return Some(named);
+    }
+    let hex: String = source.bytes().map(|byte| format!("{byte:02x}")).collect();
+    let named = format!("{OFFICE_PICTURES}{HEX_NAMED}{hex}.{extension}");
+    crate::is_picture_part(&named).then_some(named)
+}
+
 /// Relationships between parts.
 const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
@@ -59,7 +114,7 @@ pub(crate) struct Relationship {
 
 /// The relationships in the part at `path`, their targets as package
 /// paths (from `folder` where relative).
-fn package_relationships(
+pub(crate) fn package_relationships(
     package: &Package,
     path: &str,
     folder: &str,
@@ -191,4 +246,17 @@ impl MainPart {
                 |found| found.target.clone(),
             )
     }
+}
+
+/// The content of `mc:AlternateContent` to read: its first choice, else
+/// its fallback.
+pub(crate) fn alternative(content: &Element) -> Option<&Element> {
+    content
+        .elements()
+        .find(|each| is_in(each, &[MC], "Choice"))
+        .or_else(|| {
+            content
+                .elements()
+                .find(|each| is_in(each, &[MC], "Fallback"))
+        })
 }

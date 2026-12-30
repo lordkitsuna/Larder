@@ -1,5 +1,5 @@
 //! OpenDocument text files shown as HTML (D-076), and Word files (D-088)
-//! and spreadsheets (D-089) too.
+//! spreadsheets (D-089) and presentations (D-090) too.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use larder_db::UserRecord;
 use larder_odf::Limits;
 use larder_odf::PictureLinks;
 use larder_odf::SheetFormat;
+use larder_odf::SlideFormat;
 use larder_odf::TextDocument;
 use larder_store::ChunkStore;
 use tokio::sync::Semaphore;
@@ -130,17 +131,24 @@ enum FileKind {
     Word,
     /// A spreadsheet (D-089).
     Sheet(SheetFormat),
+    /// A presentation (D-090).
+    Slides(SlideFormat),
 }
 
 /// What the file at `path` is, by its name.
 fn file_kind(path: &EntryPath) -> FileKind {
-    let sheet = path
+    let name = path
         .split_last()
-        .and_then(|(_, name)| SheetFormat::of_name(name.as_str()));
-    match sheet {
-        Some(format) => FileKind::Sheet(format),
-        None if is_word_file(path) => FileKind::Word,
-        None => FileKind::Text,
+        .map(|(_, name)| name.as_str())
+        .unwrap_or_default();
+    if let Some(format) = SheetFormat::of_name(name) {
+        FileKind::Sheet(format)
+    } else if let Some(format) = SlideFormat::of_name(name) {
+        FileKind::Slides(format)
+    } else if is_word_file(path) {
+        FileKind::Word
+    } else {
+        FileKind::Text
     }
 }
 
@@ -152,6 +160,7 @@ fn render(bytes: &[u8], pictures: &PictureLinks, kind: FileKind) -> Option<Strin
     // instead: the reason isn't the viewer's concern.
     match kind {
         FileKind::Sheet(format) => larder_odf::spreadsheet_html(bytes, format, &limits).ok(),
+        FileKind::Slides(format) => larder_odf::slides_html(bytes, format, &limits, pictures).ok(),
         FileKind::Word => {
             let mut editor = larder_odf::Editor::from_docx(bytes, &limits).ok()?;
             editor.set_picture_links(pictures.clone());
@@ -198,14 +207,18 @@ pub async fn document_picture(
         return Ok(None);
     };
     let part = part.to_owned();
-    let word = is_word_file(path);
+    // Word and PowerPoint files' pictures are named after their place
+    // in the file (D-088, D-090).
+    let office = matches!(
+        file_kind(path),
+        FileKind::Word | FileKind::Slides(SlideFormat::PowerPoint)
+    );
     let picture = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        // Only this part is unpacked. A Word file's are where the preview
-        // names them after (D-088).
+        // Only this part is unpacked.
         let limits = Limits::default();
-        let picture = if word {
-            let inside = larder_odf::word_picture_source(&part)?;
+        let picture = if office {
+            let inside = larder_odf::office_picture_source(&part)?;
             larder_odf::Package::read_zip_entry(&bytes, &limits, &inside)
         } else {
             larder_odf::Package::read_entry(&bytes, &limits, &part)

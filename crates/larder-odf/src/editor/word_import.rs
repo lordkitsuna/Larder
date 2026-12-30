@@ -34,10 +34,14 @@ use crate::TextProperties;
 use crate::Wrapper;
 use crate::element;
 use crate::namespace;
+use crate::ooxml::A;
+use crate::ooxml::MC;
 use crate::ooxml::R;
 use crate::ooxml::Relationship;
+use crate::ooxml::alternative;
 use crate::ooxml::attribute_in;
 use crate::ooxml::is_in;
+use crate::ooxml::picture_part;
 use crate::ooxml::plain;
 use crate::package::Package;
 use crate::picture::PictureSize;
@@ -49,12 +53,6 @@ const W: [&str; 2] = [
     "http://purl.oclc.org/ooxml/wordprocessingml/main",
 ];
 
-/// DrawingML, where pictures are.
-const A: [&str; 2] = [
-    "http://schemas.openxmlformats.org/drawingml/2006/main",
-    "http://purl.oclc.org/ooxml/drawingml/main",
-];
-
 /// Where drawings sit in the text.
 const WP: [&str; 2] = [
     "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
@@ -64,59 +62,11 @@ const WP: [&str; 2] = [
 /// Older pictures, in VML.
 const VML: &str = "urn:schemas-microsoft-com:vml";
 
-/// Markup compatibility: one choice of content, and its fallback.
-const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-
-/// Where a Word file's pictures go in the document made of it: their path
-/// in the Word file follows.
-const WORD_PICTURES: &str = "Pictures/";
-
-/// The start of the name of a picture whose path in the Word file can't
-/// be a part name as it is: the path follows in hexadecimal.
-const HEX_NAMED: &str = "larder-word-";
-
 /// The widest table read, in grid columns: Word's own limit is 63.
 const MAX_WORD_COLUMNS: usize = 64;
 
 /// The most kinds of formatting read from one Word file.
 const MAX_TEXT_STYLES: usize = 2_000;
-
-/// The part of the Word file that the picture `part`, in a document
-/// [`Editor::from_docx`] made, was read from (D-088). `None` for a part
-/// that names none.
-#[must_use]
-pub fn word_picture_source(part: &str) -> Option<String> {
-    let inside = part.strip_prefix(WORD_PICTURES)?;
-    let Some(hex) = inside.strip_prefix(HEX_NAMED) else {
-        return Some(inside.to_owned());
-    };
-    let (hex, _) = hex.rsplit_once('.')?;
-    let digits = hex.as_bytes();
-    if digits.len() % 2 != 0 {
-        return None;
-    }
-    let bytes = digits
-        .chunks(2)
-        .map(|pair| {
-            let pair = std::str::from_utf8(pair).ok()?;
-            u8::from_str_radix(pair, 16).ok()
-        })
-        .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes).ok()
-}
-
-/// The name a picture at `source` in the Word file is stored under, its
-/// `extension` given, so [`word_picture_source`] finds it again; `None`
-/// if its path is too long for a part name.
-fn picture_part(source: &str, extension: &str) -> Option<String> {
-    let named = format!("{WORD_PICTURES}{source}");
-    if crate::is_picture_part(&named) && !source.starts_with(HEX_NAMED) {
-        return Some(named);
-    }
-    let hex: String = source.bytes().map(|byte| format!("{byte:02x}")).collect();
-    let named = format!("{WORD_PICTURES}{HEX_NAMED}{hex}.{extension}");
-    crate::is_picture_part(&named).then_some(named)
-}
 
 /// English Metric Units in a pixel (at 96 to the inch).
 const EMU_PER_PIXEL: u64 = 9_525;
@@ -1357,19 +1307,6 @@ fn element_text(element: &Element) -> String {
             _ => None,
         })
         .collect()
-}
-
-/// The content of `mc:AlternateContent` to read: its first choice, else
-/// its fallback.
-fn alternative(content: &Element) -> Option<&Element> {
-    content
-        .elements()
-        .find(|each| is_in(each, &[MC], "Choice"))
-        .or_else(|| {
-            content
-                .elements()
-                .find(|each| is_in(each, &[MC], "Fallback"))
-        })
 }
 
 /// A picture found in a drawing.

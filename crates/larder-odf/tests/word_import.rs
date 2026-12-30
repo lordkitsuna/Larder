@@ -403,7 +403,7 @@ fn pictures_with_any_name_are_found_again() {
         .collect();
     let sources: Vec<Option<String>> = parts
         .iter()
-        .map(|part| larder_odf::word_picture_source(part))
+        .map(|part| larder_odf::office_picture_source(part))
         .collect();
     assert_eq!(
         sources,
@@ -414,7 +414,7 @@ fn pictures_with_any_name_are_found_again() {
         "each picture names its part in the Word file: {parts:?}"
     );
     assert_eq!(
-        larder_odf::word_picture_source("Pictures/word/media/image1.png").as_deref(),
+        larder_odf::office_picture_source("Pictures/word/media/image1.png").as_deref(),
         Some("word/media/image1.png")
     );
     for nothing in [
@@ -422,7 +422,11 @@ fn pictures_with_any_name_are_found_again() {
         "Pictures/larder-word-zz.png",
         "Pictures/larder-word-abc.png",
     ] {
-        assert_eq!(larder_odf::word_picture_source(nothing), None, "{nothing}");
+        assert_eq!(
+            larder_odf::office_picture_source(nothing),
+            None,
+            "{nothing}"
+        );
     }
 }
 

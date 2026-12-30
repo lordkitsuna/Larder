@@ -18,3 +18,8 @@ or printer), by converting files in this folder:
   percentage formats, a merged cell and a formula
   (`soffice --headless --convert-to ods`, and
   `--convert-to "xlsx:Calc MS Excel 2007 XML"`).
+- `libreoffice-deck.odp` and `libreoffice-deck.pptx` from a
+  hand-written flat presentation (`.fodp`): a title slide, a slide of
+  nested bullets with bold text and other letters, and one with a
+  picture and a table (`soffice --headless --convert-to odp`, and
+  `--convert-to "pptx:Impress MS PowerPoint 2007 XML"`).

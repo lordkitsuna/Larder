@@ -2731,3 +2731,79 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   - number formats, including rounding, sections, elapsed time and
     scaling (unit tests);
   - a browser test of both files and their sheet links.
+
+## D-090 Presentations shown as slides (2026-12-30)
+- Context: 14.4 asks for `.pptx` previews as slides with text and
+  pictures, and the same for `.odp`, rendered on the server within the
+  limits of 14.1. Presentation editing is not planned (the owner,
+  2026-12-29).
+- Decision:
+  - `larder_odf::slides_html` reads `.odp` and `.otp` (OpenDocument)
+    and `.pptx` (PowerPoint) into slides of placed shapes and writes
+    HTML: each slide a box of the deck's aspect ratio, each shape placed
+    by shares of it (`left`, `top`, `width`, `height` in percent), text
+    sized in `cqw`, shares of the slide's width, so a slide scales as a
+    whole. The box's `aspect-ratio` is width over height, so slides
+    wider than 1,000 points (A3, PowerPoint's largest) keep their shape. Every value is escaped; numbers are written by Larder, finite
+    and bounded.
+  - Shown: text with its paragraphs, bullets and levels, alignment,
+    bold, italic, underline and size, and where it sits in its shape
+    (top, middle, bottom); raster pictures, loaded from the file through
+    the document picture endpoint (D-081), others marked as a picture;
+    tables with their spans. PowerPoint placeholders without a place of
+    their own take their layout's, else their master's, by index and
+    type (a layout's placeholder without a place defers to the
+    master's); groups map their children's coordinates; `normAutofit`
+    scales text; a bullet in a symbol font (Wingdings, Symbol, Webdings,
+    or a private-use character) shows as "•"; `mc:AlternateContent`
+    shows its first choice, as Word import does. Slides with `show` "0"
+    or "false" are hidden. OpenDocument text takes its look from
+    automatic and common styles (paragraph, text, graphic and
+    presentation families, through their parents), collapses white
+    space as the standard says (`text:s` keeps it), and gives empty
+    lines and list headers no bullet. A shape with only a
+    `draw:transform` is placed by its move; turns aren't shown.
+  - Not shown: fills, lines and shapes without text, themes and
+    backgrounds, masters' own shapes, animations, notes, charts and
+    other drawings, empty placeholders, hidden slides. Sizes a file
+    doesn't set are a placeholder's usual (titles 40 pt, bodies 24 to
+    28 pt, other text 18 pt). OpenDocument lists all show "•".
+  - PowerPoint pictures are named as Word's are (D-088):
+    `Pictures/` and their path in the file, or that path in
+    hexadecimal; `office_picture_source` turns either back. The naming
+    moved to `ooxml.rs`, shared by both.
+  - Hostile input: the zip and every part are read within the `Limits`;
+    a slide part, layout, master or relationships part is read once,
+    however often named, and entries are found through an index.
+    Shown: at most 300 slides, 20,000 shapes in all, 20,000 bytes of
+    text a shape, `max_text` of text in all (each paragraph, run and
+    cell counted as 16 bytes more, for its markup), 100 by 100 cells a
+    table, groups and lists 16 deep. Once the text is spent no more
+    shapes are read. The HTML stops after the paragraph, cell or shape
+    that takes it past `MAX_HTML`, still well formed. Past any limit a
+    note says what is left out.
+  - The page shows presentations with the `Slides` viewer, for shared
+    links too. Pictures load through the signed-in picture endpoint
+    (D-081), so a visitor to a shared link who isn't signed in sees
+    them broken, as in documents: a follow-up in PLAN.md. Encrypted
+    libraries keep the download only (D-041).
+- Consequences: presentations show at once, as slides of their shape.
+  Their look is approximate: no theme colours or backgrounds.
+- Checked:
+  - LibreOffice's `.odp` and `.pptx` of one deck show the same: a title
+    slide, bullets with a nested level, bold, other letters, a picture
+    at its place and a table;
+  - hand-made PowerPoint files: placeholders placed by their layout,
+    by type and index, and by the master when the layout's has no
+    place; sizes, `normAutofit`, levels, bullets, `buNone` and symbol
+    fonts; groups; `AlternateContent`; pictures that can't be shown;
+    table spans; hidden (`0`, `false`) and repeated slides; escaping;
+    300 and more slides; 25,000 shapes; a flood of placeholders; 300
+    slides on a layout with long relationships; one slide past
+    `MAX_HTML`; deep groups, noted; long text; files of the wrong kind;
+  - OpenDocument files: hidden slides, nested lists, list headers and
+    empty lines, empty placeholders, text in shapes, A3 slides, tables
+    with covered cells, `text:s` and white space, a moved shape;
+  - lengths, group transforms with child offsets, moves, white space,
+    symbol fonts and bounded numbers (unit tests);
+  - a browser test of both files, their slides and pictures.

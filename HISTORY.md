@@ -1030,3 +1030,8 @@ Spreadsheets (`.ods`, `.ots`, `.xlsx`) now show as tables, one per sheet,
 with column letters, row numbers, merged cells and Excel's number and
 date formats (D-089). Large and hostile files show their first rows and
 columns with a note.
+
+## 14.4c Presentations (2026-12-30)
+Presentations (`.odp`, `.otp`, `.pptx`) now show as slides of their own
+shape, with their text, bullets, pictures and tables where the file puts
+them (D-090). That completes 14.4, Office previews and import.

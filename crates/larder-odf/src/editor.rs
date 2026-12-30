@@ -25,7 +25,6 @@ pub use pictures::MAX_PICTURE_BYTES;
 pub use pictures::PictureRefused;
 pub use tables::MAX_TABLE_SIDE;
 pub use tables::TableChange;
-pub use word_import::word_picture_source;
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;

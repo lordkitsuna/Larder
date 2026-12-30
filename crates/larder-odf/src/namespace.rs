@@ -15,6 +15,9 @@ pub const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 pub const DRAW: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 /// `fo:` formatting properties borrowed from XSL-FO.
 pub const FO: &str = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+/// `presentation:` slides' placeholders, classes and transitions.
+pub const PRESENTATION: &str = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
+
 /// `svg:` sizes and positions borrowed from SVG.
 pub const SVG: &str = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 /// `number:` number and date formats.

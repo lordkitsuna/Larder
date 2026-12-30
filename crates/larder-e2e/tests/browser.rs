@@ -1851,6 +1851,83 @@ async fn spreadsheets_show_as_tables() {
 }
 
 #[tokio::test]
+async fn presentations_show_their_slides() {
+    let harness = Harness::start("slides").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Talks").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Talks").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let file = |bytes: &[u8], name: &str| {
+        let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+        format!("new File([new Uint8Array([{}])], '{name}')", list.join(","))
+    };
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [{}, {}])",
+        file(
+            include_bytes!("../../larder-odf/tests/fixtures/libreoffice-deck.odp"),
+            "deck.odp"
+        ),
+        file(
+            include_bytes!("../../larder-odf/tests/fixtures/libreoffice-deck.pptx"),
+            "deck.pptx"
+        ),
+    ))
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 2",
+    )
+    .await;
+
+    for name in ["deck.odp", "deck.pptx"] {
+        click_text(page, "a.item-name", name).await;
+        wait_for_text(page, "#slide-1 .slide-text p", "Quarterly review").await;
+        assert_eq!(
+            texts(page, "#slide-2 .slide-text p").await,
+            [
+                "Goals",
+                "•Ship the editor",
+                "•With tables",
+                "•Café and 日本語"
+            ],
+            "{name}: the bullets and their levels"
+        );
+        assert_eq!(
+            texts(page, ".slide-number").await,
+            ["1 / 3", "2 / 3", "3 / 3"],
+            "{name}"
+        );
+        // The picture loads from the file (40 pixels wide), drawn at its
+        // place: 8 cm of a 28 cm slide.
+        let loaded = "(() => {
+            const img = document.querySelector('#slide-3 .slide-picture');
+            const slide = document.querySelector('#slide-3 .slide-page');
+            return img !== null && img.complete && img.naturalWidth === 40
+                && Math.abs(img.getBoundingClientRect().width / slide.getBoundingClientRect().width - 8 / 28) < 0.01;
+        })()";
+        wait_until(page, loaded).await;
+        if name == "deck.pptx" {
+            screenshot(page, "slides").await;
+        }
+        click_text(page, ".breadcrumbs a.crumb", "Talks").await;
+        wait_until(
+            page,
+            "document.querySelectorAll('.item-table tbody tr').length === 2",
+        )
+        .await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn pictures_show_in_documents() {
     let harness = Harness::start("picture").await;
     harness.log_in().await;

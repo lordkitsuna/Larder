@@ -211,6 +211,7 @@ pub(crate) mod server {
             PreviewKind::Pdf => Viewer::Pdf,
             PreviewKind::Document => Viewer::Document,
             PreviewKind::Spreadsheet => Viewer::Spreadsheet,
+            PreviewKind::Slides => Viewer::Slides,
             PreviewKind::None => Viewer::None,
         };
         let (mut text, mut html, mut truncated, mut version) = (None, None, false, None);
@@ -249,7 +250,10 @@ pub(crate) mod server {
                 }
             }
         }
-        if matches!(viewer, Viewer::Document | Viewer::Spreadsheet) {
+        if matches!(
+            viewer,
+            Viewer::Document | Viewer::Spreadsheet | Viewer::Slides
+        ) {
             let store = std::sync::Arc::clone(services.chunks.store());
             let shown = path.to_string();
             let pictures = move |version| larder_odf::PictureLinks {
@@ -1187,6 +1191,8 @@ pub enum Viewer {
     Document,
     /// A spreadsheet, as HTML tables from the server (D-089).
     Spreadsheet,
+    /// A presentation, as HTML slides from the server (D-090).
+    Slides,
     None,
 }
 
