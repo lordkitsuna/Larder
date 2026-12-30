@@ -2035,3 +2035,133 @@ rather than separate sheets, and A4 for new documents.
   fixture rendered (formatting, lists, table, links), a hostile document
   (script, `javascript:` link, CSS injection), headings and empty
   paragraphs, and a browser test opening an uploaded `.odt`.
+
+## D-077 The editor's operations live in the model (2026-12-30)
+`larder_odf::Editor` does every edit, so the browser code only maps
+events and selections onto it. It is pure Rust, tested natively, and
+built into the WASM bundle.
+- **Positions:** a paragraph's index in reading order (`data-p`) and a
+  UTF-16 offset, as browsers count selections. A tab or line break
+  counts one; an object counts one if it shows and none if it doesn't
+  (bookmarks). In the HTML, a `<br class="odt-fill">` keeps an empty
+  line or a closing line break and counts as nothing. Objects carry
+  `contenteditable="false"`.
+- **Operations:**
+  - inserting text, inheriting the formatting before it, or a format
+    chosen at the caret;
+  - deleting a range: Backspace and Delete take a whole character
+    outside the BMP;
+  - splitting (Enter): a new list item in lists; in an empty item it
+    leaves the list; after a heading, body text follows;
+  - formatting over a range: toggles (off only if all of it is on),
+    clearing, and links;
+  - paragraph styles (LibreOffice's names: Text body, Heading 1–6,
+    Title, Subtitle, Quotations, Preformatted Text) and alignment;
+  - bulleted and numbered lists: on, off, switching kind, indent and
+    outdent.
+- **Formatting:** a run's spans become one span whose automatic style
+  sets what they did, with the change over it. Named character styles
+  on edited text become their formatting.
+- **Tables:** deleting text never deletes table structure. Across cells,
+  paragraphs are emptied and the ends join only with no other cell
+  between; a cell always keeps a paragraph. Non-paragraph blocks inside
+  a deleted range stay for now.
+- **Undo:** snapshots of the blocks, at most 100. A run of typing, or of
+  deleting, is one step; the browser ends a run on a pause or when the
+  caret moves.
+- **Checked:** unit tests save and reopen after each operation.
+  LibreOffice read a fixture edited with every operation, showing the
+  text, lists, heading, alignment, link and bold.
+
+## D-078 Editing in the browser through the model (2026-12-30)
+The file page of an `.odt` file is an editor for anyone who may change
+the library (`crates/larder-app/src/document_editor.rs`). Readers, share
+links and encrypted libraries keep the read-only page for now.
+- **Start:** the server's page shows at once (D-076). WASM then fetches
+  exactly the version rendered (`FileShown.version`) and opens it in
+  `larder_odf::Editor`. It redraws the page from the model, so offsets
+  match, and makes it `contenteditable`. A document Larder can show but
+  not edit stays read-only, with a message.
+- **Input:** every `beforeinput` is cancelled and replayed as a model
+  operation:
+  - typing, Enter, Shift+Enter;
+  - Backspace and Delete, using the browser's target range, so word and
+    line deletions match the platform;
+  - the format shortcuts and undo/redo the browser sends.
+
+  The changed paragraph is drawn again, or the whole page after a
+  change of structure, and the selection put back. JavaScript is not
+  used: all of this is Rust through `web-sys`.
+- **Input methods:** their composition is left to the browser, which
+  can't be cancelled. When it ends, the paragraph is read back from the
+  page, diffed against the model and replayed. Any other input that
+  slips through is read back the same way. If objects changed, the
+  model's page wins.
+- **Toolbar** (Google Docs' order):
+  - undo, redo;
+  - paragraph style, font, size;
+  - bold, italic, underline, strikethrough;
+  - text colour, highlight;
+  - link (http, https and mailto only);
+  - alignment;
+  - bulleted and numbered lists, indent and outdent;
+  - clear formatting.
+
+  Each has its Google Docs shortcut; Tab indents in lists. A format
+  chosen at a caret applies to what is typed next.
+- **Paste:** plain text for now, lines as paragraphs; formatted paste is
+  its own step.
+- **Saving:**
+  - two seconds after the last edit (Ctrl+S at once), a `PUT` over the
+    version opened (D-075);
+  - edits made during a save are saved next;
+  - a failed save retries after 15 s.
+- **Conflicts:** a 412 stops saving and says so. The user saves a copy
+  beside the file ("name (my copy date time).odt", which then opens), or
+  reloads and drops their edits. A copy that fails to save leaves the
+  choice open.
+- **Leaving:** leaving the browser page with unsaved edits asks first.
+  Leaving within the app saves them: at once, after a save on its way
+  (over the version it makes), or, in a conflict, as a copy. Leaving a
+  list carries the namespaces it declared to the document's root.
+- **Robustness:**
+  - a save that takes over a minute fails and is tried again;
+  - finished saves and loads act only on the page that started them;
+  - nothing runs inside another handler's turn (Ctrl+S waits for the
+    timer);
+  - input the browser won't let be cancelled, and changes it makes to
+    several paragraphs, are read back or redrawn from the model;
+  - commands wait while an input method composes;
+  - dragging text within the page does nothing;
+  - pastes over 1 MiB or 10,000 lines are refused (each line costs a
+    pass over the document), and a paste is one undo step;
+  - a save that fails after the page went is tried once more, or, in a
+    conflict, kept as a copy.
+- **Model fixes from review** (in D-077's editor):
+  - marks at the ends of a deletion stay (a heading's table-of-contents
+    bookmark survives joining);
+  - list moves work on whole items, once per item, and keep reading
+    order;
+  - a list never directly holds a list, and split lists drop `xml:id`
+    and continue numbering;
+  - Enter and turning a list off move only that paragraph;
+  - dropped spans move their namespace declarations to the root;
+  - a split heading doesn't restart numbering twice;
+  - numbered paragraphs split into two;
+  - Backspace at a cell's start does nothing;
+  - a new paragraph style keeps the paragraph's own settings;
+  - undo keeps at most 200,000 paragraphs over all steps;
+  - saving refuses a document that wouldn't open again;
+  - typing at a caret beside a bookmark doesn't copy it;
+  - leaving the outermost list takes only the paragraph; the item's
+    other blocks stay, unnumbered, in a list header;
+  - copied items and numbered paragraphs don't repeat a start number.
+- **Known gaps:**
+  - numbering a selection that ends past a numbered list starts a new
+    list rather than continuing it;
+  - if a save's reply is lost after the server saved it, the retry is
+    refused as a conflict (a copy keeps the edits);
+  - Enter in an empty numbered paragraph doesn't end the numbering;
+  - after a join, a list item can start with a nested list;
+  - turning a nested list off moves the item's other paragraphs out
+    with it, a level up.

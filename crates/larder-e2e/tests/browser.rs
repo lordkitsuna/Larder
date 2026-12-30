@@ -1511,6 +1511,170 @@ async fn documents_show_as_a_page() {
 }
 
 #[tokio::test]
+async fn documents_are_edited_and_saved() {
+    let mut harness = Harness::start("editor").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Docs").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-text.odt");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'plan.odt')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "plan.odt").await;
+    let editable = "document.querySelector('article.odt-editable')?.isContentEditable === true";
+    wait_until(page, editable).await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+
+    // Typing at the end of the title, Enter, and a new line.
+    let caret_at_end = |paragraph: usize| {
+        format!(
+            "(() => {{
+                const article = document.querySelector('article.odt-editable');
+                article.focus();
+                const p = article.querySelector('[data-p=\"{paragraph}\"]');
+                const range = document.createRange();
+                range.selectNodeContents(p);
+                range.collapse(false);
+                const selection = getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }})()"
+        )
+    };
+    page.evaluate(caret_at_end(0))
+        .await
+        .expect("the caret is placed");
+    let article = page
+        .find_element("article.odt-editable")
+        .await
+        .expect("the page is there");
+    article.type_str(" now").await.expect("typing works");
+    article.press_key("Enter").await.expect("Enter works");
+    article.type_str("Added line").await.expect("typing works");
+    wait_for_text(page, "[data-p=\"0\"]", "Quarterly plan now").await;
+    wait_for_text(page, "[data-p=\"1\"]", "Added line").await;
+    // Ctrl+S saves at once (and must not trip over the edit in hand).
+    page.evaluate(
+        "document.querySelector('article.odt-editable').dispatchEvent(new KeyboardEvent('keydown', \
+         { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))",
+    )
+    .await
+    .expect("the shortcut is sent");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+
+    // Italic from the toolbar, over a selection. (The line continues the
+    // title's style, which is bold already.)
+    page.evaluate(
+        "(() => {
+            const text = document.querySelector('[data-p=\"1\"]').firstChild;
+            getSelection().setBaseAndExtent(text, 0, text, 5);
+        })()",
+    )
+    .await
+    .expect("the word is selected");
+    click(page, ".editor-bar button[aria-label^=\"Italic\"]").await;
+    wait_until(
+        page,
+        "[...document.querySelectorAll('[data-p=\"1\"] span')]
+            .some(span => span.textContent === 'Added' && getComputedStyle(span).fontStyle === 'italic')",
+    )
+    .await;
+
+    // Undo takes back the italic; redo puts it back.
+    click(page, ".editor-bar button[aria-label=\"Undo\"]").await;
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"1\"] span') === null",
+    )
+    .await;
+    click(page, ".editor-bar button[aria-label=\"Redo\"]").await;
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"1\"] span')?.textContent === 'Added'",
+    )
+    .await;
+
+    // Saved a moment later; the reloaded page shows the edits.
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_until(page, editable).await;
+    wait_for_text(page, "[data-p=\"0\"]", "Quarterly plan now").await;
+    let kept: bool = page
+        .evaluate(
+            "[...document.querySelectorAll('[data-p=\"1\"] span')]
+                .some(span => span.textContent === 'Added' && getComputedStyle(span).fontStyle === 'italic')",
+        )
+        .await
+        .expect("the page can be checked")
+        .into_value()
+        .expect("a bool");
+    assert!(kept, "the italic word was saved");
+    screenshot(page, "editor").await;
+
+    // Someone else saves meanwhile: the next save stops, and the edits can
+    // go to a copy.
+    page.evaluate(
+        "(async () => {
+            const library = location.pathname.split('/')[2];
+            const href = `/api/v1/libraries/${library}/upload?path=${encodeURIComponent('/plan.odt')}`;
+            const bytes = await (await fetch(href.replace('upload', 'download'))).arrayBuffer();
+            await fetch(href, { method: 'PUT', body: bytes });
+        })()",
+    )
+    .await
+    .expect("the other save goes");
+    page.evaluate(caret_at_end(1))
+        .await
+        .expect("the caret is placed");
+    article.type_str("!").await.expect("typing works");
+    wait_until(
+        page,
+        "document.querySelector('.editor-conflict p')?.textContent.includes('Someone else saved') === true",
+    )
+    .await;
+    wait_until(
+        page,
+        "document.querySelector('.editor-status')?.textContent.startsWith('Not saved') === true",
+    )
+    .await;
+    click_text(page, ".editor-conflict button", "Save my copy").await;
+    wait_until(
+        page,
+        "decodeURIComponent(location.search).includes('plan (my copy')",
+    )
+    .await;
+    wait_until(page, editable).await;
+    wait_for_text(page, "[data-p=\"1\"]", "Added line!").await;
+    // The refused save is the conflict itself.
+    let unexpected: Vec<String> = drain(&mut harness.problems)
+        .into_iter()
+        .filter(|problem| !(problem.contains("412") && problem.contains("/upload?path=/plan.odt")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn preview_files() {
     let harness = Harness::start("preview").await;
     harness.log_in().await;

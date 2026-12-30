@@ -166,6 +166,18 @@ impl StyleSheet {
             .is_some()
     }
 
+    /// What the automatic paragraph style `name` itself sets, over its
+    /// parent. `None` for a common style.
+    pub fn own_paragraph(&self, name: &str) -> Option<&ParagraphProperties> {
+        Some(&find(&self.automatic, "paragraph", name)?.paragraph)
+    }
+
+    /// The common parent of the automatic paragraph style `name`: the
+    /// named style it stands for. `None` for a common style.
+    pub fn parent(&self, name: &str) -> Option<&str> {
+        find(&self.automatic, "paragraph", name)?.parent.as_deref()
+    }
+
     /// `style` and its parents, the style first: an automatic style of
     /// that name if there is one, else the common one, and then common
     /// parents.

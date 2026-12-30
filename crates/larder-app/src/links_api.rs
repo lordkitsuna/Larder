@@ -367,8 +367,13 @@ pub async fn open_link(token: String, path: String) -> Result<LinkShown, ServerF
         larder_service::file_download(database, &link.maker, link.scope, &target, None, None)
             .await
             .map_err(files::files_error)?;
-    let (viewer, text, html, truncated) =
-        files::preview(&services, &link.maker, link.scope, &target, &name).await?;
+    let files::Preview {
+        viewer,
+        text,
+        html,
+        truncated,
+        ..
+    } = files::preview(&services, &link.maker, link.scope, &target, &name).await?;
     Ok(LinkShown::File(LinkedFile {
         folder: link
             .is_folder

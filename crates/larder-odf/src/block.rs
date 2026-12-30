@@ -240,6 +240,30 @@ impl Paragraph {
         }
     }
 
+    /// An empty paragraph like this one, for the text after a split: the
+    /// same element, style and attributes, but no ids (`xml:id`,
+    /// `text:id`), which must stay unique, and no numbering restart.
+    #[must_use]
+    pub fn sibling(&self) -> Self {
+        let mut element = Element {
+            children: Vec::new(),
+            ..self.element.clone()
+        };
+        // Ids stay unique; a heading's numbering restarts once.
+        element.attributes.retain(|attribute| {
+            !attribute.is(namespace::XML, "id")
+                && !attribute.is(namespace::TEXT, "id")
+                && !HEADING_ONLY[1..]
+                    .iter()
+                    .any(|local| attribute.is(namespace::TEXT, local))
+        });
+        Self {
+            element,
+            runs: Vec::new(),
+            edited: true,
+        }
+    }
+
     /// The element to write: as read, unless the runs changed.
     pub fn to_element(&self) -> Element {
         let mut element = self.element.clone();
@@ -325,20 +349,30 @@ fn block_node(block: &Block) -> Node {
 /// to it. An element in the default namespace can't lend its own: an
 /// attribute without a prefix is in no namespace.
 fn set_attribute(element: &mut Element, local: &str, value: Option<String>, text: &str) {
-    let position = element
-        .attributes
+    set_text_attribute(&mut element.attributes, local, value, text);
+}
+
+/// Sets or clears the `text:` attribute `local` among `attributes`; `text`
+/// is a prefix bound to the text namespace, for the attribute if it is new.
+pub(crate) fn set_text_attribute(
+    attributes: &mut Vec<Attribute>,
+    local: &str,
+    value: Option<String>,
+    text: &str,
+) {
+    let position = attributes
         .iter()
         .position(|attribute| attribute.is(namespace::TEXT, local));
     match (position, value) {
         (Some(index), Some(value)) => {
-            if let Some(attribute) = element.attributes.get_mut(index) {
+            if let Some(attribute) = attributes.get_mut(index) {
                 attribute.value = value;
             }
         }
         (Some(index), None) => {
-            element.attributes.remove(index);
+            attributes.remove(index);
         }
-        (None, Some(value)) => element.attributes.push(Attribute {
+        (None, Some(value)) => attributes.push(Attribute {
             name: qualified(text, local),
             namespace: Some(Arc::from(namespace::TEXT)),
             value,

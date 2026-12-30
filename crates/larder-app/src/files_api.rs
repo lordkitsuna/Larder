@@ -172,6 +172,19 @@ pub(crate) mod server {
         ServerFnError::new(format!("{capitalised}."))
     }
 
+    /// What a file's page shows.
+    pub struct Preview {
+        pub viewer: Viewer,
+        /// Text files: up to [`TEXT_PREVIEW_BYTES`] of the content.
+        pub text: Option<String>,
+        /// Markdown, rendered, and documents (D-076).
+        pub html: Option<String>,
+        /// Whether `text` or `html` stops before the end of the file.
+        pub truncated: bool,
+        /// Documents: the file version rendered, the base of edits (D-075).
+        pub version: Option<i64>,
+    }
+
     /// What a file's page shows: the viewer and, for text and Markdown, up
     /// to [`TEXT_PREVIEW_BYTES`] of its content (`truncated` if there is
     /// more). Read as `user`.
@@ -181,7 +194,7 @@ pub(crate) mod server {
         id: larder_core::LibraryId,
         path: &larder_core::EntryPath,
         name: &str,
-    ) -> Result<(Viewer, Option<String>, Option<String>, bool), ServerFnError> {
+    ) -> Result<Preview, ServerFnError> {
         use futures::StreamExt;
         use larder_core::PreviewKind;
 
@@ -195,7 +208,7 @@ pub(crate) mod server {
             PreviewKind::Document => Viewer::Document,
             PreviewKind::None => Viewer::None,
         };
-        let (mut text, mut html, mut truncated) = (None, None, false);
+        let (mut text, mut html, mut truncated, mut version) = (None, None, false, None);
         if matches!(viewer, Viewer::Text | Viewer::Markdown) {
             let file =
                 larder_service::file_download(&services.database, user, id, path, None, None)
@@ -229,12 +242,21 @@ pub(crate) mod server {
                 .await
                 .map_err(files_error)?
             {
-                Some(document) => html = Some(document.html),
+                Some(document) => {
+                    html = Some(document.html);
+                    version = Some(document.version);
+                }
                 // Too large, or not a document Larder can read.
                 None => viewer = Viewer::None,
             }
         }
-        Ok((viewer, text, html, truncated))
+        Ok(Preview {
+            viewer,
+            text,
+            html,
+            truncated,
+            version,
+        })
     }
 
     pub fn library_id(text: &str) -> Result<larder_core::LibraryId, ServerFnError> {
@@ -1074,6 +1096,8 @@ pub struct FileShown {
     pub next: Option<String>,
     /// Starred by the user (D-050).
     pub starred: bool,
+    /// Documents: the version shown, which edits save over (D-075).
+    pub version: Option<i64>,
 }
 
 /// Text shown in the viewer: at most this many bytes.
@@ -1113,8 +1137,13 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         .await
         .map_err(server::files_error)?
         .contains(&entry.node_id);
-    let (viewer, text, html, truncated) =
-        server::preview(&services, &user, id, &path, name.as_str()).await?;
+    let server::Preview {
+        viewer,
+        text,
+        html,
+        truncated,
+        version,
+    } = server::preview(&services, &user, id, &path, name.as_str()).await?;
     Ok(FileShown {
         now: server::now(),
         library: server::scope_info(id, &scope),
@@ -1126,6 +1155,7 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         text,
         html,
         truncated,
+        version,
         previous: position
             .checked_sub(1)
             .map(|index| files[index].name.clone()),

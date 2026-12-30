@@ -47,18 +47,7 @@ pub const MAX_SPAN_AREA: u64 = 1_000_000;
 /// of [`TextDocument::paragraphs`]), for the editor to find it by.
 pub fn render_html(document: &TextDocument, blocks: &[Block]) -> Option<String> {
     let layout = document.page_layout();
-    let mut renderer = Renderer {
-        list_markers: document
-            .list_styles()
-            .into_iter()
-            .map(|(name, style)| (name, list_markers(style)))
-            .collect(),
-        too_large: false,
-        sheet: document.style_sheet(),
-        out: String::new(),
-        paragraphs: 0,
-        span_area: MAX_SPAN_AREA,
-    };
+    let mut renderer = Renderer::new(document);
     let mut style = Css::default();
     style.length("max-width", &layout.width);
     for (property, value) in [
@@ -75,6 +64,21 @@ pub fn render_html(document: &TextDocument, blocks: &[Block]) -> Option<String> 
     renderer.blocks(blocks, &Context::default());
     renderer.out.push_str("</div>");
     (!renderer.full()).then_some(renderer.out)
+}
+
+/// `paragraph` alone as HTML, numbered `index`: what [`render_html`] writes
+/// for it there, for the editor to put in place of the old one.
+pub fn render_paragraph(document: &TextDocument, paragraph: &Paragraph, index: usize) -> String {
+    let mut renderer = Renderer::new(document);
+    renderer.paragraphs = index;
+    renderer.paragraph(paragraph);
+    renderer.out
+}
+
+/// How many places an object takes in a paragraph's offsets: one if it
+/// shows, none if it shows nothing (a bookmark, an empty field).
+pub(crate) fn object_shows(node: &Node) -> bool {
+    object_html(&mut String::new(), node)
 }
 
 /// Where a block is written, and the list around it.
@@ -115,8 +119,10 @@ impl Context {
 }
 
 struct Renderer<'d> {
-    /// What marks each level of each list style, worked out once.
-    list_markers: HashMap<&'d str, [Option<ListKind>; 10]>,
+    document: &'d TextDocument,
+    /// What marks each level of each list style, worked out once, at the
+    /// first list.
+    list_markers: Option<HashMap<&'d str, [Option<ListKind>; 10]>>,
     /// Whether something didn't fit in [`MAX_HTML`].
     too_large: bool,
     sheet: &'d StyleSheet,
@@ -127,7 +133,19 @@ struct Renderer<'d> {
     span_area: u64,
 }
 
-impl Renderer<'_> {
+impl<'d> Renderer<'d> {
+    fn new(document: &'d TextDocument) -> Self {
+        Self {
+            document,
+            list_markers: None,
+            too_large: false,
+            sheet: document.style_sheet(),
+            out: String::new(),
+            paragraphs: 0,
+            span_area: MAX_SPAN_AREA,
+        }
+    }
+
     /// Whether the HTML is already too large; then nothing more is written.
     fn full(&self) -> bool {
         self.too_large || self.out.len() > MAX_HTML
@@ -230,9 +248,15 @@ impl Renderer<'_> {
             }
             empty &= self.run(run);
         }
-        if empty {
-            // An empty paragraph keeps its line.
-            self.out.push_str("<br>");
+        let ends_in_break = paragraph.runs().iter().rev().find_map(|run| match run {
+            Run::Text { text, .. } if !text.is_empty() => Some(text.ends_with('\n')),
+            Run::Object { node, .. } if object_shows(node) => Some(false),
+            Run::Text { .. } | Run::Object { .. } => None,
+        });
+        if empty || ends_in_break == Some(true) {
+            // An empty paragraph keeps its line, and so does a line break
+            // at the end. Not text: the editor counts it as nothing.
+            self.out.push_str("<br class=\"odt-fill\">");
         }
         self.out.push_str("</");
         self.out.push_str(tag);
@@ -350,10 +374,18 @@ impl Renderer<'_> {
             list_level: context.list_level + 1,
             spans: context.spans,
         };
+        let document = self.document;
+        let markers = self.list_markers.get_or_insert_with(|| {
+            document
+                .list_styles()
+                .into_iter()
+                .map(|(name, style)| (name, list_markers(style)))
+                .collect()
+        });
         let marker = inner
             .list_style
             .as_deref()
-            .and_then(|style| self.list_markers.get(style))
+            .and_then(|style| markers.get(style))
             .and_then(|markers| *markers.get(inner.list_level.checked_sub(1)?)?);
         let tag = if marker == Some(ListKind::Numbered) {
             "ol"
@@ -713,7 +745,7 @@ fn object_html(out: &mut String, node: &Node) -> bool {
         if let Some(note) = element.child(namespace::TEXT, "note-body") {
             text_content(note, &mut body);
         }
-        out.push_str("<sup class=\"odt-note\" title=\"");
+        out.push_str("<sup class=\"odt-note\" contenteditable=\"false\" title=\"");
         // A hint on hover, not the note itself: its start is enough.
         let body = body.trim();
         let end = body
@@ -826,6 +858,13 @@ fn escape(out: &mut String, text: &str) {
             _ => out.push(c),
         }
     }
+}
+
+/// Whether `href` is a link a document may hold: http, https or mailto
+/// (D-076). The editor checks links with it before setting them.
+#[must_use]
+pub fn is_safe_link(href: &str) -> bool {
+    safe_link(href).is_some()
 }
 
 /// `href` if it is an `http`, `https` or `mailto` link.

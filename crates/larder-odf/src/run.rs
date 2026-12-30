@@ -159,12 +159,7 @@ pub fn normalize(runs: &[Run]) -> Vec<Run> {
             normal.push(run.clone());
             continue;
         };
-        let text: String = text
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .chars()
-            .filter(|&c| is_xml_char(c))
-            .collect();
+        let text = clean_text(text);
         if text.is_empty() {
             continue;
         }
@@ -183,6 +178,16 @@ pub fn normalize(runs: &[Run]) -> Vec<Run> {
         });
     }
     normal
+}
+
+/// `text` as a run holds it: carriage returns (with a newline after them)
+/// as line breaks, characters XML forbids left out.
+pub(crate) fn clean_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|&c| is_xml_char(c))
+        .collect()
 }
 
 /// The text of `runs`, objects left out.

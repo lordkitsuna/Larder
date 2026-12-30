@@ -8,12 +8,14 @@
 //!   back loses nothing the editor doesn't know about.
 //! - [`TextDocument`]: a `.odt` file opened for editing.
 //! - [`Block`]: the body as paragraphs, lists, sections and tables.
+//! - [`Editor`]: the editing operations, with undo.
 //! - [`render_html`]: a document as HTML, every value from it checked.
 //! - [`StyleSheet`]: named and automatic styles resolved to formatting.
 //! - [`read_runs`] and [`write_runs`]: a paragraph as runs of plain text
 //!   with their spans and links, and back.
 
 mod block;
+mod editor;
 mod element;
 mod html;
 mod limits;
@@ -34,12 +36,20 @@ pub use block::Paragraph;
 pub use block::is_paragraph;
 pub use block::read_blocks;
 pub use block::write_blocks;
+pub use editor::ChangeKind;
+pub use editor::Editor;
+pub use editor::History;
+pub use editor::ParagraphKind;
+pub use editor::Position;
+pub use editor::Selection;
 pub use element::Attribute;
 pub use element::Element;
 pub use element::Node;
 pub use html::MAX_HTML;
 pub use html::MAX_SPAN_AREA;
+pub use html::is_safe_link;
 pub use html::render_html;
+pub use html::render_paragraph;
 pub use limits::Limits;
 pub use odf_error::OdfError;
 pub use package::MANIFEST;

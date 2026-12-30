@@ -543,7 +543,7 @@ fn headings_render_as_headings() {
         "A4 from the blank document: {html}"
     );
     assert!(
-        html.ends_with("<br></p></div>"),
+        html.ends_with("<br class=\"odt-fill\"></p></div>"),
         "an empty paragraph keeps its line: {html}"
     );
 }

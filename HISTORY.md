@@ -950,3 +950,15 @@ commit transaction. Upload and commit responses now give the new version
 width and margins, with its formatting, lists and tables, rendered on the
 server from larder-odf, with every value from the file checked (D-076).
 Share links show them too.
+
+## 14.2c Editing documents in the browser (2026-12-30)
+`larder_odf::Editor` holds every edit: typing, deleting, Enter,
+formatting, links, paragraph styles, alignment, lists with indent, and
+undo. Its positions map onto the browser's (D-077). The file page of an
+`.odt` is now an editor with a toolbar and shortcuts, in Rust through
+`web-sys`. It autosaves over the version opened and offers a copy on a
+conflict (D-078). Checked by saving and reopening, in LibreOffice, and
+in a browser test. Two reviews found about thirty problems: duplicated
+bookmarks, list moves changing the reading order, a Ctrl+S crash, late
+saves landing on the next document, input method caret drift. Each fix
+has a test where one could be written outside a browser.

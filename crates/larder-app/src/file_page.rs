@@ -74,6 +74,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
         previous,
         next,
         starred,
+        version,
     } = preview;
     let can_write = library.access != "r";
     let dialog = RwSignal::new(None::<FileDialog>);
@@ -126,7 +127,16 @@ fn FileView(preview: FileShown) -> impl IntoView {
             None => view! { <span class="button subtle disabled" aria-disabled="true">{label}</span> }.into_any(),
         }
     };
-    let body = preview_body(
+    // Documents open for editing for those who may change them (D-078).
+    let editable = (viewer == Viewer::Document && can_write)
+        .then(|| html.clone().zip(version))
+        .flatten();
+    let body = match editable {
+        Some((html, version)) => view! {
+            <crate::document_editor::DocumentEditor library_id=library.id.clone() path=path.clone() html version/>
+        }
+        .into_any(),
+        None => preview_body(
         viewer,
         &name,
         view_href(&library.id, &path),
@@ -134,7 +144,8 @@ fn FileView(preview: FileShown) -> impl IntoView {
         text,
         html,
         truncated,
-    );
+        ),
+    };
     let more = truncated.then(|| {
         view! {
             <p class="muted preview-truncated">

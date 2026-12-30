@@ -232,6 +232,38 @@ impl TextDocument {
         prefix
     }
 
+    /// Declares on `content.xml`'s root the namespaces `attributes`
+    /// declare (`xmlns:…`), for the elements of a wrapper or container
+    /// being removed. False, and nothing declared, if the root binds one
+    /// of those prefixes to another namespace, or one is a default
+    /// namespace (`xmlns=…`).
+    pub fn declare(&mut self, attributes: &[Attribute]) -> bool {
+        let root = &mut self.content.root;
+        let declarations: Vec<&Attribute> = attributes
+            .iter()
+            .filter(|attribute| attribute.declared_prefix().is_some())
+            .collect();
+        let clash = declarations.iter().any(|wanted| {
+            root.attributes
+                .iter()
+                .any(|have| have.name == wanted.name && have.value != wanted.value)
+        });
+        // A default namespace would change what the root's own unprefixed
+        // names mean.
+        let default = declarations
+            .iter()
+            .any(|attribute| attribute.declared_prefix() == Some(""));
+        if clash || default {
+            return false;
+        }
+        for wanted in declarations {
+            if !root.attributes.iter().any(|have| have.name == wanted.name) {
+                root.attributes.push(wanted.clone());
+            }
+        }
+        true
+    }
+
     /// The name of an automatic text style setting `properties`: one the
     /// document has, or a new one.
     pub fn text_style(&mut self, properties: &TextProperties) -> String {

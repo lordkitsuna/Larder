@@ -7,6 +7,7 @@ mod app;
 mod auth;
 mod changes_page;
 mod csv_table;
+mod document_editor;
 mod encrypted_library;
 mod encryption;
 mod favorites;
