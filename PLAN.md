@@ -501,12 +501,10 @@ beside it.
 - All of these read hostile input, with the same limits as 14.1.
 
 ### Not in this phase
-- **Real-time editing by several people at once:** cursors of others,
-  merging their changes as they type. It needs a merge scheme (operational
-  transforms or CRDTs) and a live connection. It's a phase of its own if
-  the owner wants it.
-- **Comments and suggestions** in documents.
-- **Spreadsheet and presentation editing.**
+- Real-time editing by several people at once: Phase 17.
+- Spreadsheet editing: Phase 16. Presentation editing is not planned (the
+  owner, 2026-12-29); `.odp` and `.pptx` files are previewed only.
+- Comments and suggestions in documents.
 
 ## Phase 15: Full-text search (queued)
 Requested by the owner (2026-12-29). The search page (D-058) finds names;
@@ -570,3 +568,98 @@ forever.
 - The language setting.
 - A button to rebuild the index.
 - A setting to turn content search off.
+
+## Phase 16: Spreadsheets (queued)
+Asked for by the owner (2026-12-29). This is a spreadsheet editor in the
+same style as the document editor: built in Rust, rendered on the server,
+WASM for editing. It saves OpenDocument spreadsheets (`.ods`), under
+Phase 14's rule that nothing is lost.
+
+### 16.1 Spreadsheet model (in larder-odf)
+- Sheets, with rows and columns, including repeated runs of them, as ODF
+  stores them.
+- Cells:
+  - value types: number, text, boolean, date, time, percentage and
+    currency;
+  - formulas;
+  - merged ranges.
+- Formatting:
+  - cell styles: font, colours, borders, alignment and wrap;
+  - number formats;
+  - column widths and row heights;
+  - frozen panes.
+- Everything else is kept as written.
+- Tests:
+  - round trips;
+  - hostile files: billions of repeated rows, deep nesting.
+
+### 16.2 Formulas
+- A formula engine in Rust for OpenFormula (ISO 26300's formula language):
+  - references, ranges and references to other sheets;
+  - arithmetic, comparison and text operators;
+  - the common functions: SUM, AVERAGE, MIN, MAX, COUNT and COUNTA, IF,
+    AND, OR, NOT, ROUND, ABS, CONCATENATE, LEFT, RIGHT, MID, LEN, UPPER,
+    LOWER, TRIM, VLOOKUP, HLOOKUP, INDEX, MATCH, SUMIF, COUNTIF, TODAY,
+    NOW, DATE, YEAR, MONTH and DAY, with more as needed;
+  - error values;
+  - recalculation in dependency order, with cycle detection.
+- A function it doesn't know keeps the result last saved in the file.
+- Tests: known answers for each function.
+
+### 16.3 The editor
+- A grid that draws only the rows and columns on screen, so large sheets
+  stay quick, and rendered on the server at first.
+- Cell selection and ranges, typing, and a formula bar.
+- Fill down and right, copy and paste (to and from other programs as tab
+  separated text and HTML), and undo.
+- Inserting and deleting rows and columns, with formulas adjusted.
+- Adding, renaming, reordering and deleting sheets.
+- Sorting a range.
+- Formatting from a toolbar.
+- Saving as in Phase 14: autosave, the conflict check, and encrypted
+  libraries.
+- New Spreadsheet in a folder.
+- Download as `.ods`, `.xlsx` or `.csv`.
+- "Open in editor" on an `.xlsx` makes an `.ods` copy.
+- Tests: the model and formulas (unit), and e2e for editing, formulas, a
+  save that reopens identically, and an encrypted sheet.
+
+## Phase 17: Real-time editing together (queued)
+Asked for by the owner (2026-12-29). Several people edit the same
+document or spreadsheet at once and see each other's changes and cursors
+as they type.
+
+Facts and choices to settle when it starts:
+- **Merge scheme.** Operational transformation, with the server ordering
+  every change, or a CRDT. The server already orders changes for each
+  file, so server-ordered transformation is the likely choice. Its
+  decision records why.
+- **Live connection.** Options:
+  - WebSockets: axum's `ws` feature, which pulls in tokio-tungstenite, a
+    new dependency, so it needs the owner's yes;
+  - Server-Sent Events for changes going out, and plain POST requests
+    for changes coming in, which needs no new dependency.
+- **Encrypted libraries.** Changes would have to be encrypted in the
+  browser and relayed by the server unread. This may come later, or not
+  at all; to be decided.
+
+### 17.1 Sessions and changes
+- A live editing session per open file.
+- Each change is checked against the user's access and ordered by the
+  server.
+- The document is saved as a version at intervals and when the last
+  person leaves, keeping the history readable.
+- Reconnecting after a dropped connection catches up on what was missed.
+
+### 17.2 In the editors
+- Changes from others appear as they are typed, in the document editor
+  and the spreadsheet editor.
+- Coloured cursors and selections, with names.
+- A list of who is editing.
+- Undo covers only your own changes.
+
+### 17.3 Limits and tests
+- A cap on people per document, on change size and on change rate.
+- Tests: the merge scheme with randomised concurrent edits that must end
+  identical; and e2e with two browsers editing one document and one
+  sheet.
