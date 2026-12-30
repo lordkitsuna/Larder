@@ -71,5 +71,6 @@ deleted owner's groups (D-068). The owner then chose the three items
 left for later (2026-12-27): downloads from encrypted snapshots (done,
 D-069), a nonce-based `script-src` in the CSP (done, D-070), and
 security keys (WebAuthn, done, D-071). After that the folder view keeps
-its filter's focus as uploads land (no decision). The next work is the
-owner's choice.
+its filter's focus as uploads land (no decision). Queued next (owner,
+2026-12-29): Phase 14, online editing, and Phase 15, full-text search.
+Each starts with the decisions listed in its PLAN.md section.

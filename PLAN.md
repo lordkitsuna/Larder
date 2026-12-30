@@ -394,3 +394,125 @@ rename, delete and star; image zoom and full screen; CSV as a table.
 
 ### 13.7 Two-factor sign-in (done, D-063)
 TOTP with recovery codes; later security keys (WebAuthn).
+
+## Phase 14: Online editing (queued)
+Requested by the owner (2026-12-29). Seafile edits plain text and Markdown
+itself, and Office documents through OnlyOffice or Collabora; Larder starts
+with its own editor and adds Office documents only if the owner chooses to.
+
+Facts this rests on:
+- A commit (`larder_service::commit_file`) makes a new version, but it has
+  no check that the file is unchanged since the editor opened it. A save
+  must carry that version and be refused if another one landed meanwhile,
+  so nobody's work is overwritten without notice.
+- Encrypted libraries are handled entirely in the browser. Their editor
+  saves through the sealed upload path (D-041), and the server never sees
+  the text.
+
+Needs the owner's decision before it starts:
+- **Editor component.** A plain `<textarea>` (no dependency), or a code
+  editor such as CodeMirror 6 (vendored JavaScript, MIT; its size is to
+  be measured before choosing). CodeMirror gives line numbers, syntax
+  colours and better undo, at the cost of a new outside component.
+- **Office documents (14.3).** Whether to do them at all. They need a
+  document server (Collabora Online or OnlyOffice) that the administrator
+  runs beside Larder. That breaks "PostgreSQL is the only outside
+  service", although only for installations that turn it on.
+
+### 14.1 Text editor
+- An "Edit" button on the file page and in the row menu, for read-write
+  users. It applies to text, Markdown, CSV and code or config files up to
+  1 MiB that are valid UTF-8.
+- New File opens the editor on the new, empty file.
+- Save makes a new version (history and restore as usual). It is refused
+  if the file changed since it was opened; the user then either saves a
+  copy ("name (conflict).ext") or reloads.
+- The page warns before leaving with unsaved changes. Ctrl+S saves.
+- The same editor works in encrypted libraries, decrypting and sealing in
+  the browser.
+- Tests: the conflict check (service and database), and e2e for editing,
+  a conflict, and an encrypted edit.
+
+### 14.2 Markdown editing
+- Edit and preview side by side, or in tabs on a phone.
+- The preview is rendered by the same sanitised Markdown code as the file
+  page (pulldown-cmark, on the server). Encrypted files need it in the
+  browser: either pulldown-cmark compiled into the WASM bundle, which
+  makes it larger, or no preview in encrypted libraries.
+
+### 14.3 Office documents through a document server (only with the owner's yes)
+- Larder acts as a WOPI host: CheckFileInfo, GetFile, PutFile, Lock,
+  Unlock and RefreshLock, behind short-lived access tokens tied to one
+  file and one user.
+- The administrator sets the document server's address. With none set,
+  nothing of this shows.
+- It is offered for docx, xlsx, pptx and the OpenDocument formats, never
+  in encrypted libraries.
+- Each save is a new version. Locks keep two editors from saving over
+  each other.
+- The page's script policy (D-070) must allow the document server's
+  frame and nothing more.
+- Tests use a fake WOPI client in the test suite, not a real document
+  server (AGENTS.md: no outside services in tests).
+
+## Phase 15: Full-text search (queued)
+Requested by the owner (2026-12-29). The search page (D-058) finds names;
+this step adds the words inside files.
+
+Facts this rests on:
+- PostgreSQL's own full-text search (`tsvector`, GIN indexes,
+  `ts_headline` for snippets) needs no new service. `pg_trgm` is already
+  in use for names.
+- Contents are stored by hash, so a file copied many times can be
+  indexed once.
+- The server cannot read encrypted libraries, so their contents are never
+  indexed. The search page says so.
+
+Needs the owner's decision before it starts:
+- **Language handling.** PostgreSQL's `simple` configuration matches
+  words as written, in every language. A language configuration such as
+  `english` also finds other forms of a word ("report" matches
+  "reports"), but only for that language. Larder could choose one per
+  server, or one per library.
+- **PDF text (15.2).** This needs a PDF text extraction crate, a new
+  dependency that parses hostile input. The alternative is to leave PDFs
+  out.
+- **Office text (15.3).** docx, xlsx, pptx and the OpenDocument formats
+  are zip files holding XML. Reading them needs the `zip` crate's deflate
+  feature, which pulls in a compression crate, and an XML reader such as
+  quick-xml. Both are new dependencies.
+- **Index size.** How much text to index per file. 1 MiB is suggested;
+  text past it isn't searchable.
+
+### 15.1 Index and plain text
+- A table of extracted text per content hash, with a `tsvector` column
+  and a GIN index. It covers current files only; old versions and the
+  trash are not searched.
+- A background queue indexes new content after each commit. Content no
+  current file uses is removed by the hourly maintenance (D-027).
+- Existing files are indexed after the upgrade, a batch at a time,
+  without blocking the server.
+- Types covered: text, Markdown, CSV, HTML (tags dropped), JSON and code.
+  Extraction runs with time and size limits.
+- The search page gets content matches with highlighted snippets, beside
+  name matches. It uses the same access check and folder-share scope as
+  name search.
+- Benchmark: the time to index, and a query over 100,000 indexed files in
+  under 100 ms. The figures go in the step's decision.
+- Tests: indexing, permissions (another user's files never match),
+  removal after deletion, and e2e for a content search.
+
+### 15.2 PDF text (only with the owner's yes to the dependency)
+Text from PDFs, with each extraction on its own thread with a time limit
+and a memory cap. A PDF that fails is skipped and logged, not retried
+forever.
+
+### 15.3 Office documents (only with the owner's yes to the dependencies)
+Text from docx, xlsx, pptx, odt, ods and odp, with limits on how much is
+unpacked, so a small zip that expands to gigabytes is refused.
+
+### 15.4 Administration
+- Under Admin, Storage: the index's size, the files waiting to be
+  indexed, and the ones that failed.
+- A button to rebuild the index.
+- A server setting to turn content search off.
