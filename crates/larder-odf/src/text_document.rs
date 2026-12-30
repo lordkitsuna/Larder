@@ -312,6 +312,17 @@ impl TextDocument {
         })
     }
 
+    /// The name of the automatic style of a new table (D-080): one the
+    /// document has, or a new one.
+    pub fn table_style(&mut self) -> String {
+        self.automatic_style("Tb", style_writer::table_style)
+    }
+
+    /// The name of the automatic style of a new table's cells (D-080).
+    pub fn table_cell_style(&mut self) -> String {
+        self.automatic_style("Tc", style_writer::table_cell_style)
+    }
+
     /// Finds the automatic style `build` describes, or adds it, named
     /// `letter` and the first number no style has.
     fn automatic_style(
@@ -323,6 +334,7 @@ impl TextDocument {
             style: self.prefix(namespace::STYLE, "style"),
             fo: self.prefix(namespace::FO, "fo"),
             text: self.prefix(namespace::TEXT, "text"),
+            table: self.prefix(namespace::TABLE, "table"),
         };
         let office = self.prefix(namespace::OFFICE, "office");
         let wanted = build(&prefixes, "");

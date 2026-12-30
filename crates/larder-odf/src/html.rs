@@ -416,7 +416,15 @@ impl<'d> Renderer<'d> {
             list_level: 0,
             spans,
         };
-        self.out.push_str("<table class=\"odt-table\">");
+        let fills_width = container
+            .wrapper
+            .attribute(namespace::TABLE, "style-name")
+            .is_some_and(|name| self.document.style_sheet().table_fills_width(name));
+        self.out.push_str(if fills_width {
+            "<table class=\"odt-table odt-wide\">"
+        } else {
+            "<table class=\"odt-table\">"
+        });
         let mut in_body = false;
         for child in &container.children {
             let group = match child {

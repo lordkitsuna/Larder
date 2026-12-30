@@ -36,6 +36,7 @@ pub(crate) struct Prefixes {
     pub(crate) style: String,
     pub(crate) fo: String,
     pub(crate) text: String,
+    pub(crate) table: String,
 }
 
 /// The namespaces new styles are written in.
@@ -44,6 +45,7 @@ enum Space {
     Style,
     Fo,
     Text,
+    Table,
 }
 
 impl Space {
@@ -52,6 +54,7 @@ impl Space {
             Space::Style => namespace::STYLE,
             Space::Fo => namespace::FO,
             Space::Text => namespace::TEXT,
+            Space::Table => namespace::TABLE,
         }
     }
 }
@@ -84,6 +87,7 @@ impl Builder<'_> {
             Space::Style => &self.prefixes.style,
             Space::Fo => &self.prefixes.fo,
             Space::Text => &self.prefixes.text,
+            Space::Table => &self.prefixes.table,
         }
     }
 
@@ -106,6 +110,33 @@ impl Builder<'_> {
         style.children.push(Node::Element(properties));
         style
     }
+}
+
+/// A table style named `name`: as wide as the text area, as a word
+/// processor's new table is.
+pub(crate) fn table_style(prefixes: &Prefixes, name: &str) -> Element {
+    let builder = Builder { prefixes };
+    let properties = builder.element(
+        Space::Style,
+        "table-properties",
+        vec![builder.attribute(Space::Table, "align", "margins")],
+    );
+    builder.style(name, "table", None, properties)
+}
+
+/// A table cell style named `name`: a thin black border and a little
+/// padding, as a word processor's new table has.
+pub(crate) fn table_cell_style(prefixes: &Prefixes, name: &str) -> Element {
+    let builder = Builder { prefixes };
+    let properties = builder.element(
+        Space::Style,
+        "table-cell-properties",
+        vec![
+            builder.attribute(Space::Fo, "padding", "0.1cm"),
+            builder.attribute(Space::Fo, "border", "0.5pt solid #000000"),
+        ],
+    );
+    builder.style(name, "table-cell", None, properties)
 }
 
 /// A text style named `name` setting `properties`. Bold, italic and size

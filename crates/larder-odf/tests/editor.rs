@@ -8,6 +8,7 @@ use larder_odf::ListKind;
 use larder_odf::ParagraphKind;
 use larder_odf::Position;
 use larder_odf::Selection;
+use larder_odf::TableChange;
 use larder_odf::TextProperties;
 
 fn at(paragraph: usize, offset: usize) -> Selection {
@@ -627,4 +628,211 @@ fn blank_lines_pasted_into_a_list_stay() {
     editor.insert_lines(at(0, 0), "a\n\nb");
     assert_eq!(texts(&editor), ["a", "", "b"]);
     assert!(editor.list_at(at(2, 0)).is_some(), "b is still in the list");
+}
+
+/// The table's rows, each row its cells' texts, as the saved document
+/// reopens.
+fn table_texts(editor: &Editor) -> Vec<Vec<String>> {
+    use larder_odf::Block;
+    use larder_odf::ContainerKind;
+    fn find(blocks: &[Block]) -> Option<&larder_odf::Container> {
+        blocks.iter().find_map(|block| match block {
+            Block::Container(container) if container.kind == ContainerKind::Table => {
+                Some(container)
+            }
+            Block::Container(container) => find(&container.children),
+            Block::Paragraph(_) | Block::Other(_) => None,
+        })
+    }
+    fn text(blocks: &[Block]) -> String {
+        blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Paragraph(paragraph) => Some(
+                    paragraph
+                        .runs()
+                        .iter()
+                        .filter_map(|run| match run {
+                            larder_odf::Run::Text { text, .. } => Some(text.as_str()),
+                            larder_odf::Run::Object { .. } => None,
+                        })
+                        .collect::<String>(),
+                ),
+                Block::Container(_) | Block::Other(_) => None,
+            })
+            .collect()
+    }
+    let saved = reopened(editor);
+    let Some(table) = find(saved.blocks()) else {
+        return Vec::new();
+    };
+    table
+        .children
+        .iter()
+        .filter_map(|row| match row {
+            Block::Container(row) if row.kind == ContainerKind::TableRow => Some(
+                row.children
+                    .iter()
+                    .map(|cell| match cell {
+                        Block::Container(cell) => text(&cell.children),
+                        Block::Paragraph(_) | Block::Other(_) => String::new(),
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn new_tables_are_typed_into_and_reshaped() {
+    let mut editor = with_lines(&["Before"]);
+    let caret = editor.insert_table(at(0, 6), 2, 2);
+    assert!(editor.in_table(Selection::caret(caret)));
+    let caret = editor.insert_text(Selection::caret(caret), "a1", None);
+    assert_eq!(table_texts(&editor), [["a1", ""], ["", ""]]);
+    let content = saved_content(&editor);
+    assert!(
+        content.contains(r#"table:number-columns-repeated="2""#),
+        "{content}"
+    );
+    assert!(
+        content.contains("0.5pt solid #000000"),
+        "cells have borders: {content}"
+    );
+    let html = editor.html().expect("fits");
+    assert!(
+        html.contains("odt-table odt-wide"),
+        "full width, as LibreOffice shows it: {html}"
+    );
+    assert_eq!(
+        texts(&editor).last().map(String::as_str),
+        Some(""),
+        "a paragraph after it"
+    );
+
+    let below = editor
+        .change_table(Selection::caret(caret), TableChange::RowBelow)
+        .expect("a row is added");
+    editor.insert_text(Selection::caret(below), "b1", None);
+    let right = editor
+        .change_table(Selection::caret(below), TableChange::ColumnRight)
+        .expect("a column is added");
+    editor.insert_text(Selection::caret(right), "b2", None);
+    assert_eq!(
+        table_texts(&editor),
+        [["a1", "", ""], ["b1", "b2", ""], ["", "", ""]]
+    );
+    assert!(saved_content(&editor).contains(r#"table:number-columns-repeated="3""#));
+
+    let left = editor
+        .change_table(Selection::caret(right), TableChange::RemoveColumn)
+        .expect("a column goes");
+    editor
+        .change_table(Selection::caret(left), TableChange::RemoveRow)
+        .expect("a row goes");
+    assert_eq!(table_texts(&editor), [["a1", ""], ["", ""]]);
+    editor.undo(Selection::caret(left));
+    assert_eq!(table_texts(&editor), [["a1", ""], ["b1", ""], ["", ""]]);
+}
+
+#[test]
+fn the_last_row_takes_the_table_with_it() {
+    let mut editor = with_lines(&["Before"]);
+    let caret = editor.insert_table(at(0, 0), 1, 3);
+    let after = editor
+        .change_table(Selection::caret(caret), TableChange::RemoveRow)
+        .expect("the table goes");
+    assert!(table_texts(&editor).is_empty());
+    assert!(!editor.in_table(Selection::caret(after)));
+    assert_eq!(texts(&editor), ["Before", ""]);
+}
+
+#[test]
+fn tables_go_after_lists_not_in_them() {
+    let mut editor = with_body(concat!(
+        "<text:list><text:list-item><text:p>one</text:p></text:list-item></text:list>",
+        "<text:p>after</text:p>",
+    ));
+    editor.insert_table(at(0, 3), 1, 1);
+    assert!(lists_are_valid(editor.blocks()));
+    let content = saved_content(&editor);
+    let list_end = content.find("</text:list>").expect("the list is there");
+    let table = content.find("<table:table ").expect("the table is there");
+    assert!(table > list_end, "{content}");
+}
+
+#[test]
+fn merged_cells_keep_their_table_shape() {
+    let mut editor = with_body(concat!(
+        "<table:table><table:table-column table:number-columns-repeated=\"2\"/>",
+        "<table:table-row><table:table-cell table:number-columns-spanned=\"2\"><text:p>wide</text:p>",
+        "</table:table-cell><table:covered-table-cell/></table:table-row>",
+        "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>",
+        "<table:table-cell><text:p>b</text:p></table:table-cell></table:table-row></table:table>",
+    ));
+    assert!(editor.in_table(at(1, 0)));
+    assert_eq!(editor.change_table(at(1, 0), TableChange::RowBelow), None);
+    assert_eq!(editor.change_table(at(1, 0), TableChange::ColumnLeft), None);
+    assert!(!editor.history().undo, "nothing was recorded");
+    assert!(
+        editor
+            .change_table(at(1, 0), TableChange::RemoveTable)
+            .is_some()
+    );
+    assert_eq!(texts(&editor), [""]);
+}
+
+#[test]
+fn deleting_the_only_table_leaves_somewhere_to_type() {
+    let mut editor = with_body(concat!(
+        "<text:sequence-decls/>",
+        "<table:table><table:table-column/><table:table-row><table:table-cell>",
+        "<text:p>x</text:p></table:table-cell></table:table-row></table:table>",
+    ));
+    let caret = editor
+        .change_table(at(0, 0), TableChange::RemoveTable)
+        .expect("the table goes");
+    editor.insert_text(Selection::caret(caret), "typed", None);
+    assert_eq!(texts(&editor), ["typed"]);
+}
+
+#[test]
+fn row_groups_left_without_rows_go() {
+    let row = "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row>";
+    let mut editor = with_body(&format!(
+        "<table:table><table:table-column/><table:table-header-rows><text:soft-page-break/>{row}\
+         </table:table-header-rows>{row}</table:table>"
+    ));
+    editor
+        .change_table(at(0, 0), TableChange::RemoveRow)
+        .expect("the row goes");
+    let content = saved_content(&editor);
+    assert!(!content.contains("table-header-rows"), "{content}");
+}
+
+#[test]
+fn a_table_alone_in_a_section_leaves_the_section() {
+    let mut editor = with_body(concat!(
+        r#"<text:p>before</text:p><text:section text:name="Kept"><table:table><table:table-column/>"#,
+        "<table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>",
+        "</table:table></text:section>",
+    ));
+    editor
+        .change_table(at(1, 0), TableChange::RemoveTable)
+        .expect("the table goes");
+    let content = saved_content(&editor);
+    assert!(content.contains(r#"text:name="Kept""#), "{content}");
+    assert_eq!(texts(&editor), ["before", ""]);
+}
+
+#[test]
+fn a_table_before_another_gets_a_paragraph_between() {
+    let mut editor = with_body(concat!(
+        "<text:p>before</text:p><table:table><table:table-column/><table:table-row>",
+        "<table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>",
+    ));
+    editor.insert_table(at(0, 6), 1, 1);
+    // before, the new table's cell, a paragraph to type in, the old cell.
+    assert_eq!(texts(&editor), ["before", "", "", "x"]);
 }

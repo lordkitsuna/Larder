@@ -967,3 +967,9 @@ has a test where one could be written outside a browser.
 "+ New Document" makes an empty A4 `.odt` in the folder, never over an
 existing file, and opens it for editing (D-079). Checked by a service
 test against the database and a browser test.
+
+## 14.2e Tables in the editor (2026-12-30)
+A Table menu inserts tables and adds or deletes rows and columns
+(D-080). New tables are full width with bordered cells, as in a word
+processor. Checked by model tests, in LibreOffice, and in a browser
+test that inserts one, types in it, adds a row and reloads.

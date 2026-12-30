@@ -2178,3 +2178,39 @@ empty text document there, then opens it in the editor (D-078).
 - Not in encrypted libraries yet: the server can't write their content
   (D-041). Their editing, new documents included, is a later part of
   14.2.
+
+## D-080 Tables in the editor (2026-12-30)
+The editor's Table menu inserts a table (2 × 2 to 5 × 5, or a size
+asked for, up to 50 a side), and adds or deletes rows and columns, or
+the whole table (`Editor::insert_table`, `Editor::change_table`).
+- A new table goes after the caret's paragraph, or after the list that
+  holds it, since lists can't hold tables. An empty paragraph follows it
+  if nothing else does, so there is somewhere to type after it. It is
+  named "TableN" with the first free N.
+- New tables look like a word processor's: as wide as the text area
+  (`table:align="margins"`), cells with a thin black border and a little
+  padding. They are automatic styles, shared by later tables. Their
+  paragraphs take "Table Contents" when the document has it.
+- The page draws a table whose style fills the width between the
+  margins (`table:align="margins"`, or a relative width of 100%) at full
+  width, as LibreOffice does; other tables size to their content.
+- A new row or column copies its neighbour's cell styles, with empty
+  paragraphs in its first paragraph's style. A new column also takes its
+  neighbour's column width (its `table:table-column` counts one more).
+  Deleting the last row or column deletes the table.
+- Only tables of plain cells change shape: no merged cells, no rows or
+  cells written once for several, every row as wide, and the columns
+  described directly in the table. Others refuse row and column changes
+  (nothing changes, no undo step) but can still be deleted. Their text
+  is edited as anywhere else.
+- The menu is a button with a list of actions, not a `<select>`: a
+  select's keyboard use changes its value, and so would act, as focus
+  passes over each entry.
+- Deleting a table leaves somewhere to type: an empty paragraph if no
+  other is left; in a section the table was alone in, the section stays
+  with an empty paragraph. A row group left without rows goes.
+- Known limits: a paragraph in a covered cell counts as outside its
+  table; new table names are unique in the body only, not in headers,
+  footers or frames.
+- Checked by saving, reopening and in LibreOffice (text export and a
+  rendered page).

@@ -707,3 +707,40 @@ fn note_titles_and_escaped_text_stay_bounded() {
         .expect("the blocks read");
     assert!(larder_odf::render_html(&document, &blocks).is_none());
 }
+
+#[test]
+fn table_width_comes_from_the_style_or_its_parent() {
+    // Parents are common styles, in styles.xml; tables use automatic ones.
+    let common = r#"<style:style style:name="Wide" style:family="table"><style:table-properties table:align="margins"/></style:style>"#;
+    let automatic = concat!(
+        r#"<style:style style:name="Child" style:family="table" style:parent-style-name="Wide"><style:table-properties fo:margin-top="0cm"/></style:style>"#,
+        r#"<style:style style:name="Narrow" style:family="table" style:parent-style-name="Wide"><style:table-properties table:align="left"/></style:style>"#,
+    );
+    let mut package = Package::read(&fixture("libreoffice-text.odt"), &Limits::default())
+        .expect("the sample reads");
+    let styles = String::from_utf8(package.get("styles.xml").expect("styles").to_vec())
+        .expect("UTF-8")
+        .replacen("<office:styles>", &format!("<office:styles>{common}"), 1);
+    package.set("styles.xml", styles.into_bytes());
+    let content = content_with_body("<text:p/>").replacen(
+        "<office:body>",
+        &format!(
+            "<office:automatic-styles>{automatic}</office:automatic-styles><office:body>"
+        ),
+        1,
+    ).replacen(
+        "office:version",
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version"#,
+        1,
+    );
+    package.set("content.xml", content.into_bytes());
+    let document = TextDocument::open(
+        &package.write().expect("the package writes"),
+        &Limits::default(),
+    )
+    .expect("the document opens");
+    let sheet = document.style_sheet();
+    assert!(sheet.table_fills_width("Wide"));
+    assert!(sheet.table_fills_width("Child"), "inherited");
+    assert!(!sheet.table_fills_width("Narrow"));
+}

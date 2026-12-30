@@ -33,6 +33,9 @@ struct Style {
     parent: Option<String>,
     text: TextProperties,
     paragraph: ParagraphProperties,
+    /// A table style: whether the table fills the width between the
+    /// margins (`table:align="margins"`, or `style:rel-width="100%"`).
+    fills_width: Option<bool>,
 }
 
 /// Character formatting. `None` means "as the parent style has it".
@@ -178,6 +181,16 @@ impl StyleSheet {
         find(&self.automatic, "paragraph", name)?.parent.as_deref()
     }
 
+    /// Whether a table of style `name` fills the width between the
+    /// margins, as its style or a parent says.
+    #[must_use]
+    pub fn table_fills_width(&self, name: &str) -> bool {
+        self.chain("table", Some(name))
+            .iter()
+            .find_map(|style| style.fills_width)
+            .unwrap_or(false)
+    }
+
     /// `style` and its parents, the style first: an automatic style of
     /// that name if there is one, else the common one, and then common
     /// parents.
@@ -266,6 +279,16 @@ impl StyleSheet {
                 .child(namespace::STYLE, "paragraph-properties")
                 .map(read_paragraph)
                 .unwrap_or_default(),
+            fills_width: element
+                .child(namespace::STYLE, "table-properties")
+                .and_then(|properties| {
+                    // Only what the style says itself: the rest comes from
+                    // its parent.
+                    let align = properties.attribute(namespace::TABLE, "align");
+                    let width = properties.attribute(namespace::STYLE, "rel-width");
+                    (align.is_some() || width.is_some())
+                        .then(|| align == Some("margins") || width == Some("100%"))
+                }),
         }
     }
 

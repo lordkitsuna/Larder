@@ -1701,9 +1701,43 @@ async fn new_documents_open_for_editing() {
     article.click().await.expect("the page takes the caret");
     article.type_str("First line").await.expect("typing works");
     wait_for_text(page, "[data-p=\"0\"]", "First line").await;
+    // A table from the menu, typed into, a row added.
+    click(page, ".editor-bar button[aria-label=\"Table\"]").await;
+    let row_actions_off: bool = page
+        .evaluate(
+            "[...document.querySelectorAll('.tool-menu-item')]
+                .find(item => item.textContent === 'Delete row').disabled",
+        )
+        .await
+        .expect("the menu can be read")
+        .into_value()
+        .expect("a bool");
+    assert!(row_actions_off, "row actions wait for a table");
+    click_text(page, ".tool-menu-item", "Insert 2 × 2").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('article.odt-editable table tr').length === 2",
+    )
+    .await;
+    article.type_str("Cell").await.expect("typing works");
+    wait_for_text(page, "article.odt-editable td", "Cell").await;
+    click(page, ".editor-bar button[aria-label=\"Table\"]").await;
+    click_text(page, ".tool-menu-item", "Insert row below").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('article.odt-editable table tr').length === 3",
+    )
+    .await;
     wait_for_text(page, ".editor-status", "All changes saved").await;
     page.reload().await.expect("the page reloads");
     wait_for_text(page, "[data-p=\"0\"]", "First line").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('article.odt-editable table tr').length === 3 \
+         && document.querySelector('article.odt-editable td').textContent === 'Cell'",
+    )
+    .await;
+    screenshot(page, "editor-table").await;
     // With no name, a default one.
     page.evaluate("history.back()")
         .await

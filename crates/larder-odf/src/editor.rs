@@ -10,6 +10,11 @@
 //! The editor never deletes a table's structure by deleting text: a
 //! selection across cells empties their paragraphs and joins nothing.
 
+mod tables;
+
+pub use tables::MAX_TABLE_SIDE;
+pub use tables::TableChange;
+
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
@@ -205,10 +210,7 @@ impl Editor {
     pub fn from_document(mut document: TextDocument, limits: &Limits) -> Result<Self, OdfError> {
         let mut blocks = document.blocks(limits)?;
         let text = document.prefix(namespace::TEXT, "text");
-        if paragraph_paths(&blocks).is_empty() {
-            // Somewhere to type.
-            blocks.push(Block::Paragraph(Paragraph::new(&text, None)));
-        }
+        keep_a_paragraph(&mut blocks, &text);
         Ok(Self::with_blocks(document, blocks, text, *limits))
     }
 
@@ -1726,5 +1728,13 @@ fn without_ids(wrapper: &Wrapper) -> Wrapper {
             .cloned()
             .collect(),
         ..wrapper.clone()
+    }
+}
+
+/// Adds an empty paragraph to `blocks` if they hold none: there must be
+/// somewhere to type.
+fn keep_a_paragraph(blocks: &mut Vec<Block>, text: &str) {
+    if paragraph_paths(blocks).is_empty() {
+        blocks.push(Block::Paragraph(Paragraph::new(text, None)));
     }
 }

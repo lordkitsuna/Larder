@@ -14,6 +14,7 @@ use larder_odf::Align;
 use larder_odf::History;
 use larder_odf::ListKind;
 use larder_odf::ParagraphKind;
+use larder_odf::TableChange;
 use larder_odf::TextProperties;
 use leptos::prelude::*;
 
@@ -82,6 +83,8 @@ pub struct Tools {
     align: Option<Align>,
     list: Option<ListKind>,
     link: bool,
+    /// Whether the selection is in a table.
+    table: bool,
     history: History,
 }
 
@@ -105,8 +108,64 @@ enum Command {
     Size(String),
     Color(String),
     Highlight(Option<String>),
+    /// A new table of this size; `None` asks.
+    InsertTable(Option<TableSize>),
+    Table(TableChange),
     Save,
 }
+
+/// A table's rows and columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TableSize {
+    rows: usize,
+    columns: usize,
+}
+
+/// The table menu's entries: label, and what it does.
+const TABLE_ACTIONS: [(&str, Command); 12] = [
+    (
+        "Insert 2 × 2",
+        Command::InsertTable(Some(TableSize {
+            rows: 2,
+            columns: 2,
+        })),
+    ),
+    (
+        "Insert 3 × 3",
+        Command::InsertTable(Some(TableSize {
+            rows: 3,
+            columns: 3,
+        })),
+    ),
+    (
+        "Insert 4 × 4",
+        Command::InsertTable(Some(TableSize {
+            rows: 4,
+            columns: 4,
+        })),
+    ),
+    (
+        "Insert 5 × 5",
+        Command::InsertTable(Some(TableSize {
+            rows: 5,
+            columns: 5,
+        })),
+    ),
+    ("Insert table…", Command::InsertTable(None)),
+    ("Insert row above", Command::Table(TableChange::RowAbove)),
+    ("Insert row below", Command::Table(TableChange::RowBelow)),
+    (
+        "Insert column left",
+        Command::Table(TableChange::ColumnLeft),
+    ),
+    (
+        "Insert column right",
+        Command::Table(TableChange::ColumnRight),
+    ),
+    ("Delete row", Command::Table(TableChange::RemoveRow)),
+    ("Delete column", Command::Table(TableChange::RemoveColumn)),
+    ("Delete table", Command::Table(TableChange::RemoveTable)),
+];
 
 /// The paragraph styles the menu offers, with their labels.
 const KINDS: [(&str, &str, ParagraphKind); 11] = [
@@ -295,7 +354,67 @@ fn EditorTools(tools: RwSignal<Tools>) -> impl IntoView {
         {button("⇠", "Decrease indent (Shift+Tab)", Command::Outdent, None)}
         {button("⇢", "Increase indent (Tab)", Command::Indent, None)}
         <span class="tool-gap"></span>
+        <TableMenu tools/>
+        <span class="tool-gap"></span>
         {button("T̸", "Clear formatting (Ctrl+\\)", Command::ClearFormat, None)}
+    }
+}
+
+/// The table menu: a button and the actions it opens. An action runs only
+/// when chosen (a click, or Enter on it), never as focus passes over it.
+#[component]
+fn TableMenu(tools: RwSignal<Tools>) -> impl IntoView {
+    use wasm_bindgen::JsCast;
+
+    let open = RwSignal::new(false);
+    let menu = NodeRef::<leptos::html::Div>::new();
+    // Buttons mustn't take the focus, or the selection, from the page.
+    let keep = |event: leptos::ev::MouseEvent| event.prevent_default();
+    // A press outside the menu closes it.
+    let outside = window_event_listener(leptos::ev::mousedown, move |event| {
+        let inside = menu.get_untracked().is_some_and(|menu| {
+            event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Node>().ok())
+                .is_some_and(|target| menu.contains(Some(&target)))
+        });
+        if !inside {
+            open.set(false);
+        }
+    });
+    on_cleanup(move || outside.remove());
+    view! {
+        <div class="tool-menu" node_ref=menu
+            on:keydown=move |event| {
+                if event.key() == "Escape" {
+                    open.set(false);
+                }
+            }>
+            <button type="button" class="tool" title="Table" aria-label="Table" aria-haspopup="menu"
+                aria-expanded=move || open.get().to_string()
+                on:mousedown=keep on:click=move |_| open.update(|open| *open = !*open)>
+                "Table ▾"
+            </button>
+            {move || open.get().then(|| view! {
+                <div class="tool-menu-items" role="menu">
+                    {TABLE_ACTIONS.iter().map(|(label, command)| {
+                        let changes = matches!(command, Command::Table(_));
+                        let command = StoredValue::new(command.clone());
+                        view! {
+                            <button type="button" role="menuitem" class="tool-menu-item"
+                                disabled=move || changes && !tools.get().table
+                                on:mousedown=keep
+                                on:click=move |_| {
+                                    open.set(false);
+                                    client::run(command.get_value());
+                                }>
+                                {*label}
+                            </button>
+                        }
+                    }).collect_view()}
+                </div>
+            })}
+        </div>
     }
 }
 
@@ -328,6 +447,7 @@ mod client {
     use super::SAVE_DELAY;
     use super::SAVE_TIMEOUT;
     use super::SaveState;
+    use super::TableSize;
     use super::Tools;
     use crate::format;
 
@@ -1041,6 +1161,7 @@ mod client {
                 align: self.editor.align_at(selection),
                 list: self.editor.list_at(selection),
                 link: self.editor.link_at(selection).is_some(),
+                table: self.editor.in_table(selection),
                 history: self.editor.history(),
             };
             if self.tools.get_untracked() != tools {
@@ -1291,6 +1412,18 @@ mod client {
                     self.edited(touched(), selection);
                 }
                 Command::Link => self.link(selection),
+                Command::InsertTable(size) => {
+                    let Some(size) = size.or_else(ask_table_size) else {
+                        return;
+                    };
+                    let at = self.editor.insert_table(selection, size.rows, size.columns);
+                    self.edited(Redraw::Page, Selection::caret(at));
+                }
+                Command::Table(change) => {
+                    if let Some(at) = self.editor.change_table(selection, change) {
+                        self.edited(Redraw::Page, Selection::caret(at));
+                    }
+                }
                 Command::Kind(kind) => {
                     self.editor.set_paragraph_kind(selection, kind);
                     self.edited(touched(), selection);
@@ -1392,6 +1525,31 @@ mod client {
                 selection,
             );
         }
+    }
+
+    /// Asks for a table's rows and columns ("3 x 4").
+    fn ask_table_size() -> Option<TableSize> {
+        // A prompt that fails, or is cancelled, inserts nothing.
+        let answer = prelude::window()
+            .prompt_with_message_and_default("Rows × columns:", "3 x 3")
+            .ok()??;
+        table_size(&answer)
+    }
+
+    /// Rows and columns written as "3 x 4" (or with "×" or ","), each 1 to
+    /// [`larder_odf::MAX_TABLE_SIDE`].
+    pub(super) fn table_size(text: &str) -> Option<TableSize> {
+        let (rows, columns) = text.split_once(['x', 'X', '×', ','])?;
+        let side = |text: &str| {
+            text.trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|side| (1..=larder_odf::MAX_TABLE_SIDE).contains(side))
+        };
+        Some(TableSize {
+            rows: side(rows)?,
+            columns: side(columns)?,
+        })
     }
 
     /// The paragraph element holding `node`, and its index.
@@ -1757,9 +1915,11 @@ mod client {
 
 #[cfg(test)]
 mod tests {
+    use super::TableSize;
     use super::client::Change;
     use super::client::copy_name;
     use super::client::difference;
+    use super::client::table_size;
 
     fn change(start: usize, end: usize, text: &str) -> Option<Change> {
         Some(Change {
@@ -1790,6 +1950,27 @@ mod tests {
         // A caret the change can't end at is ignored.
         assert_eq!(difference("abc", "xbc", Some(3)), change(0, 1, "x"));
         assert_eq!(difference("a😀", "a😀😀", Some(3)), change(1, 1, "😀"));
+    }
+
+    #[test]
+    fn table_sizes_are_read() {
+        assert_eq!(
+            table_size("3 x 4"),
+            Some(TableSize {
+                rows: 3,
+                columns: 4
+            })
+        );
+        assert_eq!(
+            table_size("2×2"),
+            Some(TableSize {
+                rows: 2,
+                columns: 2
+            })
+        );
+        assert_eq!(table_size("0 x 4"), None);
+        assert_eq!(table_size("3 x 400"), None);
+        assert_eq!(table_size("three"), None);
     }
 
     #[test]
