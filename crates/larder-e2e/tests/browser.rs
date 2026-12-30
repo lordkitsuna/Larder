@@ -1454,6 +1454,63 @@ async fn act_on_a_file_page() {
 }
 
 #[tokio::test]
+async fn documents_show_as_a_page() {
+    let harness = Harness::start("document").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Docs").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    // The text document LibreOffice made for larder-odf's tests.
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-text.odt");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'plan.odt')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+
+    click_text(page, "a.item-name", "plan.odt").await;
+    wait_for_text(page, ".odt-document .odt-p", "Quarterly plan").await;
+    let shown: bool = page
+        .evaluate(
+            "(() => {
+                const doc = document.querySelector('.odt-document');
+                const bold = [...doc.querySelectorAll('span')].find(s => s.textContent === 'bold');
+                const title = doc.querySelector('.odt-p');
+                return getComputedStyle(bold).fontWeight === '700'
+                    && getComputedStyle(title).fontSize === '32px'
+                    && doc.querySelectorAll('ol.odt-list li, ul.odt-list li').length >= 5
+                    && doc.querySelectorAll('table.odt-table td').length === 6
+                    && doc.textContent.includes('日本語')
+                    && doc.querySelector('script') === null;
+            })()",
+        )
+        .await
+        .expect("the page can be checked")
+        .into_value()
+        .expect("a bool");
+    assert!(
+        shown,
+        "the document shows with its formatting, lists and table"
+    );
+    screenshot(page, "document").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn preview_files() {
     let harness = Harness::start("preview").await;
     harness.log_in().await;

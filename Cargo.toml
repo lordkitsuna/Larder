@@ -15,6 +15,7 @@ larder-chunk = { path = "crates/larder-chunk" }
 larder-core = { path = "crates/larder-core" }
 larder-crypto = { path = "crates/larder-crypto" }
 larder-db = { path = "crates/larder-db" }
+larder-odf = { path = "crates/larder-odf" }
 larder-service = { path = "crates/larder-service" }
 larder-store = { path = "crates/larder-store" }
 

@@ -246,6 +246,10 @@ fn paragraph_attributes(builder: &Builder<'_>, properties: &ParagraphProperties)
             attributes.push(builder.attribute(Space::Fo, local, value));
         }
     }
+    if let Some(page_break) = properties.page_break_before {
+        let value = if page_break { "page" } else { "auto" };
+        attributes.push(builder.attribute(Space::Fo, "break-before", value));
+    }
     attributes
 }
 

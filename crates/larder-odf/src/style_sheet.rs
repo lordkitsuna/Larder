@@ -81,6 +81,8 @@ pub struct ParagraphProperties {
     pub margin_top: Option<String>,
     pub margin_bottom: Option<String>,
     pub text_indent: Option<String>,
+    /// Whether the paragraph starts a new page (`fo:break-before`).
+    pub page_break_before: Option<bool>,
 }
 
 /// Paragraph alignment.
@@ -304,6 +306,7 @@ impl ParagraphProperties {
         set(&mut self.margin_top, over.margin_top.as_ref());
         set(&mut self.margin_bottom, over.margin_bottom.as_ref());
         set(&mut self.text_indent, over.text_indent.as_ref());
+        set(&mut self.page_break_before, over.page_break_before.as_ref());
     }
 }
 
@@ -330,6 +333,13 @@ fn read_paragraph(properties: &Element) -> ParagraphProperties {
         margin_top: fo("margin-top"),
         margin_bottom: fo("margin-bottom"),
         text_indent: fo("text-indent"),
+        // `column` and the like aren't understood: left unset, so a style
+        // written over this one keeps them.
+        page_break_before: match properties.attribute(namespace::FO, "break-before") {
+            Some("page") => Some(true),
+            Some("auto") => Some(false),
+            _ => None,
+        },
     }
 }
 

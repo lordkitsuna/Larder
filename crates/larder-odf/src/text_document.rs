@@ -1,5 +1,6 @@
 //! An OpenDocument text document (`.odt`) opened for editing.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use crate::Block;
 use crate::ContainerKind;
 use crate::Element;
 use crate::Limits;
+use crate::ListKind;
 use crate::MANIFEST;
 use crate::Node;
 use crate::OdfError;
@@ -22,7 +24,6 @@ use crate::namespace;
 use crate::read_blocks;
 use crate::read_runs;
 use crate::style_writer;
-use crate::style_writer::ListKind;
 use crate::style_writer::Prefixes;
 use crate::write_blocks;
 
@@ -39,6 +40,36 @@ const TEXT_MEDIA_TYPES: [&str; 5] = [
     "application/vnd.oasis.opendocument.text-master-template",
     "application/vnd.oasis.opendocument.text-web",
 ];
+
+/// The page a document is laid out on. Lengths as written (`21cm`,
+/// `8.5in`), unchecked: check them before use, as
+/// [`crate::render_html`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageLayout {
+    /// The page's width.
+    pub width: String,
+    /// The top margin.
+    pub margin_top: String,
+    /// The bottom margin.
+    pub margin_bottom: String,
+    /// The left margin.
+    pub margin_left: String,
+    /// The right margin.
+    pub margin_right: String,
+}
+
+impl Default for PageLayout {
+    /// A4 with 2 cm margins.
+    fn default() -> Self {
+        Self {
+            width: "21cm".to_owned(),
+            margin_top: "2cm".to_owned(),
+            margin_bottom: "2cm".to_owned(),
+            margin_left: "2cm".to_owned(),
+            margin_right: "2cm".to_owned(),
+        }
+    }
+}
 
 /// The parts of [`TextDocument::new`].
 const BLANK_MANIFEST: &str = include_str!("blank/manifest.xml");
@@ -329,6 +360,83 @@ impl TextDocument {
         prefixes
     }
 
+    /// The page the body is laid out on: the first master page's layout in
+    /// `styles.xml`, as written; A4 with 2 cm margins where it says
+    /// nothing.
+    pub fn page_layout(&self) -> PageLayout {
+        let mut layout = PageLayout::default();
+        let Some(styles) = &self.styles else {
+            return layout;
+        };
+        let root = &styles.root;
+        let name = root
+            .child(namespace::OFFICE, "master-styles")
+            .and_then(|masters| masters.child(namespace::STYLE, "master-page"))
+            .and_then(|master| master.attribute(namespace::STYLE, "page-layout-name"));
+        let properties = root
+            .child(namespace::OFFICE, "automatic-styles")
+            .into_iter()
+            .flat_map(Element::elements)
+            .find(|style| {
+                style.is(namespace::STYLE, "page-layout")
+                    && name.is_some()
+                    && style.attribute(namespace::STYLE, "name") == name
+            })
+            .and_then(|style| style.child(namespace::STYLE, "page-layout-properties"));
+        if let Some(properties) = properties {
+            let fo = |local| {
+                properties
+                    .attribute(namespace::FO, local)
+                    .map(str::to_owned)
+            };
+            let fields = [
+                (&mut layout.width, fo("page-width")),
+                (&mut layout.margin_top, fo("margin-top")),
+                (&mut layout.margin_bottom, fo("margin-bottom")),
+                (&mut layout.margin_left, fo("margin-left")),
+                (&mut layout.margin_right, fo("margin-right")),
+            ];
+            for (field, value) in fields {
+                if let Some(value) = value {
+                    *field = value;
+                }
+            }
+        }
+        layout
+    }
+
+    /// The marker the list style `name` gives items `level` deep (1 for
+    /// the outermost): `None` where the style doesn't exist or says
+    /// nothing for that level.
+    pub fn list_marker(&self, name: &str, level: usize) -> Option<ListKind> {
+        *list_markers(self.list_styles().get(name)?).get(level.checked_sub(1)?)?
+    }
+
+    /// Every list style by name, for looking up many at once with
+    /// [`list_markers`]. Automatic ones replace common ones of the same
+    /// name.
+    pub fn list_styles(&self) -> HashMap<&str, &Element> {
+        let containers = [
+            self.styles
+                .as_ref()
+                .and_then(|styles| styles.root.child(namespace::OFFICE, "styles")),
+            self.content
+                .root
+                .child(namespace::OFFICE, "automatic-styles"),
+        ];
+        let mut styles = HashMap::new();
+        for container in containers.into_iter().flatten() {
+            for style in container.elements() {
+                if style.is(namespace::TEXT, "list-style")
+                    && let Some(name) = style.attribute(namespace::STYLE, "name")
+                {
+                    styles.insert(name, style);
+                }
+            }
+        }
+        styles
+    }
+
     /// Every paragraph and heading in the body, in reading order, through
     /// lists, tables and sections. Paragraphs inside notes, frames and
     /// annotations belong to those objects; tracked deletions and
@@ -424,4 +532,31 @@ fn automatic_styles_mut<'r>(root: &'r mut Element, office: &str) -> &'r mut Elem
         // The index was just found or made for an element.
         _ => unreachable!("automatic styles at {index}"),
     }
+}
+
+/// What marks each of the ten levels of the list style `style`, from
+/// level 1: one pass over it, the first level style for each level.
+pub fn list_markers(style: &Element) -> [Option<ListKind>; 10] {
+    let mut markers = [None; 10];
+    let mut seen = [false; 10];
+    for level_style in style.elements() {
+        let Some(index) = level_style
+            .attribute(namespace::TEXT, "level")
+            .and_then(|level| level.parse::<usize>().ok())
+            .and_then(|level| level.checked_sub(1))
+            .filter(|index| *index < 10)
+        else {
+            continue;
+        };
+        if seen[index] {
+            continue;
+        }
+        seen[index] = true;
+        markers[index] = match level_style.local_name() {
+            "list-level-style-number" => Some(ListKind::Numbered),
+            "list-level-style-bullet" | "list-level-style-image" => Some(ListKind::Bulleted),
+            _ => None,
+        };
+    }
+    markers
 }

@@ -24,6 +24,7 @@ larder-chunk.workspace = true
 larder-core.workspace = true
 larder-crypto.workspace = true
 larder-db.workspace = true
+larder-odf.workspace = true
 larder-store.workspace = true
 qrcode.workspace = true
 ring.workspace = true

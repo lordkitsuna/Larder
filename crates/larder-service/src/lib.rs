@@ -2,6 +2,9 @@
 //! files later. Used by `larder-server` (HTTP middleware, CLI) and by the
 //! Leptos server functions in `larder-app`.
 
+pub use documents::DOCUMENT_PREVIEW_BYTES;
+pub use documents::DocumentPreview;
+pub use documents::document_preview;
 pub use larder_db::UserRecord;
 
 mod admin;
@@ -9,6 +12,7 @@ mod attempts;
 mod auth;
 mod chunk_writer;
 mod current_user;
+mod documents;
 mod downloads;
 mod encryption;
 mod favorites;

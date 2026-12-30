@@ -1873,6 +1873,7 @@ dependencies = [
  "larder-core",
  "larder-crypto",
  "larder-db",
+ "larder-odf",
  "larder-store",
  "qrcode",
  "ring",

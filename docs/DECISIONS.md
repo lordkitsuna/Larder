@@ -1971,3 +1971,67 @@ overwrite each other.
 - **Tests**: the service (a save over the version opened, a stale one
   refused and changing nothing, chunk commits, a missing file) and the
   API (200 then 412).
+
+## D-076 Documents show as one continuous page (2026-12-30)
+The owner chose, for Phase 14's editor (2026-12-30), one continuous page
+rather than separate sheets, and A4 for new documents.
+- **Rendering** (`larder_odf::render_html`, pure, so the WASM editor and
+  encrypted libraries can use it too):
+  - one sheet at the document's page width, its margins as padding (the
+    first master page's layout; A4 and 2 cm where it says nothing);
+  - paragraphs (`data-p`, their index in reading order) and headings
+    (`h1` to `h6`, deeper levels as `h6`);
+  - formatting as `style` attributes, which D-070's policy allows;
+  - bulleted and numbered lists by their list style, sections, and
+    tables with their spans;
+  - notes as a citation with the note's text as its title, fields as
+    their last shown text, pictures as "[Picture]" for now;
+  - anything else, read-only, by its text;
+  - a paragraph that starts a page gets a dashed line above it.
+- **Hostile input**: nothing from the document reaches the HTML
+  unchecked. Text and attributes are escaped. CSS values are plain
+  lengths, `#rrggbb` colours or font names of letters, digits, spaces,
+  hyphens and underscores; anything else is left out. Links are
+  `http`, `https` or `mailto` only, with `rel="noopener noreferrer
+  nofollow"`. Lengths stay within 1000 of their unit, and only side
+  margins and indents go below zero; `.odt-document` clips and isolates
+  its contents, so a document can't cover the page around it (share
+  pages included).
+- **Bounded work** (a review found a 111 KB file taking 20 s and an
+  80 KB one making 434 MB of HTML):
+  - each list style's markers are worked out once per render, in one
+    pass; an inherited list style name is shared, never copied per
+    block;
+  - the HTML stops at 8 MiB (`MAX_HTML`), counted after escaping;
+    past it, no preview; a note's hover title shows its first 500
+    characters;
+  - a cell spans at most 1000 columns or rows, and no more columns than
+    the covered cells really after it; spanning cells cover at most a
+    million grid cells over the document (`MAX_SPAN_AREA`), and tables
+    past that show without spans, so the browser's table layout stays
+    small;
+  - two documents render at once, server-wide; the permit stays with
+    the render, so a viewer who leaves can't start another.
+- **Valid nesting**: each block is written as what HTML allows where it
+  stands (a stray paragraph in a list goes in an `li`, in a row in a
+  `td`; rows directly in a table get a `tbody`; groups inside groups
+  join them), so the browser never moves content and `data-p` stays in
+  reading order. Covered cells show nothing but their paragraphs keep
+  their numbers.
+- Known gap: a list numbered only through its paragraph style
+  (`style:list-style-name`) shows as bullets for now.
+- **Server** (`larder_service::document_preview`): files of up to 32 MiB
+  as stored, read whole, then opened and rendered on a blocking thread
+  within `Limits`. A file too large, broken, password-protected or past
+  the limits shows the usual "no preview" with its download. The result
+  carries the file version shown, the `base` of the editor's first save
+  (D-075).
+- `.odt` and `.ott` are a new preview kind, `Document`. They are never
+  served inline: shown rendered, or downloaded. Share links show them
+  rendered too.
+- Encrypted libraries render in the browser later, with the editor
+  (`larder-odf` builds for WASM).
+- **Tests**: renderer unit tests for the value checks, the LibreOffice
+  fixture rendered (formatting, lists, table, links), a hostile document
+  (script, `javascript:` link, CSS injection), headings and empty
+  paragraphs, and a browser test opening an uploaded `.odt`.

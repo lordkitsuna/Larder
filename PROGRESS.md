@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-075.
+Decisions: docs/DECISIONS.md D-001 to D-076.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -81,4 +81,5 @@ search (15); spreadsheets (16); real-time editing together (17). Their
 decisions are in each PLAN.md section. The text model (14.1) is done:
 packages and XML (D-072), paragraph runs and styles (D-073), blocks, new
 styles and new documents (D-074). 14.2 is under way: saves over the
-version opened are done (D-075); next, the server-rendered document page.
+version opened (D-075) and documents shown as a page (D-076) are done;
+next, editing in WASM.

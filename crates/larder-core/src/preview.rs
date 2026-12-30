@@ -10,6 +10,8 @@ pub enum PreviewKind {
     Audio,
     Video,
     Pdf,
+    /// OpenDocument text, rendered to HTML on the server (D-076).
+    Document,
     /// No viewer: offer the download.
     None,
 }
@@ -122,6 +124,10 @@ fn extension(name: &str) -> String {
     }
 }
 
+/// OpenDocument text documents and templates. Never served inline: shown
+/// rendered, or downloaded.
+const DOCUMENTS: &[&str] = &["odt", "ott"];
+
 /// Extensions the server makes thumbnails of (D-030).
 const THUMBNAILS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
@@ -138,6 +144,9 @@ pub fn preview_kind(name: &str) -> PreviewKind {
     }
     if TEXT.contains(&extension.as_str()) {
         return PreviewKind::Text;
+    }
+    if DOCUMENTS.contains(&extension.as_str()) {
+        return PreviewKind::Document;
     }
     PreviewKind::None
 }
@@ -167,6 +176,12 @@ mod tests {
         assert_eq!(preview_kind("song.flac"), PreviewKind::Audio);
         assert_eq!(preview_kind("clip.webm"), PreviewKind::Video);
         assert_eq!(preview_kind("archive.zip"), PreviewKind::None);
+        assert_eq!(preview_kind("Plan.ODT"), PreviewKind::Document);
+        assert_eq!(
+            inline_type("Plan.ODT"),
+            None,
+            "documents are never served inline"
+        );
         assert_eq!(inline_type("archive.zip"), None);
         assert_eq!(preview_kind("no-extension"), PreviewKind::None);
     }

@@ -944,3 +944,9 @@ Saves from the coming editor carry the file version they started from and
 are refused (412) if another version landed meanwhile, checked inside the
 commit transaction. Upload and commit responses now give the new version
 (D-075). The owner chose a continuous page and A4 for the editor.
+
+## 14.2b Documents shown as a page (2026-12-30)
+`.odt` files open on their page as one continuous sheet at the document's
+width and margins, with its formatting, lists and tables, rendered on the
+server from larder-odf, with every value from the file checked (D-076).
+Share links show them too.

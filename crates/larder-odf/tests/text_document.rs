@@ -53,6 +53,30 @@ fn all_text(document: &TextDocument) -> Vec<String> {
 }
 
 /// The sample with its `content.xml` replaced by `content`.
+/// `document` as HTML.
+fn render(document: &TextDocument) -> String {
+    let blocks = document
+        .blocks(&Limits::default())
+        .expect("the blocks read");
+    larder_odf::render_html(document, &blocks).expect("the HTML fits")
+}
+
+/// A text document whose body is `body`, with the namespaces bound.
+fn with_body(body: &str) -> TextDocument {
+    with_content(&format!(
+        concat!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+            r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+            r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
+            r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" "#,
+            r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">"#,
+            "{}</office:document-content>"
+        ),
+        body
+    ))
+    .expect("the document opens")
+}
+
 fn with_content(content: &str) -> Result<TextDocument, OdfError> {
     let mut package = Package::read(&fixture("libreoffice-text.odt"), &Limits::default())
         .expect("the sample reads");
@@ -440,4 +464,246 @@ fn new_names_avoid_the_automatic_styles_of_styles_xml() {
         ..TextProperties::default()
     });
     assert_ne!(name, "T1", "T1 is taken in styles.xml");
+}
+
+#[test]
+fn documents_render_as_html() {
+    let document = sample();
+    let html = render(&document);
+    for expected in [
+        r#"<div class="odt-page" style="max-width:"#,
+        // A paragraph styled Heading 1: a paragraph with the heading's look.
+        "<p class=\"odt-p\" data-p=\"0\"",
+        "font-size:24pt",
+        "font-weight:bold",
+        "color:#c00000",
+        "<ul class=\"odt-list\">",
+        "<ol class=\"odt-list\">",
+        "<table class=\"odt-table\">",
+        "Centred paragraph with café and 日本語.",
+        "text-align:center",
+        "<a href=\"https://",
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+}
+
+#[test]
+fn hostile_documents_render_harmlessly() {
+    let document = with_content(concat!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" "#,
+        r#"xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" "#,
+        r#"xmlns:xlink="http://www.w3.org/1999/xlink">"#,
+        r#"<office:automatic-styles><style:style style:name="X" style:family="text">"#,
+        r#"<style:text-properties fo:color="red;background:url(https://evil.example/)" "#,
+        r#"fo:font-size="1pt;position:fixed" fo:font-family="a';}*{display:none"/></style:style>"#,
+        r#"</office:automatic-styles><office:body><office:text>"#,
+        r#"<text:p><text:a xlink:href="javascript:alert(1)">click</text:a>"#,
+        r#"<text:span text:style-name="X">&lt;script&gt;alert(1)&lt;/script&gt;"</text:span></text:p>"#,
+        "</office:text></office:body></office:document-content>",
+    ))
+    .expect("the document opens");
+    let html = render(&document);
+    for refused in [
+        "<script",
+        "javascript:",
+        "url(",
+        "position:fixed",
+        "display:none",
+        "href",
+    ] {
+        assert!(!html.contains(refused), "no {refused} in {html}");
+    }
+    assert!(
+        html.contains("&lt;script&gt;"),
+        "the text shows, escaped: {html}"
+    );
+}
+
+#[test]
+fn headings_render_as_headings() {
+    let mut document = TextDocument::new();
+    let text = document.prefix(namespace::TEXT, "text");
+    let mut heading = Paragraph::new(&text, Some("Heading_20_2"));
+    heading.set_heading_level(Some(2), &text);
+    heading.set_runs(vec![Run::Text {
+        text: "Two".to_owned(),
+        wrappers: Vec::new(),
+    }]);
+    document.set_blocks(&[
+        Block::Paragraph(heading),
+        Block::Paragraph(Paragraph::new(&text, None)),
+    ]);
+    let html = render(&document);
+    assert!(html.contains("<h2 class=\"odt-p\" data-p=\"0\""), "{html}");
+    assert!(
+        html.contains("max-width:21cm"),
+        "A4 from the blank document: {html}"
+    );
+    assert!(
+        html.ends_with("<br></p></div>"),
+        "an empty paragraph keeps its line: {html}"
+    );
+}
+
+#[test]
+fn covered_cells_keep_paragraph_numbers() {
+    let document = with_body(concat!(
+        "<office:body><office:text><table:table><table:table-row>",
+        r#"<table:table-cell table:number-columns-spanned="2"><text:p>A</text:p></table:table-cell>"#,
+        "<table:covered-table-cell><text:p>hidden</text:p></table:covered-table-cell>",
+        "</table:table-row></table:table><text:p>B</text:p></office:text></office:body>",
+    ));
+    assert_eq!(document.paragraphs().len(), 3);
+    let html = render(&document);
+    assert!(
+        html.contains(r#"data-p="2""#) && html.ends_with(">B</p></div>"),
+        "{html}"
+    );
+    assert!(!html.contains("hidden"), "{html}");
+    assert!(html.contains(r#"<td colspan="2">"#), "{html}");
+}
+
+#[test]
+fn blocks_out_of_place_are_wrapped_where_they_stand() {
+    let document = with_body(concat!(
+        "<office:body><office:text>",
+        "<text:list><text:p>stray</text:p><text:list-item><text:p>item</text:p></text:list-item></text:list>",
+        "<table:table><table:table-row><text:p>in row</text:p>",
+        "<table:table-cell><text:p>cell</text:p></table:table-cell></table:table-row>",
+        "<table:table-row-group><table:table-header-rows><table:table-row>",
+        "<table:table-cell><text:p>head</text:p></table:table-cell>",
+        "</table:table-row></table:table-header-rows></table:table-row-group>",
+        "</table:table><text:list-item><text:p>loose</text:p></text:list-item>",
+        "</office:text></office:body>",
+    ));
+    let html = render(&document);
+    for expected in [
+        r#"<ul class="odt-list"><li class="odt-list-header"><p class="odt-p" data-p="0""#,
+        r#"<table class="odt-table"><tbody><tr><td><p class="odt-p" data-p="2""#,
+        // A header group inside a group: its rows join the group.
+        r#"<tbody><tr><td><p class="odt-p" data-p="4""#,
+        // An item outside a list: no bare li.
+        r#"</table><div><p class="odt-p" data-p="5""#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains("<thead>"), "no thead inside a tbody: {html}");
+}
+
+#[test]
+fn spans_are_bounded_by_the_file_and_the_budget() {
+    // A cell claims a thousand columns but has one covered cell after it.
+    let claim = concat!(
+        r#"<table:table-cell table:number-columns-spanned="1000" table:number-rows-spanned="1000">"#,
+        "<text:p>x</text:p></table:table-cell><table:covered-table-cell/>",
+    );
+    let document = with_body(&format!(
+        "<office:body><office:text><table:table><table:table-row>{claim}</table:table-row></table:table></office:text></office:body>"
+    ));
+    let html = render(&document);
+    assert!(
+        html.contains(r#"<td colspan="2" rowspan="1000">"#),
+        "{html}"
+    );
+    // Past the budget, a table is shown without its spans.
+    let row = claim.repeat(600);
+    let document = with_body(&format!(
+        "<office:body><office:text><table:table><table:table-row>{row}</table:table-row></table:table></office:text></office:body>"
+    ));
+    let html = render(&document);
+    assert!(!html.contains("span="), "no spans past the budget");
+}
+
+#[test]
+fn documents_past_the_html_limit_are_not_rendered() {
+    let paragraph = format!("<text:p>{}</text:p>", "x".repeat(100_000));
+    let document = with_body(&format!(
+        "<office:body><office:text>{}</office:text></office:body>",
+        paragraph.repeat(90)
+    ));
+    let blocks = document
+        .blocks(&Limits::default())
+        .expect("the blocks read");
+    assert!(larder_odf::render_html(&document, &blocks).is_none());
+}
+
+#[test]
+fn many_lists_render_quickly() {
+    // Each list once looked through every list style.
+    let count = 20_000;
+    let styles: String = (0..count)
+        .map(|index| format!(r#"<text:list-style style:name="S{index}"/>"#))
+        .collect();
+    let document = with_body(&format!(
+        "<office:automatic-styles>{styles}</office:automatic-styles><office:body><office:text>{}</office:text></office:body>",
+        r#"<text:list text:style-name="Z"/>"#.repeat(count)
+    ));
+    let started = std::time::Instant::now();
+    render(&document);
+    assert!(
+        started.elapsed().as_secs() < 2,
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn large_list_styles_and_names_render_quickly() {
+    // One style of many children, used by many lists; and a long style
+    // name inherited by many blocks. Each was once read again per block.
+    let style = format!(
+        r#"<text:list-style style:name="L">{}</text:list-style>"#,
+        "<text:list-level-style-bullet/>".repeat(100_000)
+    );
+    let name = "n".repeat(1_000_000);
+    let document = with_body(&format!(
+        concat!(
+            "<office:automatic-styles>{}</office:automatic-styles><office:body><office:text>{}",
+            r#"<text:list text:style-name="{}"><text:list-item>{}</text:list-item></text:list>"#,
+            "</office:text></office:body>"
+        ),
+        style,
+        r#"<text:list text:style-name="L"/>"#.repeat(10_000),
+        name,
+        "<!---->".repeat(20_000),
+    ));
+    let started = std::time::Instant::now();
+    render(&document);
+    assert!(
+        started.elapsed().as_secs() < 2,
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn note_titles_and_escaped_text_stay_bounded() {
+    let body = format!(
+        concat!(
+            "<office:body><office:text><text:p>cited",
+            r#"<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation>"#,
+            "<text:note-body><text:p>{}</text:p></text:note-body></text:note></text:p>",
+            "</office:text></office:body>"
+        ),
+        "q".repeat(100_000)
+    );
+    let html = render(&with_body(&body));
+    assert!(
+        html.len() < 10_000,
+        "the note's title is cut short: {} bytes",
+        html.len()
+    );
+    assert!(html.contains("q…\""), "and says so");
+    // Under the limit unescaped, over it escaped: not rendered.
+    let quotes = "&quot;".repeat(2_000_000);
+    let document = with_body(&format!(
+        "<office:body><office:text><text:p>{quotes}</text:p></office:text></office:body>"
+    ));
+    let blocks = document
+        .blocks(&Limits::default())
+        .expect("the blocks read");
+    assert!(larder_odf::render_html(&document, &blocks).is_none());
 }

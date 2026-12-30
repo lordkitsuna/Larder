@@ -192,6 +192,7 @@ pub(crate) mod server {
             PreviewKind::Audio => Viewer::Audio,
             PreviewKind::Video => Viewer::Video,
             PreviewKind::Pdf => Viewer::Pdf,
+            PreviewKind::Document => Viewer::Document,
             PreviewKind::None => Viewer::None,
         };
         let (mut text, mut html, mut truncated) = (None, None, false);
@@ -220,6 +221,17 @@ pub(crate) mod server {
                 } else {
                     text = Some(content);
                 }
+            }
+        }
+        if viewer == Viewer::Document {
+            let store = std::sync::Arc::clone(services.chunks.store());
+            match larder_service::document_preview(&services.database, store, user, id, path)
+                .await
+                .map_err(files_error)?
+            {
+                Some(document) => html = Some(document.html),
+                // Too large, or not a document Larder can read.
+                None => viewer = Viewer::None,
             }
         }
         Ok((viewer, text, html, truncated))
@@ -1034,6 +1046,8 @@ pub enum Viewer {
     Audio,
     Video,
     Pdf,
+    /// OpenDocument text, as HTML from the server (D-076).
+    Document,
     None,
 }
 
@@ -1050,7 +1064,8 @@ pub struct FileShown {
     pub viewer: Viewer,
     /// Text files: the start of the text.
     pub text: Option<String>,
-    /// Markdown: the start, rendered with nothing active in it.
+    /// Markdown: the start, rendered with nothing active in it. Documents:
+    /// the whole document, every value from it checked.
     pub html: Option<String>,
     /// Whether `text` or `html` stops before the end of the file.
     pub truncated: bool,
