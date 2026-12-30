@@ -312,6 +312,12 @@ impl TextDocument {
         })
     }
 
+    /// The package the document is in: its pictures and other parts.
+    #[must_use]
+    pub fn package(&self) -> &Package {
+        &self.package
+    }
+
     /// The name of the automatic style of a new table (D-080): one the
     /// document has, or a new one.
     pub fn table_style(&mut self) -> String {

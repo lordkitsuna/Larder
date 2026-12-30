@@ -1287,6 +1287,14 @@ tr.checked {
   border-radius: 2px;
 }
 
+/* A picture keeps its width from the document, but never past the page;
+   its height follows. */
+.odt-page .odt-picture {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+
 .odt-page .odt-other {
   margin: 4px 0;
   padding-left: 8px;

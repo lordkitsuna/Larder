@@ -61,6 +61,7 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/{library}/download", get(download))
         .route("/libraries/{library}/view", get(view))
         .route("/libraries/{library}/thumbnail", get(thumbnail))
+        .route("/libraries/{library}/picture", get(document_picture))
         .route("/libraries/{library}/zip", get(download_zip))
         // Encrypted libraries: sealed bytes for the browser (D-042).
         .route("/libraries/{library}/sealed", get(sealed_file))
@@ -617,6 +618,51 @@ async fn thumbnail(
             .header(header::CONTENT_TYPE, thumbnail.media_type)
             .header(header::CONTENT_LENGTH, thumbnail.bytes.len()),
         Body::from(thumbnail.bytes),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct PictureQuery {
+    /// The document.
+    path: String,
+    /// Its version: a picture is read from one version, never "the
+    /// current", so it may be kept.
+    version: i64,
+    /// The picture's part in the package, such as `Pictures/a.png`.
+    part: String,
+}
+
+/// `GET /libraries/{library}/picture?path=/a.odt&version=3&part=Pictures/b.png`:
+/// a picture inside a document, for its page (D-081). 404 unless the part
+/// is a PNG, JPEG, GIF, WebP or BMP picture, by its bytes.
+async fn document_picture(
+    State(state): State<AppState>,
+    SignedIn(user): SignedIn,
+    Path(library): Path<String>,
+    Query(query): Query<PictureQuery>,
+) -> Result<Response, ApiError> {
+    let picture = larder_service::document_picture(
+        &state.services.database,
+        Arc::clone(state.services.chunks.store()),
+        &user,
+        library_id(&library)?,
+        &entry_path(&query.path)?,
+        query.version,
+        &query.part,
+    )
+    .await?
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such picture".to_owned()))?;
+    Ok(finish(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, picture.media_type)
+            .header(header::CONTENT_LENGTH, picture.bytes.len())
+            // A version's pictures never change.
+            .header(header::CACHE_CONTROL, "private, max-age=86400, immutable")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
+            .header("cross-origin-resource-policy", "same-origin"),
+        Body::from(picture.bytes),
     ))
 }
 

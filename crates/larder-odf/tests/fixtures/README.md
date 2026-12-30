@@ -5,5 +5,8 @@ or printer), by converting files in this folder:
 
 - `libreoffice-text.odt` from `libreoffice-text.html`
   (`soffice --headless --convert-to odt:writer8`);
+- `libreoffice-picture.odt` from `libreoffice-picture.html`, whose
+  picture is a 40 × 20 blue PNG written by a script
+  (`soffice --headless --convert-to odt:writer8`);
 - `libreoffice-sheet.ods` from a three-line CSV with one formula
   (`soffice --headless --convert-to ods`).

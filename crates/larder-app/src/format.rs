@@ -182,6 +182,16 @@ pub fn download_href(library_id: &str, path: &str) -> String {
     href
 }
 
+/// Where the pictures inside `version` of the document at `path` load from:
+/// a picture's part name (such as `Pictures/a.png`) goes on the end
+/// (D-081). A version never changes, so the browser may keep them.
+pub fn picture_base(library_id: &str, path: &str, version: i64) -> String {
+    let mut href = format!("/api/v1/libraries/{library_id}/picture?path=");
+    push_query_value(&mut href, path);
+    write!(href, "&version={version}&part=").expect("writing to a String cannot fail");
+    href
+}
+
 /// The thumbnail of the image at `path`, `pixels` (64 or 256) on its longer
 /// side. The modification time makes a changed file a new URL, so the
 /// browser's cached copy is never stale (D-030).
@@ -344,6 +354,14 @@ mod tests {
         assert_eq!(
             filtered_changes_href("L", None, "", ""),
             "/library/L/changes"
+        );
+    }
+
+    #[test]
+    fn picture_links_encode_the_path() {
+        assert_eq!(
+            super::picture_base("L", "/a b&c#d/é.odt", 7),
+            "/api/v1/libraries/L/picture?path=/a%20b%26c%23d/%C3%A9.odt&version=7&part="
         );
     }
 

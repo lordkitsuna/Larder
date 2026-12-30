@@ -3,8 +3,10 @@
 //! Leptos server functions in `larder-app`.
 
 pub use documents::DOCUMENT_PREVIEW_BYTES;
+pub use documents::DocumentPicture;
 pub use documents::DocumentPreview;
 pub use documents::create_document;
+pub use documents::document_picture;
 pub use documents::document_preview;
 pub use larder_db::UserRecord;
 

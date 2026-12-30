@@ -744,3 +744,136 @@ fn table_width_comes_from_the_style_or_its_parent() {
     assert!(sheet.table_fills_width("Child"), "inherited");
     assert!(!sheet.table_fills_width("Narrow"));
 }
+
+#[test]
+fn pictures_load_from_their_part_or_show_a_placeholder() {
+    let bytes = fixture("libreoffice-picture.odt");
+    let document = TextDocument::open(&bytes, &Limits::default()).expect("the document opens");
+    let blocks = document
+        .blocks(&Limits::default())
+        .expect("its blocks read");
+    let placeholder = larder_odf::render_html(&document, &blocks).expect("HTML");
+    assert!(placeholder.contains("[Picture]"), "{placeholder}");
+    assert!(!placeholder.contains("<img"), "{placeholder}");
+
+    let links = larder_odf::PictureLinks {
+        base: Some("/pictures?a=1&part=".to_owned()),
+        local: std::collections::HashMap::new(),
+    };
+    let html = larder_odf::render_html_with(&document, &blocks, &links).expect("HTML");
+    assert!(
+        html.contains(
+            r#"<img class="odt-picture" contenteditable="false" src="/pictures?a=1&amp;part=Pictures/100000000000002800000014E8C38C47.png" alt="A blue box" style="width:1.6665in;">"#
+        ),
+        "{html}"
+    );
+
+    // A picture not saved yet shows from where the page keeps it.
+    let mut local = links;
+    local.local.insert(
+        "Pictures/100000000000002800000014E8C38C47.png".to_owned(),
+        "blob:x".to_owned(),
+    );
+    let html = larder_odf::render_html_with(&document, &blocks, &local).expect("HTML");
+    assert!(html.contains(r#"src="blob:x""#), "{html}");
+}
+
+#[test]
+fn only_raster_pictures_inside_the_package_load() {
+    let frame = |href: &str| {
+        format!(
+            r#"<office:body><office:text><text:p><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><draw:image xlink:href="{href}"/></draw:frame></text:p></office:text></office:body>"#
+        )
+    };
+    let links = larder_odf::PictureLinks {
+        base: Some("/p?part=".to_owned()),
+        local: std::collections::HashMap::new(),
+    };
+    for href in [
+        "https://example.com/a.png",
+        "../a.png",
+        "Pictures/missing.png",
+        "Pictures/a.svg",
+        "Pictures/a b.png",
+    ] {
+        let document = with_body(&frame(href));
+        let blocks = document.blocks(&Limits::default()).expect("blocks");
+        let html = larder_odf::render_html_with(&document, &blocks, &links).expect("HTML");
+        assert!(!html.contains("<img"), "{href}: {html}");
+        assert!(html.contains("[Picture]"), "{href}: {html}");
+    }
+}
+
+#[test]
+fn picture_parts_and_types_are_checked() {
+    use larder_odf::is_picture_part;
+    use larder_odf::picture_type;
+
+    assert!(is_picture_part("Pictures/a-1_b.PNG"));
+    assert!(is_picture_part("media/image1.jpeg"));
+    for bad in [
+        "",
+        "/Pictures/a.png",
+        "Pictures/../content.png",
+        "Pictures//a.png",
+        "Pictures/a.png?x",
+        "Pictures/a.svg",
+        "Pictures/a",
+        "content.xml",
+    ] {
+        assert!(!is_picture_part(bad), "{bad}");
+    }
+    assert_eq!(picture_type(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+    assert_eq!(picture_type(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+    assert_eq!(picture_type(b"GIF89a"), Some("image/gif"));
+    assert_eq!(picture_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+    assert_eq!(picture_type(b"<svg xmlns="), None);
+    assert_eq!(picture_type(b"<html>"), None);
+}
+
+#[test]
+fn a_frame_shows_the_first_of_its_pictures_that_loads() {
+    let png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut package = Package::read(&fixture("libreoffice-text.odt"), &Limits::default())
+        .expect("the sample reads");
+    package.set("Pictures/a.svg", b"<svg/>".to_vec());
+    package.set("Pictures/a.png", png.clone());
+    package.set("Pictures/page.png", png);
+    let frame = |images: &str| format!(r#"<draw:frame svg:width="2cm">{images}</draw:frame>"#);
+    let body = format!(
+        r#"<text:p>{}</text:p>{}"#,
+        frame(
+            r#"<draw:image xlink:href="Pictures/a.svg"/><draw:image xlink:href="Pictures/a.png"/>"#
+        ),
+        // Anchored to the page, outside any paragraph.
+        frame(r#"<draw:image xlink:href="Pictures/page.png"/>"#),
+    );
+    let content = content_with_body(&body).replacen(
+        "office:version",
+        r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version"#,
+        1,
+    );
+    package.set("content.xml", content.into_bytes());
+    let document = TextDocument::open(
+        &package.write().expect("the package writes"),
+        &Limits::default(),
+    )
+    .expect("the document opens");
+    let blocks = document.blocks(&Limits::default()).expect("blocks");
+    let links = larder_odf::PictureLinks {
+        base: Some("/p?part=".to_owned()),
+        local: std::collections::HashMap::from([(
+            "Pictures/page.png".to_owned(),
+            "javascript:no".to_owned(),
+        )]),
+    };
+    let html = larder_odf::render_html_with(&document, &blocks, &links).expect("HTML");
+    assert!(html.contains(r#"src="/p?part=Pictures/a.png""#), "{html}");
+    assert!(!html.contains("a.svg"), "{html}");
+    // Only blob: URLs stand in for a part.
+    assert!(
+        html.contains(r#"src="/p?part=Pictures/page.png""#),
+        "{html}"
+    );
+    assert!(!html.contains("javascript"), "{html}");
+}

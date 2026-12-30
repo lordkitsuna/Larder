@@ -1531,3 +1531,111 @@ async fn new_documents_are_blank_and_never_replace_a_file(pool: PgPool) {
     .await;
     assert!(matches!(refused, Err(FilesError::Encrypted)), "{refused:?}");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn pictures_in_documents_are_served_by_version(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("picture");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Docs")
+        .await
+        .unwrap()
+        .id;
+    let doc = path("/picture.odt");
+    let fixture = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-picture.odt");
+    let first =
+        larder_service::upload_stream(&database, &store.writer, &alice, id, &doc, body(fixture))
+            .await
+            .unwrap();
+    let part = "Pictures/100000000000002800000014E8C38C47.png";
+    let chunks = || std::sync::Arc::clone(store.writer.store());
+    let picture = |user, part| {
+        larder_service::document_picture(
+            &database,
+            chunks(),
+            user,
+            id,
+            &doc,
+            first.file_version_id,
+            part,
+        )
+    };
+    let shown = picture(&alice, part)
+        .await
+        .expect("the document reads")
+        .expect("the picture is found");
+    assert_eq!(shown.media_type, "image/png");
+    assert!(shown.bytes.starts_with(b"\x89PNG"));
+    for other in ["Pictures/none.png", "content.xml", "../picture.png"] {
+        assert_eq!(picture(&alice, other).await.unwrap(), None, "{other}");
+    }
+    assert!(
+        picture(&bob, part).await.is_err(),
+        "only those who may read the document see its pictures"
+    );
+
+    // A part named as a picture but holding something else isn't sent.
+    let mut package = larder_odf::Package::read(fixture, &larder_odf::Limits::default()).unwrap();
+    package.set(
+        "Pictures/fake.png",
+        b"<html><script>alert(1)</script>".to_vec(),
+    );
+    let fake_doc = path("/fake.odt");
+    let fake = larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &fake_doc,
+        body(&package.write().unwrap()),
+    )
+    .await
+    .unwrap();
+    let refused = larder_service::document_picture(
+        &database,
+        chunks(),
+        &alice,
+        id,
+        &fake_doc,
+        fake.file_version_id,
+        "Pictures/fake.png",
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused, None, "the bytes decide, not the name");
+
+    // The page links the pictures of the version it shows.
+    let preview =
+        larder_service::document_preview(&database, chunks(), &alice, id, &doc, |version| {
+            larder_odf::PictureLinks {
+                base: Some(format!("/v{version}/")),
+                local: std::collections::HashMap::new(),
+            }
+        })
+        .await
+        .unwrap()
+        .expect("the document shows");
+    assert_eq!(preview.version, first.file_version_id);
+    assert!(
+        preview
+            .html
+            .contains(&format!("src=\"/v{}/{part}\"", first.file_version_id)),
+        "{}",
+        preview.html
+    );
+
+    // An old version's pictures still load after a save over it.
+    larder_service::save_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &doc,
+        body(b"not a document now"),
+        first.file_version_id,
+    )
+    .await
+    .unwrap();
+    assert!(picture(&alice, part).await.unwrap().is_some());
+}

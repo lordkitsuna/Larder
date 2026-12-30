@@ -40,14 +40,96 @@ const MAX_SPAN: u64 = 1_000;
 /// cell then takes one place, as many as there are cells in the file.
 pub const MAX_SPAN_AREA: u64 = 1_000_000;
 
+/// Where the page loads a document's pictures from (D-081). Without a
+/// base, pictures show as a placeholder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PictureLinks {
+    /// The URL a picture's part name is appended to (its characters are
+    /// URL-safe as [`is_picture_part`] admits them).
+    pub base: Option<String>,
+    /// Pictures not saved yet: part name to URL (a `blob:` URL in the
+    /// browser).
+    pub local: HashMap<String, String>,
+}
+
+/// The extensions of the picture types a page shows, with their types.
+const PICTURE_TYPES: [(&str, &str); 6] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("bmp", "image/bmp"),
+];
+
+/// Whether `part` names a picture a page may show from inside a package:
+/// a relative path of letters, digits, `.`, `_`, `-` and `/`, without
+/// `..`, ending in a raster picture's extension. (Drawings such as SVG,
+/// WMF and EMF are left out: they show as a placeholder.)
+#[must_use]
+pub fn is_picture_part(part: &str) -> bool {
+    let plain = part
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
+    let extension = part
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    plain
+        && !part.is_empty()
+        && part.len() <= 255
+        && !part.starts_with('/')
+        && !part
+            .split('/')
+            .any(|piece| piece.is_empty() || piece == "..")
+        && extension
+            .is_some_and(|extension| PICTURE_TYPES.iter().any(|(known, _)| *known == extension))
+}
+
+/// The media type of a raster picture from its first bytes, whatever its
+/// name says: PNG, JPEG, GIF, WebP or BMP. `None` for anything else.
+#[must_use]
+pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.len() >= 14 && bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else {
+        None
+    }
+}
+
+/// [`render_html`], with pictures loaded from `pictures`.
+pub fn render_html_with(
+    document: &TextDocument,
+    blocks: &[Block],
+    pictures: &PictureLinks,
+) -> Option<String> {
+    render_with(Renderer::new(document, pictures), document, blocks)
+}
+
 /// `blocks` of `document` (its body, perhaps edited) as HTML, or `None` if
-/// that would be larger than [`MAX_HTML`].
+/// that would be larger than [`MAX_HTML`]. Pictures show as a placeholder
+/// ([`render_html_with`] loads them).
 ///
 /// Each paragraph carries `data-p`, its index in reading order (the order
 /// of [`TextDocument::paragraphs`]), for the editor to find it by.
 pub fn render_html(document: &TextDocument, blocks: &[Block]) -> Option<String> {
+    let none = PictureLinks::default();
+    render_with(Renderer::new(document, &none), document, blocks)
+}
+
+fn render_with(
+    mut renderer: Renderer<'_>,
+    document: &TextDocument,
+    blocks: &[Block],
+) -> Option<String> {
     let layout = document.page_layout();
-    let mut renderer = Renderer::new(document);
     let mut style = Css::default();
     style.length("max-width", &layout.width);
     for (property, value) in [
@@ -68,8 +150,13 @@ pub fn render_html(document: &TextDocument, blocks: &[Block]) -> Option<String> 
 
 /// `paragraph` alone as HTML, numbered `index`: what [`render_html`] writes
 /// for it there, for the editor to put in place of the old one.
-pub fn render_paragraph(document: &TextDocument, paragraph: &Paragraph, index: usize) -> String {
-    let mut renderer = Renderer::new(document);
+pub fn render_paragraph(
+    document: &TextDocument,
+    paragraph: &Paragraph,
+    index: usize,
+    pictures: &PictureLinks,
+) -> String {
+    let mut renderer = Renderer::new(document, pictures);
     renderer.paragraphs = index;
     renderer.paragraph(paragraph);
     renderer.out
@@ -78,7 +165,7 @@ pub fn render_paragraph(document: &TextDocument, paragraph: &Paragraph, index: u
 /// How many places an object takes in a paragraph's offsets: one if it
 /// shows, none if it shows nothing (a bookmark, an empty field).
 pub(crate) fn object_shows(node: &Node) -> bool {
-    object_html(&mut String::new(), node)
+    object_html(&mut String::new(), node, None)
 }
 
 /// Where a block is written, and the list around it.
@@ -120,6 +207,7 @@ impl Context {
 
 struct Renderer<'d> {
     document: &'d TextDocument,
+    pictures: &'d PictureLinks,
     /// What marks each level of each list style, worked out once, at the
     /// first list.
     list_markers: Option<HashMap<&'d str, [Option<ListKind>; 10]>>,
@@ -134,9 +222,10 @@ struct Renderer<'d> {
 }
 
 impl<'d> Renderer<'d> {
-    fn new(document: &'d TextDocument) -> Self {
+    fn new(document: &'d TextDocument, pictures: &'d PictureLinks) -> Self {
         Self {
             document,
+            pictures,
             list_markers: None,
             too_large: false,
             sheet: document.style_sheet(),
@@ -290,7 +379,13 @@ impl<'d> Renderer<'d> {
                 text_html(&mut shown, text);
                 text.is_empty()
             }
-            Run::Object { node, .. } => !object_html(&mut shown, node),
+            Run::Object { node, .. } => {
+                let pictures = Pictures {
+                    document: self.document,
+                    links: self.pictures,
+                };
+                !object_html(&mut shown, node, Some(&pictures))
+            }
         };
         if empty {
             return true;
@@ -503,6 +598,26 @@ impl<'d> Renderer<'d> {
     /// A block the editor can't edit: shown read-only, by its text, unless
     /// it shows nothing at all.
     fn other(&mut self, node: &Node) {
+        // A picture anchored to the page, outside any paragraph.
+        if let Node::Element(frame) = node
+            && frame.is(namespace::DRAW, "frame")
+        {
+            let pictures = Pictures {
+                document: self.document,
+                links: self.pictures,
+            };
+            if let Some(url) = pictures.url(frame) {
+                let mut shown = String::new();
+                picture_html(&mut shown, frame, &url);
+                if self.fits(shown.len()) {
+                    self.out
+                        .push_str("<div class=\"odt-other\" contenteditable=\"false\">");
+                    self.out.push_str(&shown);
+                    self.out.push_str("</div>");
+                }
+                return;
+            }
+        }
         let Some(text) = other_text(node) else {
             return;
         };
@@ -739,8 +854,73 @@ fn text_css(css: &mut Css, properties: &TextProperties) {
 /// The most characters of a note shown in its citation's hover title.
 const MAX_NOTE_TITLE: usize = 500;
 
-/// Writes a shown object; whether it showed anything.
-fn object_html(out: &mut String, node: &Node) -> bool {
+/// What a picture is loaded from.
+struct Pictures<'d> {
+    document: &'d TextDocument,
+    links: &'d PictureLinks,
+}
+
+impl Pictures<'_> {
+    /// The URL of the picture `frame` shows, if the page may load it: a
+    /// part of the package that `is_picture_part` admits.
+    /// A frame may hold several pictures, the same one in other formats
+    /// (LibreOffice writes an SVG then a PNG): the first that loads is
+    /// shown.
+    fn url(&self, frame: &Element) -> Option<String> {
+        frame
+            .elements()
+            .filter(|child| child.is(namespace::DRAW, "image"))
+            .filter_map(|image| image.attribute(namespace::XLINK, "href"))
+            .find_map(|part| self.part_url(part))
+    }
+
+    fn part_url(&self, part: &str) -> Option<String> {
+        if !is_picture_part(part) {
+            return None;
+        }
+        // Only the editor's own URLs for pictures not saved yet.
+        if let Some(local) = self.links.local.get(part)
+            && local.starts_with("blob:")
+        {
+            return Some(local.clone());
+        }
+        self.document.package().get(part)?;
+        Some(format!("{}{part}", self.links.base.as_deref()?))
+    }
+}
+
+/// Writes the picture `frame` shows, loaded from `url`.
+fn picture_html(out: &mut String, frame: &Element, url: &str) {
+    out.push_str("<img class=\"odt-picture\" contenteditable=\"false\" src=\"");
+    escape(out, url);
+    out.push_str("\" alt=\"");
+    let mut title = String::new();
+    if let Some(element) = frame.child(namespace::SVG, "title") {
+        text_content(element, &mut title);
+    }
+    let title = title.trim();
+    // A hint, as a note's title is: its start is enough.
+    let end = title
+        .char_indices()
+        .nth(MAX_NOTE_TITLE)
+        .map_or(title.len(), |(index, _)| index);
+    escape(out, &title[..end]);
+    out.push('"');
+    let mut style = Css::default();
+    if let Some(width) = frame.attribute(namespace::SVG, "width") {
+        style.length("width", width);
+    }
+    if !style.is_empty() {
+        out.push_str(" style=\"");
+        escape(out, &style.0);
+        out.push('"');
+    }
+    out.push('>');
+}
+
+/// Writes a shown object; whether it showed anything. Pictures load from
+/// `pictures` if given, else show as a placeholder.
+fn object_html(out: &mut String, node: &Node, pictures: Option<&Pictures<'_>>) -> bool {
     let Node::Element(element) = node else {
         return false;
     };
@@ -770,7 +950,11 @@ fn object_html(out: &mut String, node: &Node) -> bool {
         return true;
     }
     if element.is(namespace::DRAW, "frame") {
-        out.push_str("<span class=\"odt-object\" contenteditable=\"false\">[Picture]</span>");
+        match pictures.and_then(|pictures| pictures.url(element)) {
+            Some(url) => picture_html(out, element, &url),
+            None => out
+                .push_str("<span class=\"odt-object\" contenteditable=\"false\">[Picture]</span>"),
+        }
         return true;
     }
     if is_mark(element) || element.is(namespace::OFFICE, "annotation") {

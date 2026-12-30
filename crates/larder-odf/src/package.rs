@@ -42,8 +42,6 @@ impl Package {
     /// packages protected with a password, and packages past the limits,
     /// whatever sizes their zip headers claim.
     pub fn read(bytes: &[u8], limits: &Limits) -> Result<Self, OdfError> {
-        use std::io::Read;
-
         let mut archive = ZipArchive::new(Cursor::new(bytes))
             .map_err(|error| OdfError::Zip(error.to_string()))?;
         if archive.len() > limits.max_entries {
@@ -68,22 +66,9 @@ impl Package {
                 .name()
                 .map_err(|error| OdfError::Zip(error.to_string()))?
                 .into_owned();
-            if file.size() > limits.max_entry_size {
-                return Err(OdfError::TooLarge("an entry unpacks too large"));
-            }
-            // The header's size may lie: read one byte past the limit to
-            // know.
-            let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
-            let cap = usize::try_from(limits.max_entry_size).unwrap_or(usize::MAX);
-            let mut data = Vec::with_capacity(declared.min(cap));
-            (&mut file)
-                .take(limits.max_entry_size.saturating_add(1))
-                .read_to_end(&mut data)
-                .map_err(|error| OdfError::Zip(error.to_string()))?;
+            let declared = file.size();
+            let data = read_limited(&mut file, declared, limits)?;
             let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
-            if size > limits.max_entry_size {
-                return Err(OdfError::TooLarge("an entry unpacks too large"));
-            }
             total = total.saturating_add(size);
             if total > limits.max_total_size {
                 return Err(OdfError::TooLarge("the entries unpack too large"));
@@ -103,6 +88,54 @@ impl Package {
         Ok(package)
     }
 
+    /// One entry of an OpenDocument file, unpacked within `limits`,
+    /// without unpacking the others (but `mimetype` and the manifest):
+    /// `None` if there is no such entry. Refused as [`Package::read`]
+    /// refuses, as far as the entries it reads tell: not a zip, not
+    /// OpenDocument, protected with a password, or past the limits.
+    pub fn read_entry(
+        bytes: &[u8],
+        limits: &Limits,
+        path: &str,
+    ) -> Result<Option<Vec<u8>>, OdfError> {
+        let mut archive = ZipArchive::new(Cursor::new(bytes))
+            .map_err(|error| OdfError::Zip(error.to_string()))?;
+        if archive.len() > limits.max_entries {
+            return Err(OdfError::TooLarge("too many entries"));
+        }
+        let one = |archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str| {
+            let Some(index) = archive.index_for_name(path) else {
+                return Ok(None);
+            };
+            if archive
+                .by_index_raw(index)
+                .map_err(|error| OdfError::Zip(error.to_string()))?
+                .encrypted()
+            {
+                return Err(OdfError::Encrypted);
+            }
+            let mut file = archive
+                .by_index(index)
+                .map_err(|error| OdfError::Zip(error.to_string()))?;
+            let declared = file.size();
+            read_limited(&mut file, declared, limits).map(Some)
+        };
+        let media_type = one(&mut archive, MIMETYPE)?;
+        let is_open_document = media_type
+            .as_deref()
+            .and_then(media_type_of)
+            .is_some_and(|media_type| media_type.starts_with(MEDIA_TYPE_PREFIX));
+        if !is_open_document {
+            return Err(OdfError::NotOpenDocument);
+        }
+        if let Some(manifest) = one(&mut archive, MANIFEST)?
+            && is_encrypted(&XmlDocument::from_bytes(&manifest, MANIFEST, limits)?)
+        {
+            return Err(OdfError::Encrypted);
+        }
+        one(&mut archive, path)
+    }
+
     /// An empty package of `media_type`, with no manifest yet.
     pub fn new(media_type: &str) -> Self {
         Self {
@@ -116,8 +149,7 @@ impl Package {
     /// The media type, `application/vnd.oasis.opendocument.text` for a
     /// text document.
     pub fn media_type(&self) -> Option<&str> {
-        let data = self.get(MIMETYPE)?;
-        std::str::from_utf8(data).ok().map(str::trim)
+        media_type_of(self.get(MIMETYPE)?)
     }
 
     /// The entries, in order.
@@ -214,6 +246,34 @@ fn is_encrypted(manifest: &XmlDocument) -> bool {
                 .child(namespace::MANIFEST, "encryption-data")
                 .is_some()
     })
+}
+
+/// The media type a `mimetype` entry holds.
+fn media_type_of(data: &[u8]) -> Option<&str> {
+    std::str::from_utf8(data).ok().map(str::trim)
+}
+
+/// The rest of `file`, unpacked, if within the limit on one entry;
+/// `declared` is the size its header claims.
+fn read_limited(
+    file: &mut impl std::io::Read,
+    declared: u64,
+    limits: &Limits,
+) -> Result<Vec<u8>, OdfError> {
+    use std::io::Read;
+
+    if declared > limits.max_entry_size {
+        return Err(OdfError::TooLarge("an entry unpacks too large"));
+    }
+    // The header's size may lie: read one byte past the limit to know.
+    let mut data = Vec::with_capacity(usize::try_from(declared).unwrap_or_default());
+    file.take(limits.max_entry_size.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(|error| OdfError::Zip(error.to_string()))?;
+    if u64::try_from(data.len()).unwrap_or(u64::MAX) > limits.max_entry_size {
+        return Err(OdfError::TooLarge("an entry unpacks too large"));
+    }
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -320,6 +380,50 @@ mod tests {
             Package::read(&bytes, &Limits::default()),
             Err(OdfError::Encrypted),
             "encrypted parts can't be read, so the package is refused"
+        );
+    }
+
+    #[test]
+    fn one_entry_reads_alone_within_the_same_rules() {
+        let mut package = sample();
+        package.set("bomb.bin", vec![0; 1 << 20]);
+        let bytes = package.write().expect("the package writes");
+        let tight = Limits {
+            max_entry_size: 1 << 16,
+            ..Limits::default()
+        };
+        assert_eq!(
+            Package::read_entry(&bytes, &tight, "Pictures/1.png"),
+            Ok(Some(vec![0x89, b'P', b'N', b'G'])),
+            "the large entry isn't unpacked"
+        );
+        assert_eq!(
+            Package::read_entry(&bytes, &tight, "Pictures/2.png"),
+            Ok(None)
+        );
+        assert_eq!(
+            Package::read_entry(&bytes, &tight, "bomb.bin"),
+            Err(OdfError::TooLarge("an entry unpacks too large"))
+        );
+        let mut other = Package::new("application/zip");
+        other.set("Pictures/1.png", b"x".to_vec());
+        assert_eq!(
+            Package::read_entry(&other.write().expect("writes"), &tight, "Pictures/1.png"),
+            Err(OdfError::NotOpenDocument)
+        );
+        let mut locked = sample();
+        locked.set(
+            MANIFEST,
+            MANIFEST_XML
+                .replace(
+                    r#"manifest:media-type="text/xml"/>"#,
+                    r#"manifest:media-type="text/xml"><manifest:encryption-data/></manifest:file-entry>"#,
+                )
+                .into_bytes(),
+        );
+        assert_eq!(
+            Package::read_entry(&locked.write().expect("writes"), &tight, "Pictures/1.png"),
+            Err(OdfError::Encrypted)
         );
     }
 

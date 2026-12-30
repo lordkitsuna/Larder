@@ -1675,6 +1675,76 @@ async fn documents_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn pictures_show_in_documents() {
+    let harness = Harness::start("picture").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Docs").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-picture.odt");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'picture.odt')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "picture.odt").await;
+    // The picture itself, loaded (40 pixels wide), drawn at its width in
+    // the document (1.6665in, 160 CSS pixels).
+    let loaded = "(() => {
+        const img = document.querySelector('article .odt-picture');
+        return img !== null && img.complete && img.naturalWidth === 40
+            && Math.round(img.getBoundingClientRect().width) === 160;
+    })()";
+    wait_until(page, loaded).await;
+    let editable = "document.querySelector('article.odt-editable')?.isContentEditable === true";
+    wait_until(page, editable).await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    wait_until(page, loaded).await;
+
+    // Typing beside it redraws its paragraph; the picture stays.
+    page.evaluate(
+        "(() => {
+            const article = document.querySelector('article.odt-editable');
+            article.focus();
+            const p = article.querySelector('[data-p=\"1\"]');
+            const range = document.createRange();
+            range.selectNodeContents(p);
+            range.collapse(false);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+        })()",
+    )
+    .await
+    .expect("the caret is placed");
+    let article = page
+        .find_element("article.odt-editable")
+        .await
+        .expect("the page is there");
+    article.type_str(" Caption").await.expect("typing works");
+    wait_for_text(page, "[data-p=\"1\"]", "Caption").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_until(page, loaded).await;
+    wait_for_text(page, "[data-p=\"1\"]", "Caption").await;
+    screenshot(page, "editor-picture").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn new_documents_open_for_editing() {
     let harness = Harness::start("newdocument").await;
     harness.log_in().await;

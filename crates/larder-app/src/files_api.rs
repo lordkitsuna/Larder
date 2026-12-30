@@ -238,9 +238,25 @@ pub(crate) mod server {
         }
         if viewer == Viewer::Document {
             let store = std::sync::Arc::clone(services.chunks.store());
-            match larder_service::document_preview(&services.database, store, user, id, path)
-                .await
-                .map_err(files_error)?
+            let shown = path.to_string();
+            let pictures = move |version| larder_odf::PictureLinks {
+                base: Some(crate::format::picture_base(
+                    &id.to_string(),
+                    &shown,
+                    version,
+                )),
+                local: std::collections::HashMap::new(),
+            };
+            match larder_service::document_preview(
+                &services.database,
+                store,
+                user,
+                id,
+                path,
+                pictures,
+            )
+            .await
+            .map_err(files_error)?
             {
                 Some(document) => {
                     html = Some(document.html);

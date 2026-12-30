@@ -1648,3 +1648,49 @@ async fn editor_saves_name_the_version_they_opened(pool: PgPool) {
     );
     assert!(body.contains("changed since it was opened"), "{body}");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn pictures_in_documents_are_served_safely(pool: PgPool) {
+    let (app, cookie, library, _store) = setup(pool).await;
+    let fixture = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-picture.odt");
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{library}/upload?path=/picture.odt"),
+        &cookie,
+        "application/octet-stream",
+        fixture.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, version) = committed(&body);
+    let base =
+        format!("/api/v1/libraries/{library}/picture?path=/picture.odt&version={version}&part=");
+    let (status, headers, body) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}Pictures/100000000000002800000014E8C38C47.png"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(text(&headers, header::CONTENT_TYPE), "image/png");
+    assert_eq!(text(&headers, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+    assert!(text(&headers, header::CONTENT_SECURITY_POLICY).starts_with("sandbox"));
+    assert!(text(&headers, header::CACHE_CONTROL).contains("immutable"));
+    assert!(body.starts_with(b"\x89PNG"));
+    for part in ["content.xml", "Pictures/none.png", "..%2Fpicture.png"] {
+        let (status, _, _) = fetch(&app, Method::GET, &format!("{base}{part}"), &cookie, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{part}");
+    }
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}Pictures/100000000000002800000014E8C38C47.png"),
+        "",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "signed in only");
+}

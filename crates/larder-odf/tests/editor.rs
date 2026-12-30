@@ -836,3 +836,26 @@ fn a_table_before_another_gets_a_paragraph_between() {
     // before, the new table's cell, a paragraph to type in, the old cell.
     assert_eq!(texts(&editor), ["before", "", "", "x"]);
 }
+
+#[test]
+fn a_shown_picture_is_still_one_place() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/libreoffice-picture.odt"
+    ))
+    .expect("the fixture reads");
+    let mut editor = Editor::open(&bytes, &larder_odf::Limits::default()).expect("it opens");
+    editor.set_picture_links(larder_odf::PictureLinks {
+        base: Some("/p?part=".to_owned()),
+        local: std::collections::HashMap::new(),
+    });
+    assert_eq!(editor.paragraph_text(1), "\u{fffc}");
+    editor.insert_text(Selection::caret(Position::new(1, 1)), " after", None);
+    assert_eq!(editor.paragraph_text(1), "\u{fffc} after");
+    let html = editor.paragraph_html(1).expect("the paragraph");
+    assert!(html.contains(r#"<img class="odt-picture""#), "{html}");
+    assert!(
+        html.contains("> after</span></p>") || html.contains("> after</p>"),
+        "{html}"
+    );
+}

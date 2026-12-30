@@ -973,3 +973,11 @@ A Table menu inserts tables and adds or deletes rows and columns
 (D-080). New tables are full width with bordered cells, as in a word
 processor. Checked by model tests, in LibreOffice, and in a browser
 test that inserts one, types in it, adds a row and reloads.
+
+## 14.2f Pictures shown in documents (2026-12-30)
+Documents show their pictures instead of a placeholder, in the page and
+in the editor (D-081). Each picture is served from the version shown,
+one zip entry at a time, by its bytes' type and with the sandbox
+headers. Pictures linked from other sites, SVG, WMF and EMF still show
+as a placeholder. Checked by unit, database, API and browser tests,
+with a new LibreOffice test document.

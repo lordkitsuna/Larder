@@ -11,6 +11,7 @@ use larder_db::Database;
 use larder_db::SaveAs;
 use larder_db::UserRecord;
 use larder_odf::Limits;
+use larder_odf::PictureLinks;
 use larder_odf::TextDocument;
 use larder_store::ChunkStore;
 use tokio::sync::Semaphore;
@@ -28,6 +29,11 @@ pub const DOCUMENT_PREVIEW_BYTES: u64 = 32 << 20;
 /// document; anyone with a share link can ask for one.
 static RENDERING: Semaphore = Semaphore::const_new(2);
 
+/// Pictures read out of documents at once, server-wide (D-081). Each read
+/// holds the stored document in memory, so the permit comes first; a
+/// page of many pictures waits on this, not on [`RENDERING`].
+static PICTURES: Semaphore = Semaphore::const_new(4);
+
 /// A text document rendered for its page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentPreview {
@@ -42,24 +48,21 @@ pub struct DocumentPreview {
 /// than [`DOCUMENT_PREVIEW_BYTES`] or isn't a text document Larder can
 /// read (a broken file, a password-protected one, one past the limits or
 /// whose HTML would be).
+///
+/// `pictures` gives, for the version read, where the page loads the
+/// document's pictures from (D-081).
 pub async fn document_preview(
     database: &Database,
     store: Arc<ChunkStore>,
     user: &UserRecord,
     id: LibraryId,
     path: &EntryPath,
+    pictures: impl FnOnce(i64) -> PictureLinks + Send + 'static,
 ) -> Result<Option<DocumentPreview>, FilesError> {
-    use futures::StreamExt;
-
-    let file = file_download(database, user, id, path, None, None).await?;
-    if file.size > DOCUMENT_PREVIEW_BYTES {
+    let Some((bytes, version)) = read_document(database, store, user, id, path, None).await? else {
         return Ok(None);
-    }
-    let mut stream = std::pin::pin!(file.stream(store, 0..file.size));
-    let mut bytes = Vec::with_capacity(usize::try_from(file.size).unwrap_or_default());
-    while let Some(piece) = stream.next().await {
-        bytes.extend(piece.map_err(|error| FilesError::Storage(error.to_string()))?);
-    }
+    };
+    let links = pictures(version);
     // Unzipping and parsing take a while on a large document: off the
     // async threads.
     let permit = RENDERING
@@ -70,24 +73,96 @@ pub async fn document_preview(
     // future, but the render runs on, and still counts.
     let html = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        render(&bytes)
+        render(&bytes, &links)
     })
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
-    Ok(html.map(|html| DocumentPreview {
-        html,
-        version: file.version,
-    }))
+    Ok(html.map(|html| DocumentPreview { html, version }))
+}
+
+/// The bytes of the document at `path` (its `version`, else the current
+/// one) and the version read; `None` if it is larger than
+/// [`DOCUMENT_PREVIEW_BYTES`].
+async fn read_document(
+    database: &Database,
+    store: Arc<ChunkStore>,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    version: Option<i64>,
+) -> Result<Option<(Vec<u8>, i64)>, FilesError> {
+    use futures::StreamExt;
+
+    let file = file_download(database, user, id, path, version, None).await?;
+    if file.size > DOCUMENT_PREVIEW_BYTES {
+        return Ok(None);
+    }
+    let mut stream = std::pin::pin!(file.stream(store, 0..file.size));
+    let mut bytes = Vec::with_capacity(usize::try_from(file.size).unwrap_or_default());
+    while let Some(piece) = stream.next().await {
+        bytes.extend(piece.map_err(|error| FilesError::Storage(error.to_string()))?);
+    }
+    Ok(Some((bytes, file.version)))
 }
 
 /// `bytes` as HTML, if they are a text document within the limits.
-fn render(bytes: &[u8]) -> Option<String> {
+fn render(bytes: &[u8], pictures: &PictureLinks) -> Option<String> {
     let limits = Limits::default();
     // Whatever is wrong with the file, the page offers its download
     // instead: the reason isn't the viewer's concern.
     let document = TextDocument::open(bytes, &limits).ok()?;
     let blocks = document.blocks(&limits).ok()?;
-    larder_odf::render_html(&document, &blocks)
+    larder_odf::render_html_with(&document, &blocks, pictures)
+}
+
+/// A picture inside a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentPicture {
+    pub bytes: Vec<u8>,
+    /// From the bytes, not the name ([`larder_odf::picture_type`]).
+    pub media_type: &'static str,
+}
+
+/// The picture `part` (such as `Pictures/a.png`) inside `version` of the
+/// document at `path`, read as `user` (D-081). `None` if the document is
+/// too large or unreadable, or `part` isn't a picture in it of a type the
+/// page shows.
+pub async fn document_picture(
+    database: &Database,
+    store: Arc<ChunkStore>,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+    version: i64,
+    part: &str,
+) -> Result<Option<DocumentPicture>, FilesError> {
+    if !larder_odf::is_picture_part(part) {
+        return Ok(None);
+    }
+    let permit = PICTURES
+        .acquire()
+        .await
+        .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let Some((bytes, _)) = read_document(database, store, user, id, path, Some(version)).await?
+    else {
+        return Ok(None);
+    };
+    let part = part.to_owned();
+    let picture = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        // Only this part is unpacked.
+        let picture = larder_odf::Package::read_entry(&bytes, &Limits::default(), &part)
+            .ok()
+            .flatten()?;
+        let media_type = larder_odf::picture_type(&picture)?;
+        Some(DocumentPicture {
+            bytes: picture,
+            media_type,
+        })
+    })
+    .await
+    .map_err(|error| FilesError::Storage(error.to_string()))?;
+    Ok(picture)
 }
 
 /// Makes a new, empty text document (A4, one paragraph) named `name` in

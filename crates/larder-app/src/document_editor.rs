@@ -575,7 +575,15 @@ mod client {
                 }
             };
             let editor = match Editor::open(&bytes, &Limits::default()) {
-                Ok(editor) if editor.html().is_some() => editor,
+                Ok(mut editor) if editor.html().is_some() => {
+                    // Pictures load from the version opened: those it
+                    // keeps are the same in every later one (D-081).
+                    editor.set_picture_links(larder_odf::PictureLinks {
+                        base: Some(format::picture_base(&library, &path, version)),
+                        local: std::collections::HashMap::new(),
+                    });
+                    editor
+                }
                 _ => {
                     state.set(SaveState::Unavailable(
                         "This document can be read here, but not edited.".to_owned(),

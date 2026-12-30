@@ -171,6 +171,8 @@ pub struct Editor {
     /// Set while one operation is made of several: only its first step is
     /// recorded for undo.
     paused: bool,
+    /// Where the page loads pictures from (D-081).
+    pictures: crate::PictureLinks,
 }
 
 /// What leaves a list when a paragraph moves out of the outermost one.
@@ -223,6 +225,7 @@ impl Editor {
         Self {
             limits,
             paused: false,
+            pictures: crate::PictureLinks::default(),
             paths: paragraph_paths(&blocks),
             document,
             blocks,
@@ -256,15 +259,26 @@ impl Editor {
         &self.blocks
     }
 
-    /// The whole document as HTML ([`crate::render_html`]).
+    /// Where the page loads the document's pictures from (D-081).
+    pub fn set_picture_links(&mut self, pictures: crate::PictureLinks) {
+        self.pictures = pictures;
+    }
+
+    /// The whole document as HTML ([`crate::render_html_with`]), its
+    /// pictures loaded as [`Editor::set_picture_links`] says.
     pub fn html(&self) -> Option<String> {
-        crate::render_html(&self.document, &self.blocks)
+        crate::render_html_with(&self.document, &self.blocks, &self.pictures)
     }
 
     /// Paragraph `index` alone as HTML ([`crate::render_paragraph`]).
     pub fn paragraph_html(&self, index: usize) -> Option<String> {
         let paragraph = self.paragraph(index)?;
-        Some(crate::render_paragraph(&self.document, paragraph, index))
+        Some(crate::render_paragraph(
+            &self.document,
+            paragraph,
+            index,
+            &self.pictures,
+        ))
     }
 
     /// How many paragraphs there are.

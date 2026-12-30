@@ -2214,3 +2214,52 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   footers or frames.
 - Checked by saving, reopening and in LibreOffice (text export and a
   rendered page).
+
+## D-081 Pictures in documents are served one by one, by version (2026-12-30)
+- Context: documents showed every picture as "[Picture]". The page is
+  HTML from the server, so the browser needs a URL for each picture in
+  the package.
+- Decision:
+  - `GET /api/v1/libraries/{id}/picture?path=&version=&part=` sends one
+    part of one version of a document, to a signed-in reader of it.
+    Only that part (with `mimetype` and the manifest) is unpacked
+    (`Package::read_entry`), within the usual limits. Four such reads
+    run at once, server-wide, each permit taken before the file is
+    read; document rendering (D-076) has its own two and never waits on
+    pictures.
+  - A version never changes, so the response is
+    `Cache-Control: private, max-age=86400, immutable`. The page and the
+    editor link the version they opened; a later save keeps the same
+    parts, and the old version stays readable while history keeps it.
+  - What loads: a relative part name of letters, digits, `.`, `_`, `-`
+    and `/`, without `..`, ending in png, jpg, jpeg, gif, webp or bmp
+    (`is_picture_part`), whose bytes are one of those types
+    (`picture_type`, which sets the media type; the name never does).
+    Sent with `nosniff`, the sandbox CSP of D-028 and same-origin CORP.
+  - Everything else stays a placeholder: pictures linked from outside
+    the package (they would tell another site who reads the document),
+    SVG (it can carry script), WMF and EMF (browsers don't draw them).
+  - A frame may hold the same picture in several formats (LibreOffice
+    writes an SVG, then a PNG): the first that loads is shown. Pictures
+    anchored to the page, outside any paragraph, show too.
+  - The picture's width comes from `svg:width`, never past the page; its
+    height follows its proportions.
+  - `PictureLinks` also maps parts to local `blob:` URLs (nothing else),
+    for pictures the editor adds before they are saved (next step).
+- Consequences:
+  - Each picture request reads the whole stored document (up to 32 MiB)
+    to unpack one entry. A document with many pictures costs that many
+    reads on its first view, and again for each new version. The
+    browser keeps each result. A reader that fetches only the zip's
+    directory and the one entry, through ranges of the stored file,
+    would remove this; it is left for when it shows in measurements.
+  - The editor links the version it opened, for the whole session. If
+    the file is moved or renamed, or history drops that version, while
+    it is open, a picture the browser no longer holds fails to load
+    until the page is reloaded.
+  - Share-link pages don't render documents, so they are unaffected.
+- Checked: unit tests of the part and type rules, a database test of
+  access, version pinning and a fake picture, an API test of the
+  headers, and a browser
+  test that the picture of a LibreOffice document loads at its width,
+  and stays through an edit and a reload.
