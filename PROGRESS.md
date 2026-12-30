@@ -73,4 +73,6 @@ D-069), a nonce-based `script-src` in the CSP (done, D-070), and
 security keys (WebAuthn, done, D-071). After that the folder view keeps
 its filter's focus as uploads land (no decision). Queued next (owner,
 2026-12-29): Phase 14, online editing, and Phase 15, full-text search.
-Each starts with the decisions listed in its PLAN.md section.
+The owner's decisions for both are in their PLAN.md sections: a
+Rust-built document editor saving OpenDocument (ISO 26300) files,
+native Office previews and import, and a server-wide search language.

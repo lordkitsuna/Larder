@@ -396,123 +396,177 @@ rename, delete and star; image zoom and full screen; CSV as a table.
 TOTP with recovery codes; later security keys (WebAuthn).
 
 ## Phase 14: Online editing (queued)
-Requested by the owner (2026-12-29). Seafile edits plain text and Markdown
-itself, and Office documents through OnlyOffice or Collabora; Larder starts
-with its own editor and adds Office documents only if the owner chooses to.
+Requested by the owner (2026-12-29): a document editor in the style of
+Google Docs, built in Rust. Basic formatting is a must; full Google Docs
+parity is not. Documents are OpenDocument (ISO 26300) files.
+
+The owner's decisions (2026-12-29):
+- **Built in Rust, not taken from elsewhere.** Larder's own editor, as
+  static as possible: the document is rendered on the server, WASM
+  handles editing, and JavaScript is used only where nothing else can do
+  the job (each such use recorded in the step's decision).
+- **Format.** OpenDocument, implemented fully (the owner's words):
+  documents are `.odt` files, readable and writable by LibreOffice and
+  Word.
+- **Office files.** A native preview of Word, Excel and PowerPoint files,
+  and "Open in editor" to convert a `.docx` into an OpenDocument copy. No
+  outside document server.
+- **Dependencies approved.** The `zip` crate's deflate feature (its
+  compression crate is already in Cargo.lock) and an XML reader and
+  writer (quick-xml). Each is added to standards.toml with that yes.
+
+What "fully" covers, and the order: ISO 26300 defines text documents
+(`.odt`), spreadsheets (`.ods`), presentations (`.odp`), drawings, charts
+and formulas, in a schema of several hundred elements. Phase 14 does text
+documents. Its rule is that **nothing is lost**: whatever the editor
+cannot edit yet is kept, shown read-only, and written back unchanged.
+Spreadsheets and presentations are each a phase of their own, planned
+when the owner asks for them.
 
 Facts this rests on:
-- A commit (`larder_service::commit_file`) makes a new version, but it has
-  no check that the file is unchanged since the editor opened it. A save
-  must carry that version and be refused if another one landed meanwhile,
-  so nobody's work is overwritten without notice.
+- A commit (`larder_service::commit_file`) makes a new version, but it
+  doesn't check whether the file changed since the editor opened it. A
+  save must carry the version it started from, and be refused if another
+  version landed meanwhile.
 - Encrypted libraries are handled entirely in the browser. Their editor
-  saves through the sealed upload path (D-041), and the server never sees
-  the text.
+  reads and seals in WASM, through the sealed upload path (D-041).
+- A contenteditable element whose `beforeinput` events are handled in
+  Rust (web-sys) lets WASM own every change to the document, with no
+  JavaScript. This is still to be confirmed in a spike, together with
+  IME input (composition events) and paste.
 
-Needs the owner's decision before it starts:
-- **Editor component.** A plain `<textarea>` (no dependency), or a code
-  editor such as CodeMirror 6 (vendored JavaScript, MIT; its size is to
-  be measured before choosing). CodeMirror gives line numbers, syntax
-  colours and better undo, at the cost of a new outside component.
-- **Office documents (14.3).** Whether to do them at all. They need a
-  document server (Collabora Online or OnlyOffice) that the administrator
-  runs beside Larder. That breaks "PostgreSQL is the only outside
-  service", although only for installations that turn it on.
+### 14.1 OpenDocument package and model (larder-odf, no I/O; server and WASM)
+- Read and write the package: `mimetype`, `META-INF/manifest.xml`,
+  `content.xml`, `styles.xml`, `meta.xml`, `settings.xml` and embedded
+  pictures.
+- A document model for text documents:
+  - paragraphs and headings;
+  - character formatting: bold, italic, underline, strikethrough, font,
+    size, colour, highlight, superscript and subscript;
+  - paragraph formatting: alignment, indents, spacing;
+  - bulleted and numbered lists, nested;
+  - links, tables, pictures, page breaks;
+  - named styles (Heading 1 to 6, Title, Quote and the like);
+  - headers and footers;
+  - and every other element and attribute, kept as is, so a round trip
+    loses nothing.
+- Tests:
+  - round trips of hand-made documents, and of documents written by
+    other programs (checked in as test files, made by us);
+  - malformed and hostile packages: zip bombs, deep nesting, huge
+    attributes.
 
-### 14.1 Text editor
-- An "Edit" button on the file page and in the row menu, for read-write
-  users. It applies to text, Markdown, CSV and code or config files up to
-  1 MiB that are valid UTF-8.
-- New File opens the editor on the new, empty file.
-- Save makes a new version (history and restore as usual). It is refused
-  if the file changed since it was opened; the user then either saves a
-  copy ("name (conflict).ext") or reloads.
-- The page warns before leaving with unsaved changes. Ctrl+S saves.
-- The same editor works in encrypted libraries, decrypting and sealing in
-  the browser.
-- Tests: the conflict check (service and database), and e2e for editing,
-  a conflict, and an encrypted edit.
+### 14.2 The editor
+- A file page for `.odt` files, in the browser:
+  - **Toolbar:** undo and redo; paragraph style; font and size; bold,
+    italic, underline and strikethrough; text colour and highlight;
+    alignment; bulleted and numbered lists, with indent and outdent;
+    links; tables (insert, add or remove rows and columns); pictures;
+    clear formatting.
+  - **Keyboard:** the usual shortcuts.
+  - **Paste:** HTML from other programs, cleaned into the model.
+  - Content it cannot edit yet shows as a read-only block.
+- Static first: the server renders the document as HTML, so it shows at
+  once and can be read without WASM; WASM then takes over editing.
+- Pages as on paper (page size and margins from the document), or one
+  continuous page, as the owner prefers when it is built.
+- Saving:
+  - autosave a few seconds after typing stops, as a new version, with
+    the conflict check above;
+  - on a conflict, the user keeps a copy or reloads;
+  - a warning before leaving with unsaved changes.
+- New Document in a folder makes an empty `.odt`.
+- Download as `.odt`, or as `.docx`, `.html` or `.md`. These exports carry
+  what the model knows, and say so.
+- Works in encrypted libraries.
+- Real-time editing by several people at once is not part of this phase
+  (see below).
+- Tests: the model (unit), the conflict check (service and database), and
+  e2e covering typing, every toolbar action, paste, a save that reopens
+  identically, a conflict, and an encrypted document.
 
-### 14.2 Markdown editing
-- Edit and preview side by side, or in tabs on a phone.
-- The preview is rendered by the same sanitised Markdown code as the file
-  page (pulldown-cmark, on the server). Encrypted files need it in the
-  browser: either pulldown-cmark compiled into the WASM bundle, which
-  makes it larger, or no preview in encrypted libraries.
+### 14.3 Plain text and Markdown editing
+A plain editor (a text area) for text, Markdown, CSV and code files up to
+1 MiB, with the same versioning and conflict check, and a Markdown preview
+beside it.
 
-### 14.3 Office documents through a document server (only with the owner's yes)
-- Larder acts as a WOPI host: CheckFileInfo, GetFile, PutFile, Lock,
-  Unlock and RefreshLock, behind short-lived access tokens tied to one
-  file and one user.
-- The administrator sets the document server's address. With none set,
-  nothing of this shows.
-- It is offered for docx, xlsx, pptx and the OpenDocument formats, never
-  in encrypted libraries.
-- Each save is a new version. Locks keep two editors from saving over
-  each other.
-- The page's script policy (D-070) must allow the document server's
-  frame and nothing more.
-- Tests use a fake WOPI client in the test suite, not a real document
-  server (AGENTS.md: no outside services in tests).
+### 14.4 Office preview and import
+- Previews in the browser, rendered on the server:
+  - `.docx` as a document;
+  - `.xlsx` as tables, one per sheet;
+  - `.pptx` as slides, with text and pictures;
+  - the same for `.odt`, `.ods` and `.odp`.
+- "Open in editor" on a `.docx` makes an `.odt` copy beside it, with
+  basic formatting kept. The original is not touched.
+- All of these read hostile input, with the same limits as 14.1.
+
+### Not in this phase
+- **Real-time editing by several people at once:** cursors of others,
+  merging their changes as they type. It needs a merge scheme (operational
+  transforms or CRDTs) and a live connection. It's a phase of its own if
+  the owner wants it.
+- **Comments and suggestions** in documents.
+- **Spreadsheet and presentation editing.**
 
 ## Phase 15: Full-text search (queued)
 Requested by the owner (2026-12-29). The search page (D-058) finds names;
 this step adds the words inside files.
 
+The owner's decisions (2026-12-29):
+- **Language.** One per server, set by an administrator. The choices are
+  PostgreSQL's language configurations, plus "any language" (`simple`,
+  exact words). Changing it reindexes everything.
+- **Office text.** Yes. It uses the zip and XML dependencies approved for
+  Phase 14, and OpenDocument text comes from larder-odf.
+- **Size.** The first 1 MiB of text per file is indexed.
+- **PDF text.** Pure-Rust extractors exist: pdf-extract (on lopdf),
+  pdf_oxide and pdfsink-rs. Before choosing one, check its licence,
+  maintenance, dependency count and behaviour on hostile files. The owner
+  then approves that one crate.
+
 Facts this rests on:
-- PostgreSQL's own full-text search (`tsvector`, GIN indexes,
-  `ts_headline` for snippets) needs no new service. `pg_trgm` is already
-  in use for names.
-- Contents are stored by hash, so a file copied many times can be
-  indexed once.
+- PostgreSQL's own full-text search needs no new service: `tsvector`, GIN
+  indexes, and `ts_headline` for snippets. `pg_trgm` is already used for
+  names.
+- Contents are stored by hash, so a file copied many times is indexed
+  once.
 - The server cannot read encrypted libraries, so their contents are never
   indexed. The search page says so.
 
-Needs the owner's decision before it starts:
-- **Language handling.** PostgreSQL's `simple` configuration matches
-  words as written, in every language. A language configuration such as
-  `english` also finds other forms of a word ("report" matches
-  "reports"), but only for that language. Larder could choose one per
-  server, or one per library.
-- **PDF text (15.2).** This needs a PDF text extraction crate, a new
-  dependency that parses hostile input. The alternative is to leave PDFs
-  out.
-- **Office text (15.3).** docx, xlsx, pptx and the OpenDocument formats
-  are zip files holding XML. Reading them needs the `zip` crate's deflate
-  feature, which pulls in a compression crate, and an XML reader such as
-  quick-xml. Both are new dependencies.
-- **Index size.** How much text to index per file. 1 MiB is suggested;
-  text past it isn't searchable.
-
 ### 15.1 Index and plain text
 - A table of extracted text per content hash, with a `tsvector` column
-  and a GIN index. It covers current files only; old versions and the
+  and a GIN index. Only current files are covered: old versions and the
   trash are not searched.
-- A background queue indexes new content after each commit. Content no
-  current file uses is removed by the hourly maintenance (D-027).
+- A background queue indexes new content after each commit. Content that
+  no current file uses is removed by the hourly maintenance (D-027).
 - Existing files are indexed after the upgrade, a batch at a time,
   without blocking the server.
-- Types covered: text, Markdown, CSV, HTML (tags dropped), JSON and code.
-  Extraction runs with time and size limits.
+- Types: text, Markdown, CSV, HTML (tags dropped), JSON and code.
+  Extraction runs with limits on time and size.
 - The search page gets content matches with highlighted snippets, beside
-  name matches. It uses the same access check and folder-share scope as
+  name matches. They use the same access check and folder-share scope as
   name search.
-- Benchmark: the time to index, and a query over 100,000 indexed files in
-  under 100 ms. The figures go in the step's decision.
-- Tests: indexing, permissions (another user's files never match),
-  removal after deletion, and e2e for a content search.
+- Benchmark: time to index, and a query over 100,000 indexed files in
+  under 100 ms. Record the figures in the step's decision.
+- Tests:
+  - indexing;
+  - permissions: another user's files never match;
+  - removal after deletion;
+  - e2e for a content search.
 
-### 15.2 PDF text (only with the owner's yes to the dependency)
-Text from PDFs, with each extraction on its own thread with a time limit
+### 15.2 Office and OpenDocument text
+Text from `.odt`, `.ods`, `.odp`, `.docx`, `.xlsx` and `.pptx`, with limits
+on how much is unpacked, so a small zip that expands to gigabytes is
+refused.
+
+### 15.3 PDF text (after the owner approves the chosen crate)
+Text from PDFs. Each extraction runs on its own thread, with a time limit
 and a memory cap. A PDF that fails is skipped and logged, not retried
 forever.
 
-### 15.3 Office documents (only with the owner's yes to the dependencies)
-Text from docx, xlsx, pptx, odt, ods and odp, with limits on how much is
-unpacked, so a small zip that expands to gigabytes is refused.
-
 ### 15.4 Administration
-- Under Admin, Storage: the index's size, the files waiting to be
-  indexed, and the ones that failed.
+- Under Admin, Storage: the index's size, the files waiting to be indexed,
+  and the ones that failed.
+- The language setting.
 - A button to rebuild the index.
-- A server setting to turn content search off.
+- A setting to turn content search off.
