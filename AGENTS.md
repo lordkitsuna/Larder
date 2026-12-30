@@ -123,6 +123,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 |---|---|
 | `crates/larder-core` | Domain types and rules, no I/O: ids, names, roles, permissions. |
 | `crates/larder-chunk` | FastCDC chunking, BLAKE3 `ChunkId`. Builds for the server **and** WASM. |
+| `crates/larder-odf` | OpenDocument (D-072): zip packages and lossless XML trees, the base of the editors. Pure; server **and** WASM. |
 | `crates/larder-crypto` | Encrypted libraries (D-039): Argon2id keys, wrapped library keys, sealed chunks and names. Pure; server **and** WASM; known-answer tests pin the format. |
 | `crates/larder-store` | Chunk store on disk: durable batched writes, zstd per chunk (D-026). Synchronous: call from `spawn_blocking`. |
 | `crates/larder-db` | sqlx queries and embedded migrations (`migrations/`). |
@@ -146,7 +147,7 @@ The shared checks, in this project's form:
 - `cargo deny check`
 
 Extra checks before a commit:
-- WASM: `cargo check -p larder-chunk -p larder-wasm --target wasm32-unknown-unknown`
+- WASM: `cargo check -p larder-chunk -p larder-odf -p larder-wasm --target wasm32-unknown-unknown`
 - Database tests, never at the same time as the regular suite:
   `DATABASE_URL="$(scripts/dev-db.sh url)" cargo test -p larder-db -p larder-server -p larder-service --features larder-db/db-tests,larder-server/db-tests,larder-service/db-tests`.
   Each `#[sqlx::test]` creates and drops its own database. Add every new crate
@@ -195,5 +196,5 @@ Builds and other tools:
   `scripts/clean-builds.sh` (Larder's own build output and incremental
   caches; compiled dependencies stay). `cargo clean` only after dependency
   changes. Leave no builds, temp folders or test databases behind.
-- Test counts: 130 in `cargo test --workspace`; the database command runs 141
+- Test counts: 141 in `cargo test --workspace`; the database command runs 141
   (75 of them database tests); e2e 30. Update when they change.

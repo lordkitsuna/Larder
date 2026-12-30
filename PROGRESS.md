@@ -60,8 +60,10 @@ startup, and opens the chunk store in `data_dir`. What works:
   turned off by an administrator for someone locked out (D-063); security
   keys as the second step too (D-071).
 - Pages run only Larder's own scripts (a nonce-based CSP, D-070).
+- Phase 14 under way: OpenDocument packages and lossless XML trees in
+  `larder-odf` (D-072).
 
-Decisions: docs/DECISIONS.md D-001 to D-071.
+Decisions: docs/DECISIONS.md D-001 to D-072.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -71,8 +73,9 @@ deleted owner's groups (D-068). The owner then chose the three items
 left for later (2026-12-27): downloads from encrypted snapshots (done,
 D-069), a nonce-based `script-src` in the CSP (done, D-070), and
 security keys (WebAuthn, done, D-071). After that the folder view keeps
-its filter's focus as uploads land (no decision). Queued next (owner,
-2026-12-29): Phase 14, online editing, and Phase 15, full-text search.
-The owner's decisions for both are in their PLAN.md sections: a
-Rust-built document editor saving OpenDocument (ISO 26300) files,
-native Office previews and import, and a server-wide search language.
+its filter's focus as uploads land (no decision). The owner then planned
+Phases 14 to 17 (2026-12-29): a Rust-built document editor saving
+OpenDocument files, with Office previews and import (14); full-text
+search (15); spreadsheets (16); real-time editing together (17). Their
+decisions are in each PLAN.md section. Under way: 14.1, now the text
+document model over larder-odf's trees.

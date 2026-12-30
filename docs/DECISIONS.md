@@ -1767,3 +1767,56 @@ the keys' role (2026-12-27).
   them before the signature check.
 - **Browser**: `navigator.credentials` through `js_sys`; bytes travel in
   hex. Tested end to end with Chromium's virtual authenticator.
+
+## D-072 OpenDocument: packages and lossless XML (2026-12-29)
+Phase 14 starts with `larder-odf`, a pure crate (server and WASM) that
+reads and writes OpenDocument (ISO 26300) files. It's for the editors,
+previews and search of Phases 14 to 16.
+- **Nothing lost**: each XML part is read into a generic tree (`Element`,
+  `Node`) that keeps every element, attribute, comment, processing
+  instruction and piece of text, whitespace included. Typed views (the
+  text and spreadsheet models) are built over this tree and change only
+  what they understand, so whatever the editor doesn't know yet is
+  written back untouched. Only the spelling can change: `<a></a>` becomes
+  `<a/>`, quotes become double, and CDATA becomes escaped text.
+- **Namespaces**: names are matched by namespace URI and local name,
+  never by prefix, because a document may bind any prefix. Each element
+  and attribute carries its resolved namespace (one shared copy per URI).
+- **Strict where the standard is**: parts must be UTF-8. These are
+  refused:
+  - a document type declaration;
+  - an XML declaration that isn't first, or isn't version 1.0;
+  - an entity other than the five predefined ones;
+  - an undeclared or empty prefix, a declaration Namespaces in XML
+    forbids, and one attribute given twice under two prefixes;
+  - text or references outside the root.
+  Writing refuses (`OdfError::Unwritable`) what no reader would accept:
+  bad names, characters XML forbids, `--` in comments, `?>` in
+  instructions. Code that takes text from users drops forbidden
+  characters first (`is_xml_char`).
+  Password-protected packages are refused (`OdfError::Encrypted`):
+  their parts can't be read.
+- **Limits** (`Limits`, defaults):
+  - 10,000 zip entries;
+  - 64 MiB per entry and 256 MiB in all, unpacked (counted while
+    reading, whatever the zip headers claim);
+  - nesting 256 deep;
+  - 4 million XML nodes per part, attributes included.
+- **Writing**:
+  - `mimetype` first, stored, with no extra field, as the standard
+    requires;
+  - everything else deflated, in its original order, with one fixed
+    timestamp, so equal packages give equal bytes.
+- **Dependencies** (the owner's yes, 2026-12-29):
+  - **quick-xml 0.43** (MIT, maintained) is the XML reader. The standard
+    library has none, and no existing dependency reads XML.
+  - **zip**'s `deflate-flate2` feature, with **flate2** on its pure-Rust
+    backend (miniz_oxide). Both were already in Cargo.lock through
+    `image`, and both build for WASM.
+- **Tests**:
+  - unit tests for parsing, namespaces, refusals and limits, including a
+    zip bomb;
+  - a round trip of a text document and a spreadsheet made with
+    LibreOffice (`tests/fixtures`, with how they were made).
+  - Checked by hand once: LibreOffice converts Larder's rewritten files
+    to the same text and CSV as the originals.

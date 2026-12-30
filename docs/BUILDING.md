@@ -81,7 +81,7 @@ under "Commands".
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
-cargo check -p larder-chunk -p larder-wasm --target wasm32-unknown-unknown
+cargo check -p larder-chunk -p larder-odf -p larder-wasm --target wasm32-unknown-unknown
 python3 scripts/check_standards.py approvals .
 ```
 
@@ -114,6 +114,7 @@ use of `unsafe` must be listed in `standards.toml`.
 | `crates/larder-core` | Domain types and rules, no I/O |
 | `crates/larder-chunk` | Content-defined chunking and hashing (server and browser) |
 | `crates/larder-crypto` | Encrypted libraries (server and browser) |
+| `crates/larder-odf` | OpenDocument files (server and browser) |
 | `crates/larder-store` | The chunk store on disk |
 | `crates/larder-db` | SQL queries and migrations |
 | `crates/larder-service` | Server-side logic |

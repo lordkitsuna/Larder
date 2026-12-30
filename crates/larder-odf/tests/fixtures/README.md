@@ -1,0 +1,9 @@
+# Test documents
+
+Made for these tests with LibreOffice 26.8 (a fresh profile, so no author
+or printer), by converting files in this folder:
+
+- `libreoffice-text.odt` from `libreoffice-text.html`
+  (`soffice --headless --convert-to odt:writer8`);
+- `libreoffice-sheet.ods` from a three-line CSV with one formula
+  (`soffice --headless --convert-to ods`).

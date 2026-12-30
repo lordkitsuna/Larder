@@ -918,3 +918,10 @@ A README (what Larder is, features and gaps, screenshots from the browser
 tests, a quick start checked against a scratch database), docs/BUILDING.md
 (tools, builds, development, tests), CONTRIBUTING.md, SECURITY.md, and
 GitHub issue forms and a pull request template.
+
+## 14.1a OpenDocument packages and lossless XML (2026-12-29)
+New crate `larder-odf`: OpenDocument zip packages read within limits and
+written as the standard requires, and XML parts as trees that write back
+everything they read (D-072). Dependencies quick-xml and flate2, with the
+owner's yes. Documents made with LibreOffice round-trip, and LibreOffice
+reads Larder's output identically.

@@ -1,0 +1,20 @@
+[package]
+name = "larder-odf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# OpenDocument (ISO 26300) packages and documents (D-072): reading and
+# writing them without losing anything, for the editors in the browser
+# (through larder-wasm) and previews and search on the server. No I/O.
+[dependencies]
+# zip's deflate goes through flate2; its Rust backend builds for WASM too.
+flate2 = { workspace = true, features = ["rust_backend"] }
+quick-xml.workspace = true
+thiserror.workspace = true
+zip = { workspace = true, features = ["deflate-flate2"] }
+
+[lints]
+workspace = true
