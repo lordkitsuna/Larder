@@ -4,6 +4,7 @@
 
 pub use documents::DOCUMENT_PREVIEW_BYTES;
 pub use documents::DocumentPreview;
+pub use documents::create_document;
 pub use documents::document_preview;
 pub use larder_db::UserRecord;
 

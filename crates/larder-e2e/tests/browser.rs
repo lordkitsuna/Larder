@@ -1675,6 +1675,51 @@ async fn documents_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn new_documents_open_for_editing() {
+    let harness = Harness::start("newdocument").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Docs").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Docs").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    click_text(page, ".toolbar button", "+ New Document").await;
+    type_into(page, ".modal input[name=name]", "Minutes").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "decodeURIComponent(location.search).includes('?p=/Minutes.odt') \
+         && document.querySelector('article.odt-editable')?.isContentEditable === true",
+    )
+    .await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    let article = page
+        .find_element("article.odt-editable")
+        .await
+        .expect("the page is there");
+    article.click().await.expect("the page takes the caret");
+    article.type_str("First line").await.expect("typing works");
+    wait_for_text(page, "[data-p=\"0\"]", "First line").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, "[data-p=\"0\"]", "First line").await;
+    // With no name, a default one.
+    page.evaluate("history.back()")
+        .await
+        .expect("the folder shows again");
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".toolbar button", "+ New Document").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "decodeURIComponent(location.search).includes('?p=/Untitled document.odt')",
+    )
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn preview_files() {
     let harness = Harness::start("preview").await;
     harness.log_in().await;

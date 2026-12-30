@@ -1467,3 +1467,67 @@ async fn a_folder_in_the_way_of_a_save_is_a_folder_error(pool: PgPool) {
     .await;
     assert!(matches!(saved, Err(FilesError::IsAFolder)), "got {saved:?}");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn new_documents_are_blank_and_never_replace_a_file(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("document");
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Files")
+        .await
+        .unwrap()
+        .id;
+    let name: larder_core::EntryName = "Notes.odt".parse().unwrap();
+    let first =
+        larder_service::create_document(&database, &store.writer, &alice, id, &path("/"), &name)
+            .await
+            .expect("a document is made");
+    assert_eq!(first.name.as_str(), "Notes.odt");
+    let second =
+        larder_service::create_document(&database, &store.writer, &alice, id, &path("/"), &name)
+            .await
+            .expect("a second one is made");
+    assert_eq!(second.name.as_str(), "Notes (1).odt", "the first is kept");
+    let content = read_back(&database, &store, &alice, id, "/Notes.odt").await;
+    let editor = larder_odf::Editor::open(&content, &larder_odf::Limits::default())
+        .expect("the new document opens");
+    assert_eq!(editor.paragraph_count(), 1);
+    assert_eq!(editor.paragraph_text(0), "");
+
+    // A folder of the name is kept too.
+    larder_service::create_folder(&database, &alice, id, &path("/Plan.odt"))
+        .await
+        .expect("the folder is made");
+    let plan: larder_core::EntryName = "Plan.odt".parse().unwrap();
+    let made =
+        larder_service::create_document(&database, &store.writer, &alice, id, &path("/"), &plan)
+            .await
+            .expect("a document beside the folder is made");
+    assert_eq!(made.name.as_str(), "Plan (1).odt");
+
+    // Not in an encrypted library: the server can't write its content.
+    let key = larder_crypto::Key::from_bytes([9; 32]);
+    let kek = larder_crypto::Key::from_bytes([1; 32]);
+    let record = larder_service::LibraryKeyRecord {
+        salt: vec![1; 16],
+        kdf_memory_kib: 64 * 1024,
+        kdf_iterations: 3,
+        kdf_parallelism: 1,
+        wrapped_key: larder_crypto::wrap_key(&kek, &key, &[1; 24]),
+        key_check: larder_crypto::key_check(&key).to_vec(),
+    };
+    let secrets = larder_service::create_encrypted_library(&database, &alice, "Secrets", record)
+        .await
+        .expect("the encrypted library is made")
+        .id;
+    let refused = larder_service::create_document(
+        &database,
+        &store.writer,
+        &alice,
+        secrets,
+        &path("/"),
+        &name,
+    )
+    .await;
+    assert!(matches!(refused, Err(FilesError::Encrypted)), "{refused:?}");
+}

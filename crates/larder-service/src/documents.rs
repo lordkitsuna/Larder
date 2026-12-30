@@ -1,16 +1,21 @@
 //! OpenDocument text files shown as HTML (D-076).
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
+use larder_core::EntryName;
 use larder_core::EntryPath;
 use larder_core::LibraryId;
+use larder_db::CommittedFile;
 use larder_db::Database;
+use larder_db::SaveAs;
 use larder_db::UserRecord;
 use larder_odf::Limits;
 use larder_odf::TextDocument;
 use larder_store::ChunkStore;
 use tokio::sync::Semaphore;
 
+use crate::ChunkWriter;
 use crate::FilesError;
 use crate::file_download;
 
@@ -83,4 +88,37 @@ fn render(bytes: &[u8]) -> Option<String> {
     let document = TextDocument::open(bytes, &limits).ok()?;
     let blocks = document.blocks(&limits).ok()?;
     larder_odf::render_html(&document, &blocks)
+}
+
+/// Makes a new, empty text document (A4, one paragraph) named `name` in
+/// `folder`, or "name (n).ext" if the name is taken (D-079). Not in
+/// encrypted libraries, whose content only browsers write (D-041).
+pub async fn create_document(
+    database: &Database,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    id: LibraryId,
+    folder: &EntryPath,
+    name: &EntryName,
+) -> Result<CommittedFile, FilesError> {
+    // Checked first, before any work: the upload checks again.
+    crate::libraries::writable(database, user, id)
+        .await?
+        .plain()?;
+    // Zipping is blocking work.
+    let bytes = tokio::task::spawn_blocking(|| larder_odf::Editor::blank().to_bytes())
+        .await
+        .map_err(|error| FilesError::Storage(error.to_string()))?
+        .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let body = futures::stream::iter([Ok::<_, Infallible>(bytes)]);
+    crate::uploads::upload_stream_as(
+        database,
+        writer,
+        user,
+        id,
+        &folder.join(name.clone()),
+        body,
+        SaveAs::NewFile,
+    )
+    .await
 }

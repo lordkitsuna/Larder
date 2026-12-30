@@ -568,6 +568,61 @@ pub async fn create_file(
     .map_err(server::files_error)
 }
 
+/// Makes a new, empty text document in the folder `parent`, named `name`
+/// (".odt" added if missing; "Untitled document" if empty), or the first
+/// free "name (n).odt" (D-079).
+#[server(endpoint = "create_document")]
+pub async fn create_document(
+    library_id: String,
+    parent: String,
+    name: String,
+) -> Result<NewDocument, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let name = document_name(&name)
+        .parse::<larder_core::EntryName>()
+        .map_err(|error| server::files_error(larder_service::FilesError::InvalidName(error)))?;
+    let folder = server::entry_path(&parent)?;
+    let committed = larder_service::create_document(
+        &services.database,
+        &services.chunks,
+        &user,
+        server::library_id(&library_id)?,
+        &folder,
+        &name,
+    )
+    .await
+    .map_err(server::files_error)?;
+    Ok(NewDocument {
+        path: folder.join(committed.name).to_string(),
+        library_id,
+    })
+}
+
+/// A document [`create_document`] made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDocument {
+    /// The library it is in, as the request named it.
+    pub library_id: String,
+    pub path: String,
+}
+
+/// The file name for a new document called `name`.
+#[cfg(any(feature = "ssr", test))]
+fn document_name(name: &str) -> String {
+    let name = name.trim();
+    let has_extension = name.to_ascii_lowercase().ends_with(".odt");
+    let stem = if has_extension {
+        &name[..name.len() - ".odt".len()]
+    } else {
+        name
+    };
+    match (stem.trim().is_empty(), has_extension) {
+        (true, _) => "Untitled document.odt".to_owned(),
+        (false, true) => name.to_owned(),
+        (false, false) => format!("{name}.odt"),
+    }
+}
+
 /// An entry in a library's trash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrashInfo {
@@ -1162,4 +1217,18 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         next: files.get(position + 1).map(|entry| entry.name.clone()),
         starred,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::document_name;
+
+    #[test]
+    fn new_documents_are_named_odt() {
+        assert_eq!(document_name("  "), "Untitled document.odt");
+        assert_eq!(document_name("Plan"), "Plan.odt");
+        assert_eq!(document_name("Plan.ODT"), "Plan.ODT");
+        assert_eq!(document_name("v1.2"), "v1.2.odt");
+        assert_eq!(document_name(".odt"), "Untitled document.odt");
+    }
 }

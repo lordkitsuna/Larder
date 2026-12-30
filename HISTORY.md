@@ -962,3 +962,8 @@ in a browser test. Two reviews found about thirty problems: duplicated
 bookmarks, list moves changing the reading order, a Ctrl+S crash, late
 saves landing on the next document, input method caret drift. Each fix
 has a test where one could be written outside a browser.
+
+## 14.2d New documents (2026-12-30)
+"+ New Document" makes an empty A4 `.odt` in the folder, never over an
+existing file, and opens it for editing (D-079). Checked by a service
+test against the database and a browser test.

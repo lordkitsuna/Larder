@@ -4,10 +4,12 @@
 
 use leptos::prelude::*;
 use leptos_meta::Title;
+use leptos_router::hooks::use_navigate;
 use leptos_router::hooks::use_params_map;
 use leptos_router::hooks::use_query_map;
 
 use crate::auth::error_message;
+use crate::files_api::CreateDocument;
 use crate::files_api::CreateFile;
 use crate::files_api::CreateFolder;
 use crate::files_api::DeleteEntries;
@@ -54,6 +56,7 @@ enum SortKey {
 enum Dialog {
     NewFolder,
     NewFile,
+    NewDocument,
     Rename(EntryInfo),
     /// Names of the folder's entries to move.
     Move(Vec<String>),
@@ -81,6 +84,7 @@ pub fn LibraryPage() -> impl IntoView {
     let transfer = ServerAction::<TransferEntries>::new();
     let delete_many = ServerAction::<DeleteEntries>::new();
     let create_file = ServerAction::<CreateFile>::new();
+    let create_document = ServerAction::<CreateDocument>::new();
     let uploads = expect_context::<Uploads>();
     // The id of the library shown, once known to be encrypted: its view
     // follows the path itself, so this listing mustn't reload (and rebuild
@@ -103,6 +107,7 @@ pub fn LibraryPage() -> impl IntoView {
                     transfer.version().get(),
                     delete_many.version().get(),
                     create_file.version().get(),
+                    create_document.version().get(),
                 ],
                 landed,
             )
@@ -160,6 +165,21 @@ pub fn LibraryPage() -> impl IntoView {
             checked.set(Vec::new());
         }
     });
+    // A new document opens at once, for editing (D-079): if its dialog is
+    // still open, so not after a cancel or on another page. The link names
+    // the library the request went to.
+    let navigate = use_navigate();
+    Effect::new(move |_| {
+        if let Some(Ok(document)) = create_document.value().get()
+            && dialog.get_untracked() == Some(Dialog::NewDocument)
+        {
+            dialog.set(None);
+            navigate(
+                &file_href(&document.library_id, &document.path),
+                Default::default(),
+            );
+        }
+    });
     // A new folder or path starts without a selection.
     Effect::new(move |_| {
         path();
@@ -174,6 +194,7 @@ pub fn LibraryPage() -> impl IntoView {
         transfer.value().set(None);
         delete_many.value().set(None);
         create_file.value().set(None);
+        create_document.value().set(None);
         dialog.set(Some(next));
     };
 
@@ -284,6 +305,21 @@ pub fn LibraryPage() -> impl IntoView {
                             </label>
                             <ActionError value=create.value()/>
                             <DialogButtons submit="Create" on_cancel=close pending=create.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
+                Dialog::NewDocument => view! {
+                    <Modal title="New Document".to_owned() on_close=close>
+                        <ActionForm action=create_document>
+                            <input type="hidden" name="library_id" value=id/>
+                            <input type="hidden" name="parent" value=path()/>
+                            <label class="field">
+                                <span>"Name"</span>
+                                <input type="text" name="name" placeholder="Untitled document" autofocus/>
+                            </label>
+                            <ActionError value=create_document.value()/>
+                            <DialogButtons submit="Create" on_cancel=close pending=create_document.pending()/>
                         </ActionForm>
                     </Modal>
                 }
@@ -493,6 +529,7 @@ fn FolderView(
                                 <UploadMenu library_id path=folder/>
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewDocument)>"+ New Document"</button>
                             })}
                             {whole.then(|| view! {
                                 <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>

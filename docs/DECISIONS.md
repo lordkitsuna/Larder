@@ -2165,3 +2165,16 @@ links and encrypted libraries keep the read-only page for now.
   - after a join, a list item can start with a nested list;
   - turning a nested list off moves the item's other paragraphs out
     with it, a level up.
+
+## D-079 New documents (2026-12-30)
+"+ New Document" in a folder's toolbar asks for a name and makes an
+empty text document there, then opens it in the editor (D-078).
+- The name gets ".odt" if it lacks it; an empty name is "Untitled
+  document". A taken name gives "name (n).odt", as upload links do: a
+  new document never replaces a file.
+- The server writes the document (`Editor::blank`: A4, 2 cm margins,
+  one paragraph, the common styles) through the same chunked path as an
+  upload, so chunks are durable before the row (D-005).
+- Not in encrypted libraries yet: the server can't write their content
+  (D-041). Their editing, new documents included, is a later part of
+  14.2.

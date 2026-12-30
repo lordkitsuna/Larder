@@ -833,8 +833,7 @@ mod client {
                 session.state.set(SaveState::Saved);
             });
             if opened.is_some() {
-                let mut href = format!("/library/{library}/file?p=");
-                format::push_query_value(&mut href, &copy);
+                let href = format::file_href(&library, &copy);
                 // If the browser refuses to go, the copy is saved anyway.
                 let _ = prelude::window().location().assign(&href);
             }
