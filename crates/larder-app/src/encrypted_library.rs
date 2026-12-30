@@ -138,6 +138,9 @@ enum FolderDialog {
     Delete(String, String),
     /// A file's path, shown name and plaintext size.
     Preview(String, String, i64),
+    /// A text document (D-086): its path, shown name, plaintext size and
+    /// whether it may be changed.
+    Document(String, String, i64, bool),
     /// Sharing a folder: the library, the folder's path and shown name.
     Share(LibraryInfo, String, String),
     /// Moving or copying an entry: its path and shown name.
@@ -161,6 +164,8 @@ fn EncryptedFolder(
     let delete = ServerAction::<DeleteEntry>::new();
     let transfer = ServerAction::<crate::files_api::TransferEntries>::new();
     let uploads = expect_context::<crate::uploads::Uploads>();
+    // Bumped when a document closes: its row's size and time may change.
+    let documents_closed = RwSignal::new(0_u32);
     let folder = Resource::new(
         move || {
             (
@@ -170,6 +175,7 @@ fn EncryptedFolder(
                 delete.version().get(),
                 transfer.version().get(),
                 uploads.landed.get(),
+                documents_closed.get(),
             )
         },
         move |(path, ..)| sealed_folder(id.get_value(), path),
@@ -363,6 +369,16 @@ fn EncryptedFolder(
                     <SealedPreview id=id.get_value() path=target name size on_close=close download/>
                 }
                 .into_any(),
+                FolderDialog::Document(target, name, size, writable) => {
+                    let on_close = Callback::new(move |()| {
+                        dialog.set(None);
+                        documents_closed.update(|closed| *closed = closed.wrapping_add(1));
+                    });
+                    view! {
+                        <SealedDocument id=id.get_value() path=target name size writable on_close download problem/>
+                    }
+                    .into_any()
+                }
                 FolderDialog::Share(library, target, name) => view! {
                     <crate::share_dialog::ShareDialog library path=target name on_close=close/>
                 }
@@ -446,6 +462,12 @@ fn SealedRow(
     let previewable = !entry.is_folder
         && size <= crate::sealed_files::PREVIEW_LIMIT
         && crate::sealed_files::preview_kind(&name).is_some();
+    // Text documents open in the editor, decrypted here (D-086).
+    let document = !entry.is_folder
+        && is_text_document(&name)
+        && u64::try_from(size).is_ok_and(|size| {
+            size <= u64::try_from(larder_odf::MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX)
+        });
     view! {
         <tr>
             <td class="icon-cell">
@@ -454,6 +476,13 @@ fn SealedRow(
             <td>
                 {match link {
                     Some(href) => view! { <a class="item-name" href=href>{name}</a> }.into_any(),
+                    None if document => view! {
+                        <button type="button" class="item-name link-button" on:click=move |_| {
+                            let (path, name) = target.get_value();
+                            open(FolderDialog::Document(path, name, size, writable));
+                        }>{name}</button>
+                    }
+                    .into_any(),
                     None if previewable => view! {
                         <button type="button" class="item-name link-button" on:click=move |_| {
                             let (path, name) = target.get_value();
@@ -581,6 +610,118 @@ fn SealedPreview(
                 <button type="button" class="button" on:click=move |_| on_close.run(())>"Close"</button>
             </div>
         </Modal>
+    }
+}
+
+/// Whether `name` is an OpenDocument text, which Larder edits: as
+/// `larder_core::preview_kind` says for plain libraries (that crate is the
+/// server's).
+fn is_text_document(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["odt", "ott"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
+/// A text document of the encrypted library, over the folder: in the
+/// editor for those who may change it, drawn to read for the others,
+/// with its downloads (D-086). All of it is decrypted and converted here.
+#[component]
+fn SealedDocument(
+    id: String,
+    path: String,
+    name: String,
+    size: i64,
+    writable: bool,
+    on_close: Callback<()>,
+    download: impl Fn(String, String, Option<i64>) + Copy + Send + Sync + 'static,
+    /// The folder's download problem: shown here, over the folder.
+    problem: RwSignal<Option<String>>,
+) -> impl IntoView {
+    use crate::document_editor::SealedExport;
+
+    let target = StoredValue::new((id.clone(), path.clone(), name.clone()));
+    let export = move |format: SealedExport| {
+        view! {
+            <button type="button" class="button subtle" title=format.title() on:click=move |_| {
+                let (id, path, name) = target.get_value();
+                problem.set(None);
+                leptos::task::spawn_local(async move {
+                    let outcome = crate::document_editor::download_sealed(&id, &path, &name, format).await;
+                    problem.set(outcome.err());
+                });
+            }>{format.label()}</button>
+        }
+    };
+    let label = name.clone();
+    let folder = path
+        .rsplit_once('/')
+        .map_or(String::new(), |(folder, _)| folder.to_owned());
+    let body = if writable {
+        let sealed = crate::document_editor::SealedPlace {
+            folder,
+            name: name.clone(),
+        };
+        view! {
+            <crate::document_editor::DocumentEditor library_id=id path html=String::new() version=0 sealed/>
+        }
+        .into_any()
+    } else {
+        view! { <SealedReader id path/> }.into_any()
+    };
+    view! {
+        <div class="sealed-document" role="dialog" aria-label=label>
+            <div class="pane-title">
+                <h2 class="file-title">{name}</h2>
+                <div class="toolbar">
+                    {export(SealedExport::Markdown)}
+                    {export(SealedExport::WebPage)}
+                    {export(SealedExport::Word)}
+                    <button type="button" class="button subtle" on:click=move |_| {
+                        let (_, path, name) = target.get_value();
+                        download(path, name, Some(size));
+                    }>"Download"</button>
+                    <button type="button" class="button" on:click=move |_| on_close.run(())>"Close"</button>
+                </div>
+            </div>
+            {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
+            {body}
+        </div>
+    }
+}
+
+/// A text document of an encrypted library, decrypted and drawn here to
+/// read.
+#[component]
+fn SealedReader(id: String, path: String) -> impl IntoView {
+    let shown = RwSignal::new(None::<Result<String, String>>);
+    let urls = StoredValue::new(Vec::<String>::new());
+    leptos::task::spawn_local(async move {
+        let result = crate::document_editor::read_sealed(&id, &path)
+            .await
+            .map(|reading| {
+                // Closed while decrypting: the URLs go back at once.
+                if let Some(unshown) = urls.try_set_value(reading.picture_urls) {
+                    crate::document_editor::revoke_urls(&unshown);
+                }
+                reading.html
+            });
+        // Nothing to show if closed.
+        let _ = shown.try_set(Some(result));
+    });
+    on_cleanup(move || {
+        crate::document_editor::revoke_urls(&urls.try_get_value().unwrap_or_default());
+    });
+    move || match shown.get() {
+        None => view! { <p class="muted">"Decrypting…"</p> }.into_any(),
+        Some(Err(message)) => view! { <p class="form-error">{message}</p> }.into_any(),
+        Some(Ok(html)) => view! {
+            <div class="odt-desk">
+                <article class="odt-document" inner_html=html></article>
+            </div>
+        }
+        .into_any(),
     }
 }
 

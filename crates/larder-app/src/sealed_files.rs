@@ -102,14 +102,14 @@ impl Revision {
 
 /// Fetches the file at `path` (name hashes) of encrypted library `library`
 /// in form `revision`, opens it with `keys` and hands each opened chunk to
-/// `each`.
+/// `each`. The version read.
 async fn open_each(
     library: &str,
     path: &str,
     revision: Revision,
     keys: &larder_crypto::LibraryKeys,
     mut each: impl AsyncFnMut(&[u8]) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<i64, String> {
     let info = JsFuture::from(
         fetch(&(api(library, "sealed/chunks", path) + &revision.query()))
             .await?
@@ -120,26 +120,38 @@ async fn open_each(
     .map_err(|_| failed("read"))?;
     let version = field(&info, "version")
         .as_f64()
+        .and_then(whole_number)
         .ok_or_else(|| failed("read"))?;
     let size = field(&info, "size")
         .as_f64()
+        .and_then(whole_number)
         .ok_or_else(|| failed("read"))?;
-    let offsets: Vec<f64> = js_sys::Array::from(&field(&info, "offsets"))
+    let offsets = js_sys::Array::from(&field(&info, "offsets"))
         .iter()
-        .filter_map(|offset| offset.as_f64())
-        .collect();
-    // Sealed chunk lengths, from the offsets and the total.
-    let mut lengths: std::collections::VecDeque<usize> = offsets
+        .map(|offset| offset.as_f64().and_then(whole_number))
+        .collect::<Option<Vec<i64>>>()
+        .ok_or_else(|| failed("read"))?;
+    // Sealed chunk lengths, from the offsets and the total. No chunk is
+    // longer than the chunker makes them, sealed: the buffer below stays
+    // bounded whatever the listing says.
+    let mut lengths = std::collections::VecDeque::new();
+    for (start, end) in offsets
         .iter()
         .zip(offsets.iter().skip(1).chain(std::iter::once(&size)))
-        .map(|(start, end)| (end - start) as usize)
-        .collect();
+    {
+        let length = end
+            .checked_sub(*start)
+            .and_then(|length| usize::try_from(length).ok())
+            .filter(|length| *length <= MAX_SEALED_CHUNK)
+            .ok_or_else(|| failed("read"))?;
+        lengths.push_back(length);
+    }
     // The version listed; in a snapshot, found again there (the path may
     // be gone from the library now).
     let response = fetch(&format!(
         "{}&version={}{}",
         api(library, "sealed", path),
-        version as i64,
+        version,
         revision.snapshot_query()
     ))
     .await?;
@@ -167,16 +179,226 @@ async fn open_each(
         if field(&step, "done").as_bool() == Some(true) {
             break;
         }
+        if lengths.is_empty() {
+            // More than the chunks listed.
+            return Err("The file arrived damaged. Please try again.".to_owned());
+        }
         let piece = js_sys::Uint8Array::new(&field(&step, "value"));
         let at = buffer.len();
-        buffer.resize(at + piece.length() as usize, 0);
+        let length = usize::try_from(piece.length()).map_err(|_| failed("read"))?;
+        buffer.resize(at + length, 0);
         piece.copy_to(&mut buffer[at..]);
     }
     if lengths.is_empty() && buffer.is_empty() {
-        Ok(())
+        Ok(version)
     } else {
         Err("The file arrived incomplete. Please try again.".to_owned())
     }
+}
+
+/// The longest a sealed chunk can be: the chunker's largest chunk
+/// (16 MiB), with its nonce and tag.
+const MAX_SEALED_CHUNK: usize = (16 << 20) + larder_crypto::CHUNK_OVERHEAD;
+
+/// `value` as a whole number, if it is one JavaScript holds exactly.
+fn whole_number(value: f64) -> Option<i64> {
+    // 2^53: past it, not every whole number is a distinct `f64`.
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    if value.fract() != 0.0 || value.abs() > EXACT {
+        return None;
+    }
+    format!("{value:.0}").parse().ok()
+}
+
+/// A file of an encrypted library, decrypted whole.
+#[derive(Debug)]
+pub struct OpenedFile {
+    /// Its bytes.
+    pub bytes: Vec<u8>,
+    /// The version read: the `base` a save goes over.
+    pub version: i64,
+}
+
+/// The current file at `path` (name hashes), decrypted whole: a document
+/// for the editor (D-086). Refused past `limit` bytes.
+pub async fn open_bytes(
+    library: &str,
+    path: &str,
+    keys: &larder_crypto::LibraryKeys,
+    limit: usize,
+) -> Result<OpenedFile, String> {
+    let mut bytes = Vec::new();
+    let version = open_each(
+        library,
+        path,
+        Revision::Current,
+        keys,
+        async |plain: &[u8]| {
+            if bytes.len().saturating_add(plain.len()) > limit {
+                return Err("This document is larger than Larder edits.".to_owned());
+            }
+            bytes.extend_from_slice(plain);
+            Ok(())
+        },
+    )
+    .await?;
+    Ok(OpenedFile { bytes, version })
+}
+
+/// Why a save of a sealed file didn't go through.
+#[derive(Debug)]
+pub enum SealedSave {
+    /// The file is at another version than the save's base.
+    Conflict,
+    /// Anything else: what to tell.
+    Failed(String),
+}
+
+/// A chunk of a file, sealed, and its id.
+struct SealedChunk {
+    id: String,
+    bytes: Vec<u8>,
+}
+
+/// Saves `bytes` as the file at `path` (name hashes) of encrypted library
+/// `library`: chunked and sealed here with `keys`, the chunks the server
+/// lacks sent, then committed, over version `base` if given (D-086). The
+/// new version.
+pub async fn save_bytes(
+    library: &str,
+    path: &str,
+    bytes: &[u8],
+    keys: &larder_crypto::LibraryKeys,
+    base: Option<i64>,
+) -> Result<i64, SealedSave> {
+    use larder_chunk::ChunkId;
+    use larder_chunk::ChunkParams;
+    use larder_chunk::Chunker;
+
+    let failed =
+        || SealedSave::Failed("Not saved: Larder could not be reached. Trying again…".to_owned());
+    let refused = |response: &web_sys::Response| {
+        SealedSave::Failed(format!(
+            "Not saved: the server answered {}. Trying again…",
+            response.status()
+        ))
+    };
+    let mut chunks = Vec::new();
+    let mut seal = |data: &[u8]| {
+        let sealed = keys.seal_chunk(data);
+        chunks.push(SealedChunk {
+            id: ChunkId::for_data(&sealed).to_string(),
+            bytes: sealed,
+        });
+        Ok::<(), std::convert::Infallible>(())
+    };
+    let mut chunker = Chunker::new(ChunkParams::default());
+    let Ok(()) = chunker.push(bytes, |chunk| seal(chunk.data));
+    let Ok(()) = chunker.finish(|chunk| seal(chunk.data));
+    let ids = js_sys::Array::new();
+    for chunk in &chunks {
+        ids.push(&JsValue::from_str(&chunk.id));
+    }
+    let base_url = format!("/api/v1/libraries/{library}");
+    let ids = json(&ids);
+    let answer = send(
+        "POST",
+        &format!("{base_url}/chunks/needed"),
+        &JsValue::from_str(&format!("{{\"chunks\":{ids}}}")),
+    )
+    .await
+    .map_err(|_| failed())?;
+    if !answer.ok() {
+        return Err(refused(&answer));
+    }
+    let needed: std::collections::HashSet<String> = js_sys::Array::from(&field(
+        &JsFuture::from(answer.json().map_err(|_| failed())?)
+            .await
+            .map_err(|_| failed())?,
+        "needed",
+    ))
+    .iter()
+    .filter_map(|id| id.as_string())
+    .collect();
+    let mut sent = std::collections::HashSet::new();
+    for chunk in &chunks {
+        if !needed.contains(&chunk.id) || !sent.insert(chunk.id.as_str()) {
+            continue;
+        }
+        let body = js_sys::Uint8Array::from(chunk.bytes.as_slice());
+        let response = send("PUT", &format!("{base_url}/chunks/{}", chunk.id), &body)
+            .await
+            .map_err(|_| failed())?;
+        if !response.ok() {
+            return Err(refused(&response));
+        }
+    }
+    // Written as text: the base is a JSON number, which an `i64` can't
+    // become in JavaScript without a cast.
+    let mut commit = format!(
+        "{{\"path\":{},\"chunks\":{ids}",
+        json(&JsValue::from_str(path))
+    );
+    if let Some(base) = base {
+        commit.push_str(&format!(",\"base\":{base}"));
+    }
+    commit.push('}');
+    let response = send(
+        "POST",
+        &format!("{base_url}/files"),
+        &JsValue::from_str(&commit),
+    )
+    .await
+    .map_err(|_| failed())?;
+    if response.status() == 412 {
+        return Err(SealedSave::Conflict);
+    }
+    if !response.ok() {
+        return Err(refused(&response));
+    }
+    let answer = JsFuture::from(response.json().map_err(|_| failed())?)
+        .await
+        .map_err(|_| failed())?;
+    field(&answer, "version")
+        .as_f64()
+        .and_then(whole_number)
+        .ok_or_else(failed)
+}
+
+/// `value` (a string or an array of strings) as JSON text.
+fn json(value: &JsValue) -> String {
+    // Strings and arrays of them always stringify.
+    js_sys::JSON::stringify(value)
+        .ok()
+        .and_then(|text| text.as_string())
+        .unwrap_or_default()
+}
+
+/// Sends `body` to `url` with `method`, as JSON unless it is bytes.
+async fn send(method: &str, url: &str, body: &JsValue) -> Result<web_sys::Response, JsValue> {
+    let init = web_sys::RequestInit::new();
+    init.set_method(method);
+    init.set_body(body);
+    let headers = web_sys::Headers::new()?;
+    let kind = if body.is_string() {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+    headers.set("Content-Type", kind)?;
+    init.set_headers(&headers);
+    // A save that hangs fails, and is tried again. A minute, and a second
+    // for each 16 KiB: a 16 MiB chunk gets 17 minutes, 16 KiB/s.
+    let length = if body.is_string() {
+        0
+    } else {
+        js_sys::Uint8Array::new(body).length()
+    };
+    let timeout = 60_000_u32.saturating_add(length / 16_384 * 1_000);
+    init.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(timeout)));
+    JsFuture::from(window().fetch_with_str_and_init(url, &init))
+        .await?
+        .dyn_into::<web_sys::Response>()
 }
 
 /// The file decrypted into a `Blob` of type `media_type`.
@@ -256,7 +478,7 @@ async fn finish(sink: Sink, result: Result<(), String>, name: &str) -> Result<()
 }
 
 /// Starts the browser's download of `blob` as `name`.
-fn hand_over(blob: &web_sys::Blob, name: &str) -> Result<(), String> {
+pub fn hand_over(blob: &web_sys::Blob, name: &str) -> Result<(), String> {
     let url = web_sys::Url::create_object_url_with_blob(blob).map_err(|_| failed("saved"))?;
     let link = document()
         .create_element("a")
@@ -288,7 +510,8 @@ pub async fn save(
     let result = open_each(library, path, revision, keys, async |plain: &[u8]| {
         sink.write(plain).await
     })
-    .await;
+    .await
+    .map(|_| ());
     finish(sink, result, name).await
 }
 

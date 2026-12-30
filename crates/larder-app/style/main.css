@@ -2451,3 +2451,28 @@ tr.selected .star,
 .hidden {
   display: none !important;
 }
+
+/* A document of an encrypted library (D-086): over its folder, the whole
+   window, as a document's own page would be. */
+.sealed-document {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: auto;
+  padding: 16px 24px;
+  background: #fff;
+}
+
+.sealed-document .pane-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sealed-document .file-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}

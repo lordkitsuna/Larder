@@ -197,4 +197,4 @@ Builds and other tools:
   caches; compiled dependencies stay). `cargo clean` only after dependency
   changes. Leave no builds, temp folders or test databases behind.
 - Test counts: 273 in `cargo test --workspace`; the database command runs 149
-  (83 of them database tests); e2e 34. Update when they change.
+  (83 of them database tests); e2e 35. Update when they change.

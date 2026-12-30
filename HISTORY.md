@@ -1006,3 +1006,9 @@ Documents also download as Word files, with their headings, formatting,
 alignment, lists, tables, links and pictures (D-085); LibreOffice opens
 them as Larder shows them. Fixed: after a formatted paste, paragraphs
 following a centred one were centred too.
+
+## 14.2k Documents in encrypted libraries (2026-12-30)
+Text documents in encrypted libraries now open in the editor, decrypted
+in the browser, and save back sealed, with their pictures and the same
+conflict handling (D-086). Their Markdown, web page and Word downloads
+are made in the browser too. This completes 14.2, the document editor.

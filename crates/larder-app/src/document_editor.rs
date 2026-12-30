@@ -201,23 +201,39 @@ const SIZES: [&str; 13] = [
     "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "36", "48",
 ];
 
+/// A document of an encrypted library: the folder it is in and its name,
+/// both as the folder view knows them (D-086). Its path is in name
+/// hashes; its name is the plain one, for copies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedPlace {
+    /// The folder's path, in name hashes.
+    pub folder: String,
+    /// The document's own name.
+    pub name: String,
+}
+
 /// The document `html` (the server's rendering of `version` of the file at
-/// `path` in library `library_id`), editable.
+/// `path` in library `library_id`), editable. A `sealed` one (D-086) is
+/// read, drawn and saved here instead: `html` and `version` aren't used.
 #[component]
 pub fn DocumentEditor(
     library_id: String,
     path: String,
     html: String,
     version: i64,
+    #[prop(optional)] sealed: Option<SealedPlace>,
 ) -> impl IntoView {
     let state = RwSignal::new(SaveState::Loading);
     let tools = RwSignal::new(Tools::default());
     let page = NodeRef::<leptos::html::Article>::new();
-    let place = StoredValue::new((library_id, path));
+    // A browser's spelling service may send the text away: not the text
+    // of an encrypted library (D-086).
+    let spellcheck = if sealed.is_some() { "false" } else { "true" };
+    let place = StoredValue::new((library_id, path, sealed));
     Effect::new(move |_| {
         if let Some(article) = page.get() {
-            let (library, path) = place.get_value();
-            client::start(article, library, path, version, state, tools);
+            let (library, path, sealed) = place.get_value();
+            client::start(article, library, path, version, sealed, state, tools);
         }
     });
     on_cleanup(client::stop);
@@ -250,7 +266,7 @@ pub fn DocumentEditor(
             </div>
         })}
         <div class="odt-desk">
-            <article class="odt-document odt-editable" node_ref=page inner_html=html spellcheck="true"
+            <article class="odt-document odt-editable" node_ref=page inner_html=html spellcheck=spellcheck
                 on:beforeinput=client::before_input
                 on:input=client::input
                 on:keydown=client::key_down
@@ -421,6 +437,117 @@ fn TableMenu(tools: RwSignal<Tools>) -> impl IntoView {
     }
 }
 
+/// A format a document of an encrypted library downloads as, converted
+/// here (D-086): the server can't read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedExport {
+    /// Markdown, `.md`.
+    Markdown,
+    /// A web page, `.html`.
+    WebPage,
+    /// A Word file, `.docx`.
+    Word,
+}
+
+impl SealedExport {
+    /// What the button says.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Markdown => "Markdown",
+            Self::WebPage => "Web page",
+            Self::Word => "Word",
+        }
+    }
+
+    /// The button's title.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Markdown => "Download as Markdown",
+            Self::WebPage => "Download as a web page",
+            Self::Word => "Download as a Word file",
+        }
+    }
+}
+
+/// Downloads the document at `path` (name hashes) of encrypted library
+/// `library`, named `name`, as `format`: decrypted and converted here.
+pub async fn download_sealed(
+    library: &str,
+    path: &str,
+    name: &str,
+    format: SealedExport,
+) -> Result<(), String> {
+    let keys = crate::encryption::library_keys(library)
+        .ok_or_else(|| "The library is locked.".to_owned())?;
+    let file =
+        crate::sealed_files::open_bytes(library, path, &keys, larder_odf::MAX_DOCUMENT_BYTES)
+            .await?;
+    let editor = larder_odf::Editor::open(&file.bytes, &larder_odf::Limits::default())
+        .map_err(|_| "This document can't be converted.".to_owned())?;
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let (bytes, media_type, extension) = match format {
+        SealedExport::Markdown => (
+            editor.to_markdown().map(String::into_bytes),
+            "text/markdown",
+            "md",
+        ),
+        SealedExport::WebPage => (
+            editor.to_web_page(stem).map(String::into_bytes),
+            "text/html",
+            "html",
+        ),
+        SealedExport::Word => (
+            editor.to_docx(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "docx",
+        ),
+    };
+    let bytes = bytes.ok_or_else(|| "This document is too large to convert.".to_owned())?;
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(media_type);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+        .map_err(|_| "The download could not be made.".to_owned())?;
+    crate::sealed_files::hand_over(&blob, &format!("{stem}.{extension}"))
+}
+
+/// A document of an encrypted library, drawn here to read: its page's
+/// HTML, and the `blob:` URLs of its pictures, to give back when it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedReading {
+    /// The page.
+    pub html: String,
+    /// The pictures' URLs.
+    pub picture_urls: Vec<String>,
+}
+
+/// Decrypts and draws the document at `path` of encrypted library
+/// `library`, for reading only.
+pub async fn read_sealed(library: &str, path: &str) -> Result<SealedReading, String> {
+    let keys = crate::encryption::library_keys(library)
+        .ok_or_else(|| "The library is locked.".to_owned())?;
+    let file =
+        crate::sealed_files::open_bytes(library, path, &keys, larder_odf::MAX_DOCUMENT_BYTES)
+            .await?;
+    let mut editor = larder_odf::Editor::open(&file.bytes, &larder_odf::Limits::default())
+        .map_err(|_| "This document can't be shown.".to_owned())?;
+    let picture_urls = client::show_pictures_here(&mut editor);
+    match editor.html() {
+        Some(html) => Ok(SealedReading { html, picture_urls }),
+        None => {
+            client::revoke(&picture_urls);
+            Err("This document is too large to show.".to_owned())
+        }
+    }
+}
+
+/// Gives back `blob:` URLs no longer shown.
+pub fn revoke_urls(urls: &[String]) {
+    client::revoke(urls);
+}
+
 /// The page's side, in the browser.
 mod client {
     use std::cell::RefCell;
@@ -459,6 +586,25 @@ mod client {
         /// Counts starts and stops, so a load that finishes after its page
         /// has gone is dropped.
         static GENERATION: RefCell<u64> = const { RefCell::new(0) };
+        /// Saves under way, of any document: one starting waits for
+        /// them, so it opens what they save, not the version before.
+        static SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Counts a save while it lasts.
+    struct Saving;
+
+    impl Saving {
+        fn start() -> Self {
+            SAVES.with(|saves| saves.set(saves.get().saturating_add(1)));
+            Self
+        }
+    }
+
+    impl Drop for Saving {
+        fn drop(&mut self) {
+            SAVES.with(|saves| saves.set(saves.get().saturating_sub(1)));
+        }
     }
 
     /// One open document.
@@ -467,6 +613,8 @@ mod client {
         article: web_sys::HtmlElement,
         library: String,
         path: String,
+        /// For a document of an encrypted library: how it is sealed.
+        sealed: Option<Sealed>,
         /// The version saves go over.
         base: i64,
         /// The selection as last seen, or as the last edit left it.
@@ -517,6 +665,48 @@ mod client {
     enum Direction {
         Backward,
         Forward,
+    }
+
+    /// How a document of an encrypted library is sealed (D-086).
+    #[derive(Clone)]
+    struct Sealed {
+        keys: Rc<larder_crypto::LibraryKeys>,
+        place: super::SealedPlace,
+    }
+
+    /// Shows the document's pictures from `blob:` URLs of their bytes,
+    /// which the editor has decrypted: the URLs, to give back.
+    pub(super) fn show_pictures_here(editor: &mut Editor) -> Vec<String> {
+        let document = editor.document();
+        let mut urls = Vec::new();
+        for entry in document.package().entries() {
+            if !larder_odf::is_picture_part(&entry.path) {
+                continue;
+            }
+            let Some(media_type) = larder_odf::picture_type(&entry.data) else {
+                continue;
+            };
+            let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(entry.data.as_slice()));
+            let options = web_sys::BlobPropertyBag::new();
+            options.set_type(media_type);
+            let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+            else {
+                continue;
+            };
+            if let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) {
+                editor.show_local_picture(&entry.path, &url);
+                urls.push(url);
+            }
+        }
+        urls
+    }
+
+    /// Gives back `blob:` URLs no longer shown.
+    pub(super) fn revoke(urls: &[String]) {
+        for url in urls {
+            // A URL that was made can be given back; nothing to do if not.
+            let _ = web_sys::Url::revoke_object_url(url);
+        }
     }
 
     impl Drop for Session {
@@ -573,36 +763,88 @@ mod client {
         library: String,
         path: String,
         version: i64,
+        sealed: Option<super::SealedPlace>,
         state: RwSignal<SaveState>,
         tools: RwSignal<Tools>,
     ) {
         let started = next_generation();
         leptos::task::spawn_local(async move {
-            let bytes = match fetch_version(&library, &path, version).await {
-                Ok(bytes) => bytes,
+            // The page closed a moment ago may still be saving this
+            // document.
+            while SAVES.with(std::cell::Cell::get) > 0 {
+                crate::encryption::yield_to_browser().await;
+                if generation() != started {
+                    return;
+                }
+            }
+            let unshown = if sealed.is_some() {
+                "This document can't be shown here. Download it to open it elsewhere."
+            } else {
+                "This document can be read here, but not edited."
+            };
+            let sealed = match sealed {
+                Some(place) => match crate::encryption::library_keys(&library) {
+                    Some(keys) => Some(Sealed {
+                        keys: Rc::new(keys),
+                        place,
+                    }),
+                    None => {
+                        state.set(SaveState::Unavailable("The library is locked.".to_owned()));
+                        return;
+                    }
+                },
+                None => None,
+            };
+            let opened = match &sealed {
+                Some(sealed) => crate::sealed_files::open_bytes(
+                    &library,
+                    &path,
+                    &sealed.keys,
+                    larder_odf::MAX_DOCUMENT_BYTES,
+                )
+                .await
+                .map(|file| (file.bytes, file.version)),
+                None => fetch_version(&library, &path, version)
+                    .await
+                    .map(|bytes| (bytes, version)),
+            };
+            let (bytes, version) = match opened {
+                Ok(opened) => opened,
                 Err(message) => {
                     state.set(SaveState::Unavailable(message));
                     return;
                 }
             };
+            let mut picture_urls = Vec::new();
             let editor = match Editor::open(&bytes, &Limits::default()) {
-                Ok(mut editor) if editor.html().is_some() => {
-                    // Pictures load from the version opened: those it
-                    // keeps are the same in every later one (D-081).
-                    editor.set_picture_links(larder_odf::PictureLinks {
-                        base: Some(format::picture_base(&library, &path, version)),
-                        local: std::collections::HashMap::new(),
-                    });
+                Ok(mut editor) => {
+                    if sealed.is_some() {
+                        // The server can't read them: they show from
+                        // here, decrypted with the document.
+                        picture_urls = show_pictures_here(&mut editor);
+                    } else {
+                        // Pictures load from the version opened: those
+                        // it keeps are the same in every later one
+                        // (D-081).
+                        editor.set_picture_links(larder_odf::PictureLinks {
+                            base: Some(format::picture_base(&library, &path, version)),
+                            local: std::collections::HashMap::new(),
+                        });
+                    }
+                    if editor.html().is_none() {
+                        revoke(&picture_urls);
+                        state.set(SaveState::Unavailable(unshown.to_owned()));
+                        return;
+                    }
                     editor
                 }
-                _ => {
-                    state.set(SaveState::Unavailable(
-                        "This document can be read here, but not edited.".to_owned(),
-                    ));
+                Err(_) => {
+                    state.set(SaveState::Unavailable(unshown.to_owned()));
                     return;
                 }
             };
             if generation() != started {
+                revoke(&picture_urls);
                 return;
             }
             let on_selection: Closure<dyn FnMut()> = Closure::new(selection_changed);
@@ -616,6 +858,7 @@ mod client {
                 state.set(SaveState::Unavailable(
                     "This document can't be edited in this browser.".to_owned(),
                 ));
+                revoke(&picture_urls);
                 return;
             }
             // The page as the model draws it, so offsets match exactly.
@@ -630,6 +873,7 @@ mod client {
                     article,
                     library,
                     path,
+                    sealed,
                     base: version,
                     selection: Selection::default(),
                     pending: None,
@@ -644,7 +888,7 @@ mod client {
                     tools,
                     timer: None,
                     on_selection,
-                    picture_urls: Vec::new(),
+                    picture_urls,
                 });
             });
             state.set(SaveState::Saved);
@@ -950,35 +1194,40 @@ mod client {
     /// Saves now, over the version opened.
     pub(super) fn save() {
         let started = generation();
-        let Some((bytes, library, path, base, edits, after_save)) = with_session(|session| {
-            if session.saving.is_some() || session.state.get_untracked() == SaveState::Conflict {
-                return None;
-            }
-            session.clear_timer();
-            let Ok(bytes) = session.editor.to_bytes() else {
-                session.state.set(SaveState::Failed(
-                    "This document could not be saved: it has grown past what Larder opens, \
+        let Some((bytes, library, path, sealed, base, edits, after_save)) =
+            with_session(|session| {
+                if session.saving.is_some() || session.state.get_untracked() == SaveState::Conflict
+                {
+                    return None;
+                }
+                session.clear_timer();
+                let Ok(bytes) = session.editor.to_bytes() else {
+                    session.state.set(SaveState::Failed(
+                        "This document could not be saved: it has grown past what Larder opens, \
                      or could not be written back. Undo the last change."
-                        .to_owned(),
-                ));
-                return None;
-            };
-            session.saving = Some(session.edits);
-            session.state.set(SaveState::Saving);
-            Some((
-                bytes,
-                session.library.clone(),
-                session.path.clone(),
-                session.base,
-                session.edits,
-                Rc::clone(&session.after_save),
-            ))
-        })
-        .flatten() else {
+                            .to_owned(),
+                    ));
+                    return None;
+                };
+                session.saving = Some(session.edits);
+                session.state.set(SaveState::Saving);
+                Some((
+                    bytes,
+                    session.library.clone(),
+                    session.path.clone(),
+                    session.sealed.clone(),
+                    session.base,
+                    session.edits,
+                    Rc::clone(&session.after_save),
+                ))
+            })
+            .flatten()
+        else {
             return;
         };
         leptos::task::spawn_local(async move {
-            let outcome = put_file(&library, &path, &bytes, Some(base)).await;
+            let sealed = sealed.as_ref();
+            let outcome = put(&library, &path, sealed, &bytes, Some(base)).await;
             if generation() != started {
                 // The page went meanwhile, perhaps with edits made since:
                 // they are saved now. Nobody is left to tell of a failure.
@@ -986,20 +1235,21 @@ mod client {
                 match outcome {
                     Ok(version) => {
                         if let Some(later) = later {
-                            let _ = put_file(&library, &path, &later, Some(version)).await;
+                            let _ = put(&library, &path, sealed, &later, Some(version)).await;
                         }
                     }
                     // Someone else's version is newer: the edits go to a
                     // copy.
                     Err(Put::Conflict) => {
-                        let copy = copy_path(&path, &js_sys::Date::new_0());
                         let last = later.as_deref().unwrap_or(&bytes);
-                        let _ = put_file(&library, &copy, last, None).await;
+                        if let Some(copy) = copy_path(&library, &path, sealed).await {
+                            let _ = put(&library, &copy, sealed, last, None).await;
+                        }
                     }
                     // One more try.
                     Err(Put::Failed(_)) => {
                         let last = later.as_deref().unwrap_or(&bytes);
-                        let _ = put_file(&library, &path, last, Some(base)).await;
+                        let _ = put(&library, &path, sealed, last, Some(base)).await;
                     }
                 }
                 return;
@@ -1032,20 +1282,29 @@ mod client {
     /// for [`Opening::Stay`], stays).
     pub(super) fn keep_copy(opening: Opening) {
         let started = generation();
-        let Some((bytes, library, path)) = with_session(|session| {
+        let Some((bytes, library, path, sealed)) = with_session(|session| {
             if session.copying {
                 return None;
             }
             let bytes = session.editor.to_bytes().ok()?;
             session.copying = true;
-            Some((bytes, session.library.clone(), session.path.clone()))
+            Some((
+                bytes,
+                session.library.clone(),
+                session.path.clone(),
+                session.sealed.clone(),
+            ))
         })
         .flatten() else {
             return;
         };
-        let copy = copy_path(&path, &js_sys::Date::new_0());
         leptos::task::spawn_local(async move {
-            let saved = put_file(&library, &copy, &bytes, None).await.is_ok();
+            let sealed = sealed.as_ref();
+            let copy = copy_path(&library, &path, sealed).await;
+            let saved = match &copy {
+                Some(copy) => put(&library, copy, sealed, &bytes, None).await.is_ok(),
+                None => false,
+            };
             if opening == Opening::Stay {
                 return;
             }
@@ -1063,9 +1322,14 @@ mod client {
                 session.state.set(SaveState::Saved);
             });
             if opened.is_some() {
-                let href = format::file_href(&library, &copy);
                 // If the browser refuses to go, the copy is saved anyway.
-                let _ = prelude::window().location().assign(&href);
+                let _ = match (sealed, copy) {
+                    (None, Some(copy)) => prelude::window()
+                        .location()
+                        .assign(&format::file_href(&library, &copy)),
+                    // An encrypted library's folder lists the copy.
+                    _ => prelude::window().location().reload(),
+                };
             }
         });
     }
@@ -2010,9 +2274,26 @@ mod client {
         })
     }
 
-    /// `path` with " (my copy <date and time>)" before its extension.
-    fn copy_path(path: &str, now: &js_sys::Date) -> String {
-        let stamp = format!(
+    /// Where a copy of the document at `path` goes: beside it, named with
+    /// " (my copy <date and time>)" before its extension. In an encrypted
+    /// library the name is sealed and kept first. `None` if it can't be.
+    async fn copy_path(library: &str, path: &str, sealed: Option<&Sealed>) -> Option<String> {
+        let stamp = stamp(&js_sys::Date::new_0());
+        let Some(sealed) = sealed else {
+            return Some(copy_name(path, &stamp));
+        };
+        let name = copy_name(&sealed.place.name, &stamp);
+        let (hash, sealed_name) = crate::encryption::seal_new_name(&sealed.keys, &name);
+        crate::encryption::keep_sealed_names(library.to_owned(), format!("{hash}:{sealed_name}\n"))
+            .await
+            .ok()?;
+        let folder = sealed.place.folder.trim_end_matches('/');
+        Some(format!("{folder}/{hash}"))
+    }
+
+    /// The date and time `now` as a copy's name shows it.
+    fn stamp(now: &js_sys::Date) -> String {
+        format!(
             "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
             now.get_full_year(),
             now.get_month() + 1,
@@ -2020,8 +2301,7 @@ mod client {
             now.get_hours(),
             now.get_minutes(),
             now.get_seconds()
-        );
-        copy_name(path, &stamp)
+        )
     }
 
     pub(super) fn copy_name(path: &str, stamp: &str) -> String {
@@ -2064,6 +2344,31 @@ mod client {
             .await
             .map_err(|_| failed())?;
         Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+    }
+
+    /// Saves `bytes` as the file at `path`, over `base` if given, sealed
+    /// here for an encrypted library; the new version.
+    async fn put(
+        library: &str,
+        path: &str,
+        sealed: Option<&Sealed>,
+        bytes: &[u8],
+        base: Option<i64>,
+    ) -> Result<i64, Put> {
+        let _saving = Saving::start();
+        let Some(sealed) = sealed else {
+            return put_file(library, path, bytes, base).await;
+        };
+        // Locked in another tab, or logged out: no more saves.
+        if crate::encryption::library_keys(library).is_none() {
+            return Err(Put::Failed("Not saved: the library is locked.".to_owned()));
+        }
+        crate::sealed_files::save_bytes(library, path, bytes, &sealed.keys, base)
+            .await
+            .map_err(|problem| match problem {
+                crate::sealed_files::SealedSave::Conflict => Put::Conflict,
+                crate::sealed_files::SealedSave::Failed(message) => Put::Failed(message),
+            })
     }
 
     /// Saves `bytes` as the file at `path`, over `base` if given; the new

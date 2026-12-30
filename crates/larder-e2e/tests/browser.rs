@@ -3069,6 +3069,129 @@ async fn upload_through_a_link() {
 }
 
 #[tokio::test]
+async fn encrypted_documents_edit_in_the_browser() {
+    let harness = Harness::start("sealeddoc").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Vault").await;
+    click(page, ".modal .check input").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.modal input[type=password]').length === 2",
+    )
+    .await;
+    set_passwords(page, &["vault password", "vault password"]).await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Vault").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, "a.item-name", "Vault").await;
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
+
+    // A document goes in sealed, and opens in the editor: decrypted, its
+    // picture shown from here.
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-picture.odt");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'Notes.odt')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, ".sealed-table .item-name", "Notes.odt").await;
+    click_text(page, ".sealed-table .item-name", "Notes.odt").await;
+    let editable = "document.querySelector('.sealed-document article.odt-editable')?.isContentEditable === true";
+    wait_until(page, editable).await;
+    let picture = "(() => {
+        const img = document.querySelector('.sealed-document .odt-picture');
+        return img !== null && img.src.startsWith('blob:') && img.complete && img.naturalWidth === 40;
+    })()";
+    wait_until(page, picture).await;
+
+    // Typed, saved sealed, and there again when opened again.
+    page.evaluate(
+        "(() => {
+            const article = document.querySelector('article.odt-editable');
+            article.focus();
+            const p = article.querySelector('[data-p=\"0\"]');
+            const range = document.createRange();
+            range.selectNodeContents(p);
+            range.collapse(false);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+        })()",
+    )
+    .await
+    .expect("the caret is placed");
+    let article = page
+        .find_element("article.odt-editable")
+        .await
+        .expect("the page is there");
+    article
+        .type_str(" Sealed words")
+        .await
+        .expect("typing works");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    screenshot(page, "encrypted-document").await;
+    click_text(page, ".sealed-document .toolbar button", "Close").await;
+    wait_until(page, "document.querySelector('.sealed-document') === null").await;
+    click_text(page, ".sealed-table .item-name", "Notes.odt").await;
+    wait_until(page, editable).await;
+    wait_for_text(
+        page,
+        ".sealed-document [data-p=\"0\"]",
+        "Before the picture. Sealed words",
+    )
+    .await;
+
+    // Downloads are converted here: the server can't read the document.
+    page.evaluate(
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }; }",
+    )
+    .await
+    .expect("downloads are caught");
+    click(
+        page,
+        ".sealed-document button[title=\"Download as Markdown\"]",
+    )
+    .await;
+    wait_until(
+        page,
+        "window.saved?.startsWith('Notes.md:Before the picture. Sealed words') === true",
+    )
+    .await;
+    page.evaluate(
+        "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }; }",
+    )
+    .await
+    .expect("downloads are caught");
+    click(
+        page,
+        ".sealed-document button[title=\"Download as a Word file\"]",
+    )
+    .await;
+    wait_until(page, "window.saved?.startsWith('Notes.docx:PK') === true").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn encrypted_libraries_unlock_in_the_browser() {
     let harness = Harness::start("encrypted").await;
     harness.log_in().await;

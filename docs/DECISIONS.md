@@ -2485,3 +2485,56 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
     does;
   - a database test of the download and a browser test from the file
     page.
+
+## D-086 Documents in encrypted libraries (2026-12-30)
+- Context: 14.2 says the editor works in encrypted libraries. The
+  server holds their files sealed (D-039, D-041), so it can neither
+  render, edit nor convert them; the browser has the key.
+- Decision:
+  - In an encrypted folder, a text document (`.odt`, `.ott`, up to
+    `MAX_DOCUMENT_BYTES`) opens over the folder, the whole window. Who
+    may change the library gets the editor; others get the page drawn
+    to read. Both decrypt the file in the browser
+    (`sealed_files::open_bytes`, which also gives the version read).
+  - The editor (`DocumentEditor` with `sealed`) draws the page itself
+    and shows the pictures from `blob:` URLs of their decrypted bytes.
+  - Saves go through `sealed_files::save_bytes`, which:
+    - chunks the document as uploads do;
+    - seals each chunk with the library key;
+    - sends the chunks the server lacks;
+    - commits with `POST /files` and `base`, so the version check and
+      the conflict handling (D-075) are the same as for plain files.
+    The body is written as JSON text, because the base is a number a
+    JavaScript value can't hold exactly without a cast.
+  - A copy kept after a conflict is named as for plain files, its name
+    sealed and stored before the save. The folder then reloads to show
+    it.
+  - Markdown, web page and Word downloads are converted in the browser
+    from the saved file (`download_sealed`), with the same code and
+    limits as the server's (D-084, D-085). "Download" gives the file
+    itself, decrypted, as before.
+  - The editor of a sealed document turns off the browser's spelling
+    check, which may send the text to an outside service.
+  - Each save checks that the library is still unlocked in the browser:
+    locking it, or logging out, in another tab stops this one saving.
+  - A document opening waits for the saves under way, so closing and
+    at once reopening a document opens what was just saved, not the
+    version before (which would end in a false conflict).
+  - Opening refuses a listing whose sealed chunks are longer than the
+    chunker makes them, so a damaged or hostile listing can't make the
+    browser buffer without bound.
+  - larder-app now uses larder-chunk, an in-repo crate already in the
+    browser bundle through larder-wasm: no outside code is added.
+- Consequences: nothing about the document reaches the server in the
+  clear. Sealing is deterministic within a library (D-039), so a save
+  sends only the chunks that changed; a document under the smallest
+  chunk (1 MiB) goes up whole each time. A chunk upload may take a
+  minute plus a second per 16 KiB. In the browser a document of 32 MiB
+  can take three or four times that in memory while it is opened or
+  saved.
+- Checked: a browser test that makes an encrypted library, uploads a
+  LibreOffice document with a picture, edits it in the browser, sees
+  the picture from a `blob:` URL, saves, closes and reopens it with the
+  edit, and downloads it as Markdown and Word converted in the browser. Not
+  tested: the copy after a conflict in an encrypted library, and the
+  read-only page; both were only reviewed.

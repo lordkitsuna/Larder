@@ -13,6 +13,7 @@ http = { workspace = true, optional = true }
 larder-core = { workspace = true, optional = true }
 larder-service = { workspace = true, optional = true }
 js-sys.workspace = true
+larder-chunk.workspace = true
 larder-crypto.workspace = true
 larder-odf.workspace = true
 leptos.workspace = true
@@ -46,6 +47,7 @@ web-sys = { workspace = true, features = [
     "FileList",
     "FileSystemDirectoryEntry",
     "FileSystemDirectoryReader",
+    "Headers",
     "FileSystemEntry",
     "FileSystemFileEntry",
     "HtmlAnchorElement",

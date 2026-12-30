@@ -1742,6 +1742,7 @@ dependencies = [
  "futures",
  "http",
  "js-sys",
+ "larder-chunk",
  "larder-core",
  "larder-crypto",
  "larder-odf",
