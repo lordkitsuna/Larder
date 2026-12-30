@@ -128,13 +128,14 @@ fn FileView(preview: FileShown) -> impl IntoView {
             None => view! { <span class="button subtle disabled" aria-disabled="true">{label}</span> }.into_any(),
         }
     };
-    // A document Larder reads also downloads as Markdown or a web page
-    // (D-084): what was last saved.
+    // A document Larder reads also downloads as Markdown, a web page
+    // (D-084) or a Word file (D-085): what was last saved.
     let exports = (viewer == Viewer::Document && html.is_some()).then(|| {
         let href = |format: &str| format!("{}&format={format}", export_href(&library.id, &path));
         view! {
             <a class="button subtle" href=href("md") download rel="external" title="Download as Markdown">"Markdown"</a>
             <a class="button subtle" href=href("html") download rel="external" title="Download as a web page">"Web page"</a>
+            <a class="button subtle" href=href("docx") download rel="external" title="Download as a Word file">"Word"</a>
         }
     });
     // Documents open for editing for those who may change them (D-078).

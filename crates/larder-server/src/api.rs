@@ -671,13 +671,13 @@ async fn document_picture(
 struct ExportQuery {
     /// The document.
     path: String,
-    /// `md` or `html`.
+    /// `md`, `html` or `docx`.
     format: String,
 }
 
 /// `GET /libraries/{library}/export?path=/a.odt&format=md`: a text
-/// document downloaded as Markdown or as a web page (D-084). 404 if it
-/// isn't one Larder reads.
+/// document downloaded as Markdown, as a web page (D-084) or as a Word
+/// file (D-085). 404 if it isn't one Larder reads.
 async fn document_export(
     State(state): State<AppState>,
     SignedIn(user): SignedIn,
@@ -687,10 +687,11 @@ async fn document_export(
     let format = match query.format.as_str() {
         "md" => larder_service::ExportFormat::Markdown,
         "html" => larder_service::ExportFormat::WebPage,
+        "docx" => larder_service::ExportFormat::Word,
         _ => {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
-                "the format is md or html".to_owned(),
+                "the format is md, html or docx".to_owned(),
             ));
         }
     };
@@ -713,7 +714,7 @@ async fn document_export(
         Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, format.media_type())
-            .header(header::CONTENT_LENGTH, export.text.len())
+            .header(header::CONTENT_LENGTH, export.bytes.len())
             .header(
                 header::CONTENT_DISPOSITION,
                 content_disposition(&export.name),
@@ -723,7 +724,7 @@ async fn document_export(
             // Opened from a link anyway, the page runs nothing.
             .header(header::CONTENT_SECURITY_POLICY, VIEW_POLICY)
             .header("cross-origin-resource-policy", "same-origin"),
-        Body::from(export.text),
+        Body::from(export.bytes),
     ))
 }
 

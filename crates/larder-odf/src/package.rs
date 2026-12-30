@@ -245,6 +245,39 @@ impl Package {
     }
 }
 
+/// A file to put in a zip.
+pub(crate) struct ZipPart<'p> {
+    /// Its path in the zip.
+    pub path: &'p str,
+    /// Its bytes.
+    pub data: &'p [u8],
+}
+
+/// A zip of `parts` in their order: pictures stored, everything else
+/// deflated, all with the same timestamp. For packages other than
+/// OpenDocument's, such as Word's (D-085).
+pub(crate) fn zip_parts(parts: &[ZipPart<'_>]) -> Result<Vec<u8>, OdfError> {
+    use std::io::Write;
+
+    let zip_error = |error: zip::result::ZipError| OdfError::Zip(error.to_string());
+    let io_error = |error: std::io::Error| OdfError::Zip(error.to_string());
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Stored)
+        .last_modified_time(DateTime::default());
+    let deflated = stored.compression_method(CompressionMethod::Deflated);
+    for part in parts {
+        let method = if is_compressed_picture(part.path) {
+            stored
+        } else {
+            deflated
+        };
+        writer.start_file(part.path, method).map_err(zip_error)?;
+        writer.write_all(part.data).map_err(io_error)?;
+    }
+    Ok(writer.finish().map_err(zip_error)?.into_inner())
+}
+
 /// Whether a manifest lists encryption data for any file.
 fn is_encrypted(manifest: &XmlDocument) -> bool {
     manifest.root.elements().any(|entry| {

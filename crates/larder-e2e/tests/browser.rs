@@ -1715,18 +1715,21 @@ async fn pictures_show_in_documents() {
     wait_for_text(page, ".editor-status", "All changes saved").await;
     wait_until(page, loaded).await;
 
-    // It downloads as Markdown and as a web page with its picture in it.
+    // It downloads as Markdown, as a web page with its picture in it,
+    // and as a Word file (a zip).
     page.evaluate(
-        "Promise.all(['Download as Markdown', 'Download as a web page'].map(title =>
-            fetch(document.querySelector(`a[title=\"${title}\"]`).href).then(r => r.text())))
-            .then(([markdown, html]) => { window.exported = { markdown, html }; })",
+        "Promise.all(['Download as Markdown', 'Download as a web page', 'Download as a Word file']
+            .map(title => fetch(document.querySelector(`a[title=\"${title}\"]`).href)
+                .then(r => r.text())))
+            .then(([markdown, html, word]) => { window.exported = { markdown, html, word }; })",
     )
     .await
     .expect("the exports download");
     wait_until(
         page,
         "window.exported?.markdown.startsWith('Before the picture.') === true
-            && window.exported.html.includes('data:image/png;base64,')",
+            && window.exported.html.includes('data:image/png;base64,')
+            && window.exported.word.startsWith('PK')",
     )
     .await;
 

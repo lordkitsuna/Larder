@@ -42,6 +42,7 @@ pub use editor::ChangeKind;
 pub use editor::Editor;
 pub use editor::History;
 pub use editor::InsertedPicture;
+pub use editor::MAX_DOCX_XML;
 pub use editor::MAX_MARKDOWN;
 pub use editor::MAX_PICTURE_BYTES;
 pub use editor::MAX_TABLE_SIDE;

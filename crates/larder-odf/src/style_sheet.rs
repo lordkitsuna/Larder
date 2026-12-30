@@ -419,8 +419,15 @@ fn scaled_size(base: Option<&str>, size: &str) -> Option<String> {
     Some(size.to_owned())
 }
 
-/// A length in points: `pt`, `pc`, `in`, `cm`, `mm` and CSS `px`.
+/// A length in points, above zero: `pt`, `pc`, `in`, `cm`, `mm` and CSS
+/// `px`.
 pub(crate) fn points(length: &str) -> Option<f64> {
+    positive(signed_points(length))
+}
+
+/// A length in points, zero and below included: `None` if it isn't a
+/// finite length in a known unit.
+pub(crate) fn signed_points(length: &str) -> Option<f64> {
     let units = [
         ("pt", 1.0),
         ("pc", 12.0),
@@ -430,8 +437,8 @@ pub(crate) fn points(length: &str) -> Option<f64> {
         ("px", 0.75),
     ];
     units.iter().find_map(|(unit, scale)| {
-        let value = length.strip_suffix(unit)?.parse::<f64>().ok()?;
-        positive(Some(value * scale))
+        let value = length.strip_suffix(unit)?.parse::<f64>().ok()? * scale;
+        value.is_finite().then_some(value)
     })
 }
 

@@ -645,7 +645,7 @@ fn shows_anything(block: &Block) -> bool {
 
 /// The paragraphs in `blocks`, as [`TextDocument::paragraphs`] counts
 /// them.
-fn count_paragraphs(blocks: &[Block]) -> usize {
+pub(crate) fn count_paragraphs(blocks: &[Block]) -> usize {
     blocks
         .iter()
         .map(|block| match block {
@@ -658,7 +658,7 @@ fn count_paragraphs(blocks: &[Block]) -> usize {
 
 /// The columns and rows `cell` spans: as it says, at most [`MAX_SPAN`],
 /// and no more columns than the covered cells in `after` that follow it.
-fn spans(cell: &Container, after: &[Block]) -> (u64, u64) {
+pub(crate) fn spans(cell: &Container, after: &[Block]) -> (u64, u64) {
     let said = |local| {
         cell.wrapper
             .attribute(namespace::TABLE, local)

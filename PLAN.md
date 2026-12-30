@@ -456,7 +456,7 @@ Facts this rests on:
   - malformed and hostile packages: zip bombs, deep nesting, huge
     attributes.
 
-### 14.2 The editor (under way; done: version-checked saves D-075, the page D-076, editing D-077 and D-078, new documents D-079, tables D-080, pictures D-081 and D-082, formatted paste D-083, Markdown and web-page downloads D-084)
+### 14.2 The editor (under way; done: version-checked saves D-075, the page D-076, editing D-077 and D-078, new documents D-079, tables D-080, pictures D-081 and D-082, formatted paste D-083, Markdown and web-page downloads D-084, Word downloads D-085)
 - A file page for `.odt` files, in the browser:
   - **Toolbar:** undo and redo; paragraph style; font and size; bold,
     italic, underline and strikethrough; text colour and highlight;

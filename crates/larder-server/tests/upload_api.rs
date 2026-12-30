@@ -1734,8 +1734,19 @@ async fn documents_download_as_markdown_and_web_pages(pool: PgPool) {
     assert!(page.contains("<title>Notes</title>"), "{page}");
     assert!(page.contains("data:image/png;base64,"), "{page}");
 
-    let (status, _, _) = fetch(&app, Method::GET, &format!("{base}docx"), &cookie, &[]).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "docx isn't offered yet");
+    let (status, headers, body) =
+        fetch(&app, Method::GET, &format!("{base}docx"), &cookie, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let media_type = text(&headers, header::CONTENT_TYPE);
+    assert!(
+        media_type.ends_with("wordprocessingml.document"),
+        "{media_type}"
+    );
+    let disposition = text(&headers, header::CONTENT_DISPOSITION);
+    assert!(disposition.contains("Notes.docx"), "{disposition}");
+    assert!(body.starts_with(b"PK"), "a zip");
+    let (status, _, _) = fetch(&app, Method::GET, &format!("{base}pdf"), &cookie, &[]).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "not a format offered");
     let (status, body) = send(
         &app,
         Method::PUT,

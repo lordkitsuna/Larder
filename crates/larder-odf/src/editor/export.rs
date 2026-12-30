@@ -645,7 +645,7 @@ fn escape_markdown(out: &mut String, text: &str) {
 
 /// A link's target, with what would end it early, or end a table cell,
 /// percent-encoded.
-fn link_target(href: &str) -> String {
+pub(super) fn link_target(href: &str) -> String {
     let mut out = String::with_capacity(href.len());
     for c in href.chars() {
         match c {
@@ -664,7 +664,7 @@ fn link_target(href: &str) -> String {
 }
 
 /// The link around a run, if it is one the page would follow.
-fn link_of(wrappers: &[Arc<Wrapper>]) -> Option<String> {
+pub(super) fn link_of(wrappers: &[Arc<Wrapper>]) -> Option<String> {
     wrappers
         .iter()
         .rev()

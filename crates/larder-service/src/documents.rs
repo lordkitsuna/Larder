@@ -174,6 +174,8 @@ pub enum ExportFormat {
     Markdown,
     /// A web page of its own, its pictures written in, `.html`.
     WebPage,
+    /// A Word file, `.docx` (D-085).
+    Word,
 }
 
 impl ExportFormat {
@@ -183,6 +185,7 @@ impl ExportFormat {
         match self {
             Self::Markdown => "md",
             Self::WebPage => "html",
+            Self::Word => "docx",
         }
     }
 
@@ -192,6 +195,7 @@ impl ExportFormat {
         match self {
             Self::Markdown => "text/markdown; charset=utf-8",
             Self::WebPage => "text/html; charset=utf-8",
+            Self::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         }
     }
 }
@@ -202,7 +206,7 @@ pub struct DocumentExport {
     /// The file's name: the document's, with the format's extension.
     pub name: String,
     /// What is downloaded.
-    pub text: String,
+    pub bytes: Vec<u8>,
 }
 
 /// The document at `path`, read as `user`, as `format`. `None` if it
@@ -233,17 +237,18 @@ pub async fn document_export(
     let Some((bytes, _)) = read_document(database, store, user, id, path, None).await? else {
         return Ok(None);
     };
-    let text = tokio::task::spawn_blocking(move || {
+    let bytes = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let editor = larder_odf::Editor::open(&bytes, &Limits::default()).ok()?;
         match format {
-            ExportFormat::Markdown => editor.to_markdown(),
-            ExportFormat::WebPage => editor.to_web_page(&stem),
+            ExportFormat::Markdown => editor.to_markdown().map(String::into_bytes),
+            ExportFormat::WebPage => editor.to_web_page(&stem).map(String::into_bytes),
+            ExportFormat::Word => editor.to_docx(),
         }
     })
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
-    Ok(text.map(|text| DocumentExport { name, text }))
+    Ok(bytes.map(|bytes| DocumentExport { name, bytes }))
 }
 
 /// Makes a new, empty text document (A4, one paragraph) named `name` in

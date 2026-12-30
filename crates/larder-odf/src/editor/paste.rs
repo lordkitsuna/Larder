@@ -7,7 +7,9 @@ use super::Position;
 use super::Selection;
 use super::inherited_wrappers;
 use super::list_style_of;
+use crate::Align;
 use crate::ChangeKind;
+use crate::ParagraphKind;
 use crate::PastedList;
 use crate::PastedParagraph;
 
@@ -35,13 +37,25 @@ impl Editor {
         self.paused = true;
         let mut at = self.delete_range(selection);
         let first_was_empty = self.paragraph_len(at.paragraph) == 0;
+        // Where the paste goes: what a pasted paragraph without an
+        // alignment of its own goes back to, when a split copied the
+        // alignment of the pasted paragraph before it.
+        let destination = Destination {
+            kind: self.paragraph_kind(Selection::caret(at)),
+            align: self.align_at(Selection::caret(at)),
+        };
         let lists = paragraphs.iter().any(|paragraph| paragraph.list.is_some());
         for (index, paragraph) in paragraphs.iter().enumerate() {
             if index > 0 {
                 at = self.split(Selection::caret(at));
             }
             if index > 0 || first_was_empty {
-                self.shape_pasted(at, paragraph, lists);
+                // The alignment a split copied: the previous paragraph's,
+                // if it was pasted with one.
+                let copied = (index > 1 || (index == 1 && first_was_empty))
+                    .then(|| paragraphs[index - 1].align)
+                    .flatten();
+                self.shape_pasted(at, paragraph, lists, copied, destination);
             }
             // Each run is formatted over what the paragraph has where the
             // paste goes, not over the run pasted before it.
@@ -72,19 +86,52 @@ impl Editor {
     }
 
     /// Gives the paragraph at `at` the kind, alignment and list of
-    /// `pasted`. With `lists` false (nothing pasted is in a list), its
-    /// list is left as it is.
-    fn shape_pasted(&mut self, at: Position, pasted: &PastedParagraph, lists: bool) {
+    /// `pasted`. Without an alignment of its own, one `copied` from the
+    /// pasted paragraph before it goes back to the destination's (or, for
+    /// another kind, its style's). With `lists` false (nothing pasted is
+    /// in a list), its list is left as it is.
+    fn shape_pasted(
+        &mut self,
+        at: Position,
+        pasted: &PastedParagraph,
+        lists: bool,
+        copied: Option<Align>,
+        destination: Destination,
+    ) {
         let here = Selection::caret(at);
         if self.paragraph_kind(here) != Some(pasted.kind) {
             self.set_paragraph_kind(here, pasted.kind);
         }
-        if let Some(align) = pasted.align {
+        let current = self.align_at(here);
+        let wanted = match pasted.align {
+            Some(align) => Some(align),
+            None if copied.is_some() && current == copied => Some(
+                if destination.kind == Some(pasted.kind) {
+                    destination.align
+                } else {
+                    self.style_align(at.paragraph)
+                }
+                .unwrap_or(Align::Start),
+            ),
+            None => None,
+        };
+        if let Some(align) = wanted
+            && current != Some(align)
+        {
             self.set_align(here, align);
         }
         if lists {
             self.list_pasted(at.paragraph, pasted.list);
         }
+    }
+
+    /// The alignment paragraph `index`'s named style gives, under any
+    /// automatic style of its own.
+    fn style_align(&self, index: usize) -> Option<Align> {
+        let style = self.paragraph(index)?.style()?;
+        let sheet = self.document.style_sheet();
+        let named = sheet.parent(style).unwrap_or(style);
+        sheet.paragraph(Some(named)).align
     }
 
     /// Puts paragraph `index` in a list of `list`'s kind at its level, or
@@ -142,4 +189,11 @@ impl Editor {
             }
         }
     }
+}
+
+/// The kind and alignment of the paragraph a paste goes into.
+#[derive(Debug, Clone, Copy)]
+struct Destination {
+    kind: Option<ParagraphKind>,
+    align: Option<Align>,
 }

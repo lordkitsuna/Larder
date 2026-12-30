@@ -1000,3 +1000,9 @@ A document's page now offers it as Markdown or as a single web page
 with its pictures inside, beside the usual download (D-084). Markdown
 keeps headings, lists, quotations, code, tables, links, bold, italic and
 strikethrough.
+
+## 14.2j Word downloads (2026-12-30)
+Documents also download as Word files, with their headings, formatting,
+alignment, lists, tables, links and pictures (D-085); LibreOffice opens
+them as Larder shows them. Fixed: after a formatted paste, paragraphs
+following a centred one were centred too.

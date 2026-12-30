@@ -2370,6 +2370,12 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   that pastes HTML with a script and an `onerror` that never run, sees
   bold, a link and a heading, and keeps them after a reload, and one
   that pastes a picture file.
+- Amended (14.2j): a split copied the alignment of the pasted paragraph
+  before, so everything after a centred paragraph was centred. Now a
+  pasted paragraph without an alignment of its own, holding exactly the
+  one copied, goes back to the alignment where the paste went (for a
+  paragraph of the same kind) or to its style's. A heading whose style
+  centres it stays centred.
 
 ## D-084 Documents downloaded as Markdown or a web page (2026-12-30)
 - Context: 14.2 offers a document as `.odt` (the file itself), `.docx`,
@@ -2425,3 +2431,57 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   document with a picture), a database test of the
   endpoint (types, names, CSP, bad format, a broken file, signed in
   only), and a browser test that downloads both from the file page.
+
+## D-085 Documents downloaded as Word files (2026-12-30)
+- Context: the last of 14.2's downloads (D-084): `.docx`, written by
+  Larder's own code; the `zip` crate it already uses for OpenDocument
+  packages makes the package. No new dependency.
+- Decision:
+  - `Editor::to_docx` writes WordprocessingML: `document.xml`,
+    `styles.xml`, `numbering.xml`, the relationships, the content types
+    and the pictures under `word/media`, each picture once however
+    often it is shown.
+  - Each run carries its whole look as Word properties: font, size,
+    bold, italic, underline, strikethrough, colour, highlight (as
+    shading, which takes any colour), superscript and subscript. The
+    look comes from the paragraph's style and the spans over it.
+    Paragraphs carry their alignment, spacing and indents (a negative
+    first line as a hanging indent), and a page break before. Headings, title, subtitle, quotation and code also
+    name Word styles, so Word's outline and navigation see them.
+  - Lists: one `abstractNum` per list style, its nine levels' kinds
+    from the style; one `w:num` per list, sublists included, each
+    starting again at 1 (`startOverride`). An item's first paragraph,
+    wherever it is, gets the marker; its later ones are indented
+    without one.
+  - Tables span the text width with equal columns and a thin grid.
+    Column spans become grid spans, row spans vertical merges, and
+    header rows repeat. A table without rows is left out; a row without
+    cells gets an empty one, as Word needs.
+  - Links point to their targets (only those the page follows). Notes
+    show their citation, raised. Fields show their text, and a picture
+    Larder can't carry shows `[Picture]`.
+  - The page size, orientation and margins (zero included) come from
+    the page layout.
+  - Every number written is a whole number within what Word takes (22
+    inches on the page, its largest drawing, its font sizes), whatever
+    the document says. Text and attributes leave out characters XML 1.0
+    can't hold, and link targets are percent-encoded as for Markdown.
+  - The XML parts together stop at `MAX_DOCX_XML` (64 MiB), counted as
+    they are written (numbering and relationships by estimate), else no
+    export. Each picture is stored once.
+  - The download is `format=docx` on the export endpoint, "Word" on the
+    file page.
+- Consequences: notes' bodies, comments, frames that aren't in the line,
+  table widths and cell colours, and styles beyond those above are not
+  carried. WebP pictures go in as they are; Word versions before 2019
+  may not show them.
+- Checked:
+  - tests that unzip the file, check every part is well-formed XML, and
+    find the kinds, formatting, links, lists and sublists counting
+    again, tables with spans, merges and header rows, the paragraph
+    numbering past covered cells, a picture stored once and shown
+    twice, escaped titles, clamped numbers and the size limit;
+  - LibreOffice opens a file with all of them and draws them as Larder
+    does;
+  - a database test of the download and a browser test from the file
+    page.

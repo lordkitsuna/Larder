@@ -463,3 +463,49 @@ fn each_pasted_run_keeps_only_its_own_formatting() {
     );
     assert_eq!(editor.link_at(range(16, 21)), None, "not the link before");
 }
+
+#[test]
+fn alignment_ends_with_the_paragraph_that_had_it() {
+    let mut editor = Editor::blank();
+    let pasted = pasted_paragraphs(&body(vec![
+        element("p", &[], vec![text("Plain first")]),
+        element(
+            "p",
+            &[("style", "text-align: center")],
+            vec![text("Centred")],
+        ),
+        element("p", &[], vec![text("Plain after")]),
+        element("ul", &[], vec![element("li", &[], vec![text("A list")])]),
+    ]));
+    editor.insert_pasted(Selection::caret(Position::new(0, 0)), &pasted);
+    let align = |index| editor.align_at(Selection::caret(Position::new(index, 0)));
+    assert_eq!(align(1), Some(Align::Center));
+    for index in [0, 2, 3] {
+        assert!(
+            matches!(align(index), None | Some(Align::Start)),
+            "paragraph {index}: {:?}",
+            align(index)
+        );
+    }
+}
+
+#[test]
+fn pasted_paragraphs_keep_the_alignment_where_they_go() {
+    let mut editor = Editor::blank();
+    let start = Selection::caret(Position::new(0, 0));
+    editor.set_align(start, Align::Right);
+    let pasted = pasted_paragraphs(&body(vec![
+        element("p", &[], vec![text("First")]),
+        element(
+            "p",
+            &[("style", "text-align: center")],
+            vec![text("Centred")],
+        ),
+        element("p", &[], vec![text("After it")]),
+    ]));
+    editor.insert_pasted(start, &pasted);
+    let align = |index| editor.align_at(Selection::caret(Position::new(index, 0)));
+    assert_eq!(align(0), Some(Align::Right), "where it went");
+    assert_eq!(align(1), Some(Align::Center));
+    assert_eq!(align(2), Some(Align::Right), "back to where it went");
+}
