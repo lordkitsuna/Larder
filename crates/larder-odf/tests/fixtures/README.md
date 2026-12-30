@@ -13,3 +13,8 @@ or printer), by converting files in this folder:
 - `libreoffice-text.docx` and `libreoffice-picture.docx` from the two
   `.odt` files above
   (`soffice --headless --convert-to "docx:MS Word 2007 XML"`).
+- `libreoffice-budget.ods` and `libreoffice-budget.xlsx` from a
+  hand-written flat spreadsheet (`.fods`): two sheets, number, date and
+  percentage formats, a merged cell and a formula
+  (`soffice --headless --convert-to ods`, and
+  `--convert-to "xlsx:Calc MS Excel 2007 XML"`).

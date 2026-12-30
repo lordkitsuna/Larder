@@ -347,6 +347,10 @@ pub(crate) fn preview_body(
             <article class="preview-markdown" inner_html=html.unwrap_or_default()></article>
         }
         .into_any(),
+        Viewer::Spreadsheet => view! {
+            <div class="sheet-view" inner_html=html.unwrap_or_default()></div>
+        }
+        .into_any(),
         Viewer::Document => view! {
             <div class="odt-desk">
                 <article class="odt-document" inner_html=html.unwrap_or_default()></article>

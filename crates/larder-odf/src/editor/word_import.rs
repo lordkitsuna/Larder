@@ -34,6 +34,11 @@ use crate::TextProperties;
 use crate::Wrapper;
 use crate::element;
 use crate::namespace;
+use crate::ooxml::R;
+use crate::ooxml::Relationship;
+use crate::ooxml::attribute_in;
+use crate::ooxml::is_in;
+use crate::ooxml::plain;
 use crate::package::Package;
 use crate::picture::PictureSize;
 use crate::xml_document::XmlDocument;
@@ -42,12 +47,6 @@ use crate::xml_document::XmlDocument;
 const W: [&str; 2] = [
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "http://purl.oclc.org/ooxml/wordprocessingml/main",
-];
-
-/// Relationship ids on elements.
-const R: [&str; 2] = [
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-    "http://purl.oclc.org/ooxml/officeDocument/relationships",
 ];
 
 /// DrawingML, where pictures are.
@@ -67,9 +66,6 @@ const VML: &str = "urn:schemas-microsoft-com:vml";
 
 /// Markup compatibility: one choice of content, and its fallback.
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-
-/// Relationships between parts.
-const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 /// Where a Word file's pictures go in the document made of it: their path
 /// in the Word file follows.
@@ -182,35 +178,9 @@ fn is_w(element: &Element, local: &str) -> bool {
             .is_some_and(|uri| W.contains(&uri))
 }
 
-/// Whether `element` is `local` in one of `namespaces`.
-fn is_in(element: &Element, namespaces: &[&str], local: &str) -> bool {
-    element.local_name() == local
-        && element
-            .namespace
-            .as_deref()
-            .is_some_and(|uri| namespaces.contains(&uri))
-}
-
-/// The attribute `local` of `element` in one of `namespaces`.
-fn attribute_in<'a>(element: &'a Element, namespaces: &[&str], local: &str) -> Option<&'a str> {
-    namespaces
-        .iter()
-        .find_map(|uri| element.attribute(uri, local))
-}
-
 /// The WordprocessingML attribute `local` of `element`.
 fn w_value<'a>(element: &'a Element, local: &str) -> Option<&'a str> {
     attribute_in(element, &W, local)
-}
-
-/// The attribute `local` of `element` without a namespace, as the
-/// relationship and drawing parts write theirs.
-fn plain<'a>(element: &'a Element, local: &str) -> Option<&'a str> {
-    element
-        .attributes
-        .iter()
-        .find(|attribute| attribute.namespace.is_none() && attribute.name == local)
-        .map(|attribute| attribute.value.as_str())
 }
 
 /// The first WordprocessingML child `local` of `element`.
@@ -254,14 +224,6 @@ struct Numbering {
     level: Option<usize>,
 }
 
-/// A part the main part points to, or an outside address.
-#[derive(Debug, Clone)]
-struct Relationship {
-    target: String,
-    external: bool,
-    kind: String,
-}
-
 /// A paragraph or character style, as far as the import uses it.
 #[derive(Debug, Clone, Default)]
 struct WordStyle {
@@ -288,33 +250,12 @@ struct ListPlace {
 
 impl<'a> Word<'a> {
     fn read(package: &'a Package, limits: &Limits) -> Result<Self, OdfError> {
-        let main = package_relationships(package, "_rels/.rels", "", limits)?
-            .into_values()
-            .find(|relationship| relationship.kind.ends_with("/officeDocument"))
-            .map_or_else(|| "word/document.xml".to_owned(), |main| main.target);
+        let main = crate::ooxml::main_part(package, "word/document.xml", limits)?;
         let bytes = package
-            .get(&main)
+            .get(&main.path)
             .ok_or(OdfError::MissingPart("Word document"))?;
-        let document = XmlDocument::from_bytes(bytes, &main, limits)?;
-        let folder = main
-            .rsplit_once('/')
-            .map_or(String::new(), |(folder, _)| format!("{folder}/"));
-        let name = main.rsplit('/').next().unwrap_or_default();
-        let relationships = package_relationships(
-            package,
-            &format!("{folder}_rels/{name}.rels"),
-            &folder,
-            limits,
-        )?;
-        let part_of = |kind: &str, fallback: &str| {
-            relationships
-                .values()
-                .find(|relationship| !relationship.external && relationship.kind.ends_with(kind))
-                .map_or_else(
-                    || format!("{folder}{fallback}"),
-                    |found| found.target.clone(),
-                )
-        };
+        let document = XmlDocument::from_bytes(bytes, &main.path, limits)?;
+        let part_of = |kind: &str, fallback: &str| main.part_of(kind, fallback);
         let styles = match package.get(&part_of("/styles", "styles.xml")) {
             Some(bytes) => read_styles(&XmlDocument::from_bytes(bytes, "styles", limits)?.root),
             None => HashMap::new(),
@@ -329,7 +270,7 @@ impl<'a> Word<'a> {
         Ok(Self {
             package,
             document,
-            relationships,
+            relationships: main.relationships,
             styles,
             lists,
         })
@@ -415,91 +356,6 @@ fn kind_named(name: &str) -> Option<ParagraphKind> {
         "html preformatted" | "plain text" | "code" => Some(ParagraphKind::Code),
         _ => None,
     }
-}
-
-/// The relationships in the part at `path`, their targets as package
-/// paths (from `folder` where relative).
-fn package_relationships(
-    package: &Package,
-    path: &str,
-    folder: &str,
-    limits: &Limits,
-) -> Result<HashMap<String, Relationship>, OdfError> {
-    let Some(bytes) = package.get(path) else {
-        return Ok(HashMap::new());
-    };
-    let root = XmlDocument::from_bytes(bytes, path, limits)?.root;
-    let mut found = HashMap::new();
-    for each in root
-        .elements()
-        .filter(|each| each.is(RELATIONSHIPS, "Relationship"))
-    {
-        let (Some(id), Some(target)) = (plain(each, "Id"), plain(each, "Target")) else {
-            continue;
-        };
-        let external = plain(each, "TargetMode") == Some("External");
-        let target = if external {
-            target.to_owned()
-        } else {
-            resolve(folder, &percent_decoded(target))
-        };
-        found.insert(
-            id.to_owned(),
-            Relationship {
-                target,
-                external,
-                kind: plain(each, "Type").unwrap_or_default().to_owned(),
-            },
-        );
-    }
-    Ok(found)
-}
-
-/// `target`, a part's address, with its `%XX` escapes undone: the part
-/// `media/image 1.png` is written `media/image%201.png`. As it is if it
-/// isn't text then.
-fn percent_decoded(target: &str) -> String {
-    let bytes = target.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match escaped {
-            Some(value) => {
-                decoded.push(value);
-                index += 3;
-            }
-            None => {
-                decoded.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8(decoded).unwrap_or_else(|_| target.to_owned())
-}
-
-/// `target` as a package path: from the root if it starts with `/`, else
-/// from `folder`, with `.` and `..` worked out.
-fn resolve(folder: &str, target: &str) -> String {
-    let joined = match target.strip_prefix('/') {
-        Some(absolute) => absolute.to_owned(),
-        None => format!("{folder}{target}"),
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for part in joined.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            part => parts.push(part),
-        }
-    }
-    parts.join("/")
 }
 
 /// The paragraph and character styles of `styles.xml`, by id.

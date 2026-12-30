@@ -2665,3 +2665,69 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   - LibreOffice opens the `.odt` made and shows it as the Word file;
   - a browser test of the preview with its picture and of "Open in
     editor".
+
+## D-089 Spreadsheets shown as tables (2026-12-30)
+- Context: 14.4 asks for `.xlsx` previews as tables, one per sheet, and
+  the same for `.ods`, rendered on the server and reading hostile input
+  within the limits of 14.1. Spreadsheet editing, with its full model,
+  is Phase 16; this is a preview only.
+- Decision:
+  - `larder_odf::spreadsheet_html` reads `.ods` and `.ots` (OpenDocument)
+    and `.xlsx` (Excel) into a small grid of shown text and writes HTML:
+    links to the sheets, then each sheet as a table with its column
+    letters and row numbers. Every value is escaped. No script: the
+    sheet links are anchors.
+  - What a cell shows:
+    - OpenDocument keeps the text the program that saved it showed, so
+      that is shown (its paragraphs, spaces, tabs and line breaks; notes
+      and comments left out), else its value.
+    - Excel keeps values only: shared, inline and rich strings, booleans
+      as TRUE and FALSE, errors and formula strings as written, and
+      numbers in their cell's number format, each format read once:
+      decimals (at most 30, rounded as Excel does: to 15 significant
+      digits, then half away from zero), thousands, a trailing comma
+      for thousands, percentages, scientific notation, literal text
+      and currency symbols, sections for positive, negative and zero
+      values (an empty one shows nothing), and dates and times (both
+      1900, with Excel's 29 February 1900, and 1904 systems; elapsed
+      `[h]` time doesn't wrap). Dates and times are written as ISO 8601
+      (`2024-03-01 14:30`), whatever the format's order and names:
+      locales are left out. Fractions, text between digits (`000-0000`)
+      and codes longer than Excel's 255 characters show as General.
+    - Numbers, dates and times are aligned right.
+  - Merged cells are kept (OpenDocument spans, Excel `mergeCells`),
+    clipped to what is shown and to cells already covered. Formatting,
+    charts, pictures and comments aren't shown, nor hidden sheets,
+    rows and columns, in either format (a hidden column shows empty).
+  - Hostile input: the zip and every part are read within the `Limits`.
+    Repeated rows and columns are counted, not made, and nothing is
+    read or copied past what is shown or what the budget allows; an
+    Excel sheet's part is read once, however many sheets name it.
+    Merges cost the shown grid at most. Shown: at most 1,000 rows and
+    100 columns a sheet, 256 sheets, 200,000 cells and `max_text` of
+    text in all, and `MAX_HTML` of HTML (checked after each cell). Past
+    any of them a note says what is left out and offers the download.
+    A cell's text stops at 2,000 characters, an ellipsis saying so.
+  - Shared with the Word import (D-088): `ooxml.rs`, the package's
+    relationships and main part.
+  - The page shows spreadsheets with the new `Spreadsheet` viewer, for
+    shared links too. Encrypted libraries keep the download only (the
+    server can't read their files, D-041).
+- Consequences: spreadsheets show at once, in the look of a grid.
+  Excel number formats are approximated; OpenDocument cells show as
+  saved.
+- Checked:
+  - LibreOffice's `.ods` and `.xlsx` of one workbook show the same:
+    formats, a merged cell, a formula's value, two sheets, other
+    letters and line breaks;
+  - a hand-made workbook with every kind of Excel cell, a 1904 date, a
+    hidden sheet and a merge;
+  - escaping in both formats; a million repeated rows of 16,384 cells;
+    the cell limit; long text repeated over 256 sheets; a cell of
+    200 million spaces; a sheet named 300 times; staircase merges over
+    256 sheets; more than 256 sheets; hidden sheets, rows and columns;
+    rows spanned; Excel rows out of order and far away; empty sheets;
+    files of the wrong kind;
+  - number formats, including rounding, sections, elapsed time and
+    scaling (unit tests);
+  - a browser test of both files and their sheet links.

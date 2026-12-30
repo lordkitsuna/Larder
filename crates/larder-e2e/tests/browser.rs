@@ -1767,6 +1767,90 @@ async fn word_files_show_and_open_in_the_editor() {
 }
 
 #[tokio::test]
+async fn spreadsheets_show_as_tables() {
+    let harness = Harness::start("sheets").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Sums").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Sums").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let file = |bytes: &[u8], name: &str| {
+        let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+        format!("new File([new Uint8Array([{}])], '{name}')", list.join(","))
+    };
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [{}, {}])",
+        file(
+            include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods"),
+            "budget.ods"
+        ),
+        file(
+            include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.xlsx"),
+            "budget.xlsx"
+        ),
+    ))
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 2",
+    )
+    .await;
+
+    for name in ["budget.ods", "budget.xlsx"] {
+        click_text(page, "a.item-name", name).await;
+        wait_for_text(page, ".sheet-tabs a", "Budget").await;
+        assert_eq!(
+            texts(page, "#sheet-1 tbody tr:nth-child(4) td").await,
+            ["Total", "1,247.00", ""],
+            "{name}: the merged cell and the formula's value"
+        );
+        assert_eq!(
+            texts(page, "#sheet-1 tbody tr:nth-child(2) td").await,
+            ["Paper", "12.50", "2024-03-01", "25%"],
+            "{name}: formatted values"
+        );
+        // Neither edited here nor offered in other formats.
+        let offered: bool = page
+            .evaluate(
+                "[...document.querySelectorAll('.pane-title .toolbar button, .pane-title .toolbar a')]
+                    .some(each => /Edit|Open in editor|Download as/.test(each.textContent + (each.title || '')))",
+            )
+            .await
+            .expect("checked")
+            .into_value()
+            .expect("a boolean");
+        assert!(!offered, "{name}: only the preview");
+        // A sheet's link goes to it, on the same page.
+        click_text(page, ".sheet-tabs a", "Notes").await;
+        wait_until(page, "location.hash === '#sheet-2'").await;
+        assert_eq!(
+            texts(page, "#sheet-2 tbody td").await,
+            ["café 日本語", "line one\nline two"]
+        );
+        if name == "budget.xlsx" {
+            page.evaluate("window.scrollTo(0, 0)")
+                .await
+                .expect("it scrolls");
+            screenshot(page, "spreadsheet").await;
+        }
+        click_text(page, ".breadcrumbs a.crumb", "Sums").await;
+        wait_until(
+            page,
+            "document.querySelectorAll('.item-table tbody tr').length === 2",
+        )
+        .await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn pictures_show_in_documents() {
     let harness = Harness::start("picture").await;
     harness.log_in().await;

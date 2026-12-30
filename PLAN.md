@@ -491,7 +491,7 @@ A plain editor (a text area) for text, Markdown, CSV and code files up to
 1 MiB, with the same versioning and conflict check, and a Markdown preview
 beside it.
 
-### 14.4 Office preview and import (under way; done: Word files D-088)
+### 14.4 Office preview and import (under way; done: Word files D-088, spreadsheets D-089)
 - Previews in the browser, rendered on the server:
   - `.docx` as a document;
   - `.xlsx` as tables, one per sheet;

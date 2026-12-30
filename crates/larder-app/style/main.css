@@ -2538,3 +2538,96 @@ tr.selected .star,
   display: inline-flex;
   margin: 0;
 }
+
+/* Spreadsheets: each sheet a grid with its column letters and row
+   numbers, scrolling on its own (D-089). */
+.sheet-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.sheet-tabs a {
+  padding: 4px 12px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  color: var(--text);
+  background: #fff;
+  text-decoration: none;
+}
+
+.sheet-tabs a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sheet + .sheet {
+  margin-top: 24px;
+}
+
+.sheet-name {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sheet-scroll {
+  width: fit-content;
+  max-width: 100%;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid #ddd;
+}
+
+.sheet-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.sheet-grid th,
+.sheet-grid td {
+  padding: 2px 6px;
+  border-right: 1px solid #e3e3e3;
+  border-bottom: 1px solid #e3e3e3;
+  white-space: pre-wrap;
+  vertical-align: bottom;
+  min-width: 64px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+
+.sheet-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f3f3f3;
+  color: var(--text-muted);
+  font-weight: normal;
+  text-align: center;
+}
+
+.sheet-grid tbody th {
+  position: sticky;
+  left: 0;
+  background: #f3f3f3;
+  color: var(--text-muted);
+  font-weight: normal;
+  text-align: right;
+  min-width: 36px;
+}
+
+.sheet-grid .sheet-corner {
+  left: 0;
+  z-index: 2;
+}
+
+.sheet-grid td.number {
+  text-align: right;
+}
+
+.sheet-note {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+}

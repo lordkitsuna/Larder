@@ -12,6 +12,8 @@ pub enum PreviewKind {
     Pdf,
     /// OpenDocument text, rendered to HTML on the server (D-076).
     Document,
+    /// Spreadsheets, rendered to HTML tables on the server (D-089).
+    Spreadsheet,
     /// No viewer: offer the download.
     None,
 }
@@ -128,6 +130,10 @@ fn extension(name: &str) -> String {
 /// Never served inline: shown rendered, or downloaded.
 const DOCUMENTS: &[&str] = &["odt", "ott", "docx"];
 
+/// OpenDocument spreadsheets and templates, and Excel workbooks (D-089).
+/// Never served inline: shown rendered, or downloaded.
+const SPREADSHEETS: &[&str] = &["ods", "ots", "xlsx"];
+
 /// Extensions the server makes thumbnails of (D-030).
 const THUMBNAILS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
@@ -147,6 +153,9 @@ pub fn preview_kind(name: &str) -> PreviewKind {
     }
     if DOCUMENTS.contains(&extension.as_str()) {
         return PreviewKind::Document;
+    }
+    if SPREADSHEETS.contains(&extension.as_str()) {
+        return PreviewKind::Spreadsheet;
     }
     PreviewKind::None
 }
@@ -178,6 +187,8 @@ mod tests {
         assert_eq!(preview_kind("archive.zip"), PreviewKind::None);
         assert_eq!(preview_kind("Plan.ODT"), PreviewKind::Document);
         assert_eq!(preview_kind("Plan.docx"), PreviewKind::Document);
+        assert_eq!(preview_kind("Sums.ODS"), PreviewKind::Spreadsheet);
+        assert_eq!(preview_kind("Sums.xlsx"), PreviewKind::Spreadsheet);
         assert_eq!(
             inline_type("Plan.ODT"),
             None,

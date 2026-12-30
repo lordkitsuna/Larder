@@ -1,4 +1,5 @@
-//! OpenDocument text files shown as HTML (D-076).
+//! OpenDocument text files shown as HTML (D-076), and Word files (D-088)
+//! and spreadsheets (D-089) too.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use larder_db::SaveAs;
 use larder_db::UserRecord;
 use larder_odf::Limits;
 use larder_odf::PictureLinks;
+use larder_odf::SheetFormat;
 use larder_odf::TextDocument;
 use larder_store::ChunkStore;
 use tokio::sync::Semaphore;
@@ -65,7 +67,7 @@ pub async fn document_preview(
         return Ok(None);
     };
     let links = pictures(version);
-    let word = is_word_file(path);
+    let kind = file_kind(path);
     // Unzipping and parsing take a while on a large document: off the
     // async threads.
     let permit = RENDERING
@@ -76,7 +78,7 @@ pub async fn document_preview(
     // future, but the render runs on, and still counts.
     let html = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        render(&bytes, &links, word)
+        render(&bytes, &links, kind)
     })
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
@@ -119,20 +121,48 @@ pub fn is_word_file(path: &EntryPath) -> bool {
     })
 }
 
-/// `bytes` as HTML, if they are a text document (or a `word` file) within
-/// the limits.
-fn render(bytes: &[u8], pictures: &PictureLinks, word: bool) -> Option<String> {
+/// What a file shown as a document is.
+#[derive(Debug, Clone, Copy)]
+enum FileKind {
+    /// An OpenDocument text.
+    Text,
+    /// A Word file (D-088).
+    Word,
+    /// A spreadsheet (D-089).
+    Sheet(SheetFormat),
+}
+
+/// What the file at `path` is, by its name.
+fn file_kind(path: &EntryPath) -> FileKind {
+    let sheet = path
+        .split_last()
+        .and_then(|(_, name)| SheetFormat::of_name(name.as_str()));
+    match sheet {
+        Some(format) => FileKind::Sheet(format),
+        None if is_word_file(path) => FileKind::Word,
+        None => FileKind::Text,
+    }
+}
+
+/// `bytes` as HTML, if they are a file of `kind` Larder reads within the
+/// limits.
+fn render(bytes: &[u8], pictures: &PictureLinks, kind: FileKind) -> Option<String> {
     let limits = Limits::default();
     // Whatever is wrong with the file, the page offers its download
     // instead: the reason isn't the viewer's concern.
-    if word {
-        let mut editor = larder_odf::Editor::from_docx(bytes, &limits).ok()?;
-        editor.set_picture_links(pictures.clone());
-        return editor.html();
+    match kind {
+        FileKind::Sheet(format) => larder_odf::spreadsheet_html(bytes, format, &limits).ok(),
+        FileKind::Word => {
+            let mut editor = larder_odf::Editor::from_docx(bytes, &limits).ok()?;
+            editor.set_picture_links(pictures.clone());
+            editor.html()
+        }
+        FileKind::Text => {
+            let document = TextDocument::open(bytes, &limits).ok()?;
+            let blocks = document.blocks(&limits).ok()?;
+            larder_odf::render_html_with(&document, &blocks, pictures)
+        }
     }
-    let document = TextDocument::open(bytes, &limits).ok()?;
-    let blocks = document.blocks(&limits).ok()?;
-    larder_odf::render_html_with(&document, &blocks, pictures)
 }
 
 /// A picture inside a document.

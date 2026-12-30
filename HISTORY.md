@@ -1024,3 +1024,9 @@ Word files (`.docx`) now show as documents, pictures included, and "Open
 in editor" makes an editable `.odt` copy beside them, with headings,
 lists, emphasis, links, tables and pictures kept (D-088). The Word file
 itself is never changed.
+
+## 14.4b Spreadsheets (2026-12-30)
+Spreadsheets (`.ods`, `.ots`, `.xlsx`) now show as tables, one per sheet,
+with column letters, row numbers, merged cells and Excel's number and
+date formats (D-089). Large and hostile files show their first rows and
+columns with a note.
