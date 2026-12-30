@@ -2051,6 +2051,159 @@ async fn preview_files() {
 }
 
 #[tokio::test]
+async fn text_files_are_edited() {
+    let mut harness = Harness::start("textedit").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Texts").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Texts").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        r#"pick('.upload-menu input[multiple]', [new File(['# Notes\r\n\r\nfirst\r\n'], 'notes.md')])"#,
+    )
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, "a.item-name", "notes.md").await;
+    click_text(page, "a.item-name", "notes.md").await;
+    wait_for_text(page, ".preview-markdown h1", "Notes").await;
+
+    // "Edit" opens the text beside its page; edits are saved, with the
+    // file's own line ends.
+    click_text(page, ".pane-title .toolbar a", "Edit").await;
+    let ready = "(() => {
+        const area = document.querySelector('textarea.text-area');
+        return area !== null && !area.readOnly && area.value === '# Notes\\n\\nfirst\\n';
+    })()";
+    wait_until(page, ready).await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let edit = "(() => {
+        const area = document.querySelector('textarea.text-area');
+        area.focus();
+        area.value += '\\n- added\\n';
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+    })()";
+    page.evaluate(edit).await.expect("the text is edited");
+    wait_for_text(page, ".text-preview li", "added").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    screenshot(page, "text-editor").await;
+    let saved: String = page
+        .evaluate(
+            "fetch(document.querySelector('.pane-title a[download]').href).then(r => r.text())",
+        )
+        .await
+        .expect("the file is read")
+        .into_value()
+        .expect("a string");
+    assert_eq!(
+        saved, "# Notes\r\n\r\nfirst\r\n\r\n- added\r\n",
+        "line ends kept"
+    );
+
+    // "Done" at once after an edit saves it first, then shows the file
+    // as saved; "Edit" again.
+    page.evaluate(
+        "(() => {
+            const area = document.querySelector('textarea.text-area');
+            area.value += '- quick\\n';
+            area.dispatchEvent(new Event('input', { bubbles: true }));
+        })()",
+    )
+    .await
+    .expect("the text is edited");
+    click_text(page, ".pane-title .toolbar button", "Done").await;
+    wait_until(
+        page,
+        "document.querySelector('textarea.text-area') === null",
+    )
+    .await;
+    wait_until(
+        page,
+        "[...document.querySelectorAll('.preview-markdown li')].map(li => li.textContent).join() === 'added,quick'",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".pane-title .toolbar a", "Edit").await;
+    wait_until(
+        page,
+        "(() => {
+            const area = document.querySelector('textarea.text-area');
+            return area !== null && !area.readOnly && area.value.endsWith('- quick\\n');
+        })()",
+    )
+    .await;
+
+    // Someone else saves meanwhile: the next save stops, and the edits go
+    // to a copy.
+    let other: u16 = page
+        .evaluate(
+            "fetch(`/api/v1/libraries/${location.pathname.split('/')[2]}/upload?path=/notes.md`,
+                { method: 'PUT', body: 'theirs' }).then(r => r.status)",
+        )
+        .await
+        .expect("saved elsewhere")
+        .into_value()
+        .expect("a status");
+    assert_eq!(other, 200, "the other save goes through");
+    page.evaluate(edit).await.expect("the text is edited again");
+    wait_until(
+        page,
+        "document.querySelector('.editor-conflict button') !== null",
+    )
+    .await;
+    click_text(page, ".editor-conflict button", "Save my copy").await;
+    wait_until(
+        page,
+        "document.querySelector('.crumb.current')?.textContent.includes('(my copy') === true",
+    )
+    .await;
+    wait_for_text(page, ".preview-markdown li", "added").await;
+
+    // The file itself holds the other save.
+    click_text(page, ".breadcrumbs a.crumb", "Texts").await;
+    click_text(page, "a.item-name", "notes.md").await;
+    wait_for_text(page, ".preview-markdown p", "theirs").await;
+
+    // Mixed line ends would change in a text area: no "Edit", and why.
+    click_text(page, ".breadcrumbs a.crumb", "Texts").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(r#"pick('.upload-menu input[multiple]', [new File(['a\r\nb\n'], 'mixed.txt')])"#)
+        .await
+        .expect("the file is picked");
+    click_text(page, "a.item-name", "mixed.txt").await;
+    wait_for_text(
+        page,
+        ".file-facts",
+        "Larder edits text files of up to 1 MiB, in UTF-8, whose lines all end the same way.",
+    )
+    .await;
+    assert!(
+        !texts(page, ".pane-title .toolbar a")
+            .await
+            .contains(&"Edit".to_owned()),
+        "no Edit for mixed line ends"
+    );
+    // The refused save is the conflict itself.
+    let unexpected: Vec<String> = drain(&mut harness.problems)
+        .into_iter()
+        .filter(|problem| !(problem.contains("412") && problem.contains("/upload?path=/notes.md")))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "browser reported problems: {unexpected:#?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn image_thumbnails() {
     let harness = Harness::start("thumbs").await;
     harness.log_in().await;

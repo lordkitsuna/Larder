@@ -1,7 +1,8 @@
-//! Markdown to HTML for the file viewer (D-028), on the server. The output
-//! is put into the page as HTML, so nothing in the file may become active:
-//! raw HTML is shown as text, links keep only safe schemes, and images become
-//! links (nothing is loaded from elsewhere).
+//! Markdown to HTML for the file viewer (D-028), and for the text editor's
+//! preview in the browser (D-087). The output is put into the page as
+//! HTML, so nothing in the file may become active: raw HTML is shown as
+//! text, links keep only safe schemes, and images become links (nothing is
+//! loaded from elsewhere).
 
 use pulldown_cmark::CowStr;
 use pulldown_cmark::Event;

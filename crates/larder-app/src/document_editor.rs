@@ -19,10 +19,10 @@ use larder_odf::TextProperties;
 use leptos::prelude::*;
 
 /// How long after the last edit a save starts, in milliseconds.
-const SAVE_DELAY: i32 = 2_000;
+pub(crate) const SAVE_DELAY: i32 = 2_000;
 
 /// How long after a failed save the next try starts.
-const RETRY_DELAY: i32 = 15_000;
+pub(crate) const RETRY_DELAY: i32 = 15_000;
 
 /// How long a save may take before it counts as failed, in milliseconds.
 const SAVE_TIMEOUT: u32 = 60_000;
@@ -55,14 +55,15 @@ pub enum SaveState {
 
 impl SaveState {
     /// Whether leaving now would lose edits.
-    fn loses_edits(&self) -> bool {
+    pub(crate) fn loses_edits(&self) -> bool {
         matches!(
             self,
             Self::Unsaved | Self::Saving | Self::Conflict | Self::Failed(_)
         )
     }
 
-    fn label(&self) -> String {
+    /// What the status line says.
+    pub(crate) fn label(&self) -> String {
         match self {
             Self::Loading => "Opening for editing…".to_owned(),
             Self::Saved => "All changes saved".to_owned(),
@@ -542,6 +543,11 @@ pub async fn read_sealed(library: &str, path: &str) -> Result<SealedReading, Str
         }
     }
 }
+
+pub(crate) use client::Put;
+pub(crate) use client::copy_name;
+pub(crate) use client::put_file;
+pub(crate) use client::stamp;
 
 /// Gives back `blob:` URLs no longer shown.
 pub fn revoke_urls(urls: &[String]) {
@@ -2292,7 +2298,7 @@ mod client {
     }
 
     /// The date and time `now` as a copy's name shows it.
-    fn stamp(now: &js_sys::Date) -> String {
+    pub(crate) fn stamp(now: &js_sys::Date) -> String {
         format!(
             "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
             now.get_full_year(),
@@ -2304,7 +2310,7 @@ mod client {
         )
     }
 
-    pub(super) fn copy_name(path: &str, stamp: &str) -> String {
+    pub(crate) fn copy_name(path: &str, stamp: &str) -> String {
         let (stem, extension) = match path.rsplit_once('.') {
             Some((stem, extension)) if !stem.ends_with('/') && !extension.contains('/') => {
                 (stem, format!(".{extension}"))
@@ -2314,8 +2320,11 @@ mod client {
         format!("{stem} (my copy {stamp}){extension}")
     }
 
-    enum Put {
+    /// Why a save didn't go through.
+    pub(crate) enum Put {
+        /// The file is at another version than the save's base.
         Conflict,
+        /// Anything else: what to tell.
         Failed(String),
     }
 
@@ -2373,7 +2382,7 @@ mod client {
 
     /// Saves `bytes` as the file at `path`, over `base` if given; the new
     /// version.
-    async fn put_file(
+    pub(crate) async fn put_file(
         library: &str,
         path: &str,
         bytes: &[u8],

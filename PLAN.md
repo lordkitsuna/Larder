@@ -486,7 +486,7 @@ Facts this rests on:
   e2e covering typing, every toolbar action, paste, a save that reopens
   identically, a conflict, and an encrypted document.
 
-### 14.3 Plain text and Markdown editing
+### 14.3 Plain text and Markdown editing (done, D-087)
 A plain editor (a text area) for text, Markdown, CSV and code files up to
 1 MiB, with the same versioning and conflict check, and a Markdown preview
 beside it.

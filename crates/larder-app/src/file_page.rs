@@ -45,9 +45,11 @@ pub fn FilePage() -> impl IntoView {
     let query = use_query_map();
     let library_id = move || params.read().get("id").unwrap_or_default();
     let path = move || query.read().get("p").unwrap_or_default();
+    // A text file being edited (D-087): read again on the way in and out.
+    let edit = move || query.read().get("edit").as_deref() == Some("1");
     let preview = Resource::new(
-        move || (library_id(), path()),
-        |(id, path)| file_preview(id, path),
+        move || (library_id(), path(), edit()),
+        |(id, path, edit)| file_preview(id, path, edit),
     );
     view! {
         <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
@@ -75,7 +77,9 @@ fn FileView(preview: FileShown) -> impl IntoView {
         previous,
         next,
         starred,
+        text_editable,
         version,
+        source,
     } = preview;
     let can_write = library.access != "r";
     let dialog = RwSignal::new(None::<FileDialog>);
@@ -142,12 +146,46 @@ fn FileView(preview: FileShown) -> impl IntoView {
     let editable = (viewer == Viewer::Document && can_write)
         .then(|| html.clone().zip(version))
         .flatten();
-    let body = match editable {
-        Some((html, version)) => view! {
+    // Text and Markdown up to 1 MiB open in the plain editor, asked for
+    // (D-087).
+    let editing = source.is_some();
+    let edit_button = text_editable.then(|| {
+        let href = file_href(&library.id, &path);
+        if editing {
+            // Saves the last edits first, so the page shows them.
+            view! {
+                <button type="button" class="button subtle" title="Stop editing"
+                    on:click=move |_| crate::text_editor::finish(href.clone())>"Done"</button>
+            }
+            .into_any()
+        } else {
+            view! { <a class="button subtle" href=format!("{href}&edit=1")>"Edit"</a> }.into_any()
+        }
+    });
+    // Not while editing: the last edits would be saved where the file was.
+    let renamable = can_write && !editing;
+    // Writers learn why a text file has no "Edit".
+    let not_editable = (can_write
+        && matches!(viewer, Viewer::Text | Viewer::Markdown)
+        && !text_editable)
+        .then(|| {
+            view! {
+                <p class="muted file-facts">
+                    "Larder edits text files of up to 1 MiB, in UTF-8, whose lines all end the same way."
+                </p>
+            }
+        });
+    let body = match (editable, source.zip(version)) {
+        (Some((html, version)), _) => view! {
             <crate::document_editor::DocumentEditor library_id=library.id.clone() path=path.clone() html version/>
         }
         .into_any(),
-        None => preview_body(
+        (None, Some((source, version))) => view! {
+            <crate::text_editor::TextEditor library_id=library.id.clone() path=path.clone() source version
+                markdown={viewer == Viewer::Markdown}/>
+        }
+        .into_any(),
+        (None, None) => preview_body(
         viewer,
         &name,
         view_href(&library.id, &path),
@@ -172,11 +210,14 @@ fn FileView(preview: FileShown) -> impl IntoView {
                 <crate::favorites::Star library_id=library.id.clone() path=path.clone() starred/>
             </div>
             <div class="toolbar">
+                {edit_button}
                 {sibling(previous, "‹", "Previous file")}
                 {sibling(next, "›", "Next file")}
                 <a class="button subtle" href=history_href(&library.id, &path)>"History"</a>
                 {can_write.then(|| view! {
                     <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Link)>"Share"</button>
+                })}
+                {renamable.then(|| view! {
                     <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Rename)>"Rename"</button>
                     <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Delete)>"Delete"</button>
                 })}
@@ -188,6 +229,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
             {format_size(size)} " · modified "
             <span title=utc_date_time(changed_at)>{relative_time(now, changed_at)}</span>
         </p>
+        {not_editable}
         {body}
         {more}
         {move || dialog.get().map(|which| {

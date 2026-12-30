@@ -25,7 +25,6 @@ mod link_dialog;
 mod link_page;
 mod links_api;
 mod login_page;
-#[cfg(feature = "ssr")]
 mod markdown;
 mod modal;
 mod sealed_files;
@@ -38,6 +37,7 @@ mod shared_page;
 mod sharing_api;
 mod shell;
 mod snapshots_page;
+mod text_editor;
 mod trash_page;
 mod two_factor;
 mod uploads;

@@ -1012,3 +1012,9 @@ Text documents in encrypted libraries now open in the editor, decrypted
 in the browser, and save back sealed, with their pictures and the same
 conflict handling (D-086). Their Markdown, web page and Word downloads
 are made in the browser too. This completes 14.2, the document editor.
+
+## 14.3 Plain text and Markdown editing (2026-12-30)
+Text, Markdown, CSV and code files up to 1 MiB now have an "Edit" button
+for those who may change them. It opens a plain editor that saves as
+you type, over the version read, keeps the file's line ends, and draws
+Markdown beside the text (D-087).

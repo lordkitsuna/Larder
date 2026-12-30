@@ -2538,3 +2538,50 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   edit, and downloads it as Markdown and Word converted in the browser. Not
   tested: the copy after a conflict in an encrypted library, and the
   read-only page; both were only reviewed.
+
+## D-087 Plain text and Markdown editing (2026-12-30)
+- Context: 14.3 asks for a plain editor of text, Markdown, CSV and code
+  files up to 1 MiB, saved with the version check of D-075, and a
+  Markdown preview beside it.
+- Decision:
+  - The file page keeps its viewer. Those who may change the library
+    get an "Edit" button on text and Markdown files of up to 1 MiB that
+    are valid UTF-8 and whose lines all end the same way. The page says
+    so to writers when a text file doesn't qualify. "Edit" opens the
+    same page with `&edit=1`; "Done" saves the last edits, then goes
+    back, so the read view shows them. Back leaves the editor too, and
+    both ways read the file afresh. Rename and Delete are hidden while
+    editing, so the last edits can't be saved where the file was.
+  - Only with `edit` does `file_preview` send the whole text and its
+    version, and only to writers, without the rendered Markdown, which
+    the editor draws itself; the read view sends what it did.
+  - The editor is a text area. Saves go two seconds after the last
+    edit (Ctrl+S at once) as a PUT over the version read, with the
+    document editor's save code: on a conflict the edits stay, and "Save
+    my copy" puts them beside the file as "name (my copy <time>).ext";
+    if that fails, the buttons stay to try again.
+  - Edits left when the page goes are saved then, after any save on its
+    way: tried twice, and put in a copy if the file changed meanwhile
+    or the text grew past 1 MiB. Nobody can be told after that.
+  - A text area gives back "\n" line ends. A file written with "\r\n"
+    is saved with "\r\n" again. Files mixing them, or with a lone "\r",
+    are not edited, as an edit would change every line end. The text is
+    set from the script; the page's HTML holds one more first line end,
+    which the HTML parser drops.
+  - Markdown is drawn beside the text by the viewer's renderer (D-028),
+    which now also builds for the browser: pulldown-cmark, already a
+    dependency of larder-app, goes into the WASM bundle (pure Rust,
+    nothing new in Cargo.lock). Nothing in the text becomes active, as
+    in the viewer.
+  - Saves past 1 MiB are refused with a message, so a file stays one
+    the editor can open again.
+  - Encrypted libraries are not covered: their text files keep the
+    preview (D-041); editing them is later work.
+- Consequences: CSV keeps its table view, and is edited as text.
+- Checked: a browser test that opens a Markdown file with "\r\n" line
+  ends for editing, edits it, sees the preview, finds it saved with
+  "\r\n", edits and at once presses "Done" and sees the edit, then
+  meets a save made elsewhere and keeps its edits as a copy; a file
+  with mixed line ends has no "Edit". A unit test pins which line ends
+  are taken. Not tested: leaving the page mid-save or after a failed
+  save; reviewed only.

@@ -182,7 +182,11 @@ pub(crate) mod server {
         /// Whether `text` or `html` stops before the end of the file.
         pub truncated: bool,
         /// Documents: the file version rendered, the base of edits (D-075).
+        /// Text and Markdown: the version read.
         pub version: Option<i64>,
+        /// Text and Markdown that can be edited (D-087): the whole file,
+        /// exactly, as it is valid UTF-8.
+        pub source: Option<String>,
     }
 
     /// What a file's page shows: the viewer and, for text and Markdown, up
@@ -209,6 +213,7 @@ pub(crate) mod server {
             PreviewKind::None => Viewer::None,
         };
         let (mut text, mut html, mut truncated, mut version) = (None, None, false, None);
+        let mut source = None;
         if matches!(viewer, Viewer::Text | Viewer::Markdown) {
             let file =
                 larder_service::file_download(&services.database, user, id, path, None, None)
@@ -228,6 +233,13 @@ pub(crate) mod server {
                 // Not text after all.
                 viewer = Viewer::None;
             } else {
+                if !truncated
+                    && let Ok(exact) = std::str::from_utf8(&bytes)
+                    && super::even_line_ends(exact)
+                {
+                    source = Some(exact.to_owned());
+                    version = Some(file.version);
+                }
                 let content = String::from_utf8_lossy(&bytes).into_owned();
                 if viewer == Viewer::Markdown {
                     html = Some(crate::markdown::render(&content));
@@ -272,6 +284,7 @@ pub(crate) mod server {
             html,
             truncated,
             version,
+            source,
         })
     }
 
@@ -1167,17 +1180,42 @@ pub struct FileShown {
     pub next: Option<String>,
     /// Starred by the user (D-050).
     pub starred: bool,
-    /// Documents: the version shown, which edits save over (D-075).
+    /// Text and Markdown the user may edit here (D-087).
+    pub text_editable: bool,
+    /// Documents: the version shown, which edits save over (D-075). Text
+    /// and Markdown being edited: the version of `source`.
     pub version: Option<i64>,
+    /// Text and Markdown up to [`EDIT_TEXT_BYTES`], asked for to edit by
+    /// those who may change them: the whole file (D-087). `text` is then
+    /// left out, as it would be the same.
+    pub source: Option<String>,
+}
+
+/// The largest text or Markdown file edited in the browser (D-087): the
+/// most the viewer shows.
+pub const EDIT_TEXT_BYTES: usize = 1 << 20;
+
+/// Whether every line of `text` ends the same way, "\n" or "\r\n": a text
+/// area gives back "\n" only, so the editor can write the file back as
+/// it was only then (D-087).
+#[cfg_attr(not(feature = "ssr"), allow(dead_code))]
+fn even_line_ends(text: &str) -> bool {
+    let crlf = text.matches("\r\n").count();
+    text.matches('\r').count() == crlf && (crlf == 0 || text.matches('\n').count() == crlf)
 }
 
 /// Text shown in the viewer: at most this many bytes.
 #[cfg(feature = "ssr")]
 const TEXT_PREVIEW_BYTES: u64 = 1 << 20;
 
-/// The file at `path` and its preview.
+/// The file at `path` and its preview; with `edit`, a text or Markdown
+/// file's whole text to edit, if the user may (D-087).
 #[server(endpoint = "file_preview")]
-pub async fn file_preview(library_id: String, path: String) -> Result<FileShown, ServerFnError> {
+pub async fn file_preview(
+    library_id: String,
+    path: String,
+    edit: bool,
+) -> Result<FileShown, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
     let id = server::library_id(&library_id)?;
     let path = server::entry_path(&path)?;
@@ -1210,14 +1248,29 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         .contains(&entry.node_id);
     let server::Preview {
         viewer,
-        text,
-        html,
+        mut text,
+        mut html,
         truncated,
-        version,
+        mut version,
+        source,
     } = server::preview(&services, &user, id, &path, name.as_str()).await?;
+    let library = server::scope_info(id, &scope);
+    let editable = matches!(viewer, Viewer::Text | Viewer::Markdown);
+    // Whether it could be edited: the page offers to.
+    let can_edit = editable && library.access != "r" && source.is_some();
+    let source = if edit && can_edit { source } else { None };
+    if editable && source.is_none() {
+        // Not being edited: nothing saves over a version.
+        version = None;
+    }
+    if source.is_some() {
+        // The editor shows the text, and draws Markdown itself.
+        text = None;
+        html = None;
+    }
     Ok(FileShown {
         now: server::now(),
-        library: server::scope_info(id, &scope),
+        library,
         path: path.to_string(),
         name: name.to_string(),
         size,
@@ -1227,6 +1280,8 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
         html,
         truncated,
         version,
+        source,
+        text_editable: can_edit,
         previous: position
             .checked_sub(1)
             .map(|index| files[index].name.clone()),
@@ -1238,6 +1293,35 @@ pub async fn file_preview(library_id: String, path: String) -> Result<FileShown,
 #[cfg(test)]
 mod tests {
     use super::document_name;
+
+    #[test]
+    fn only_files_with_one_kind_of_line_end_are_edited() {
+        for (text, even) in [
+            ("", true),
+            ("one line", true),
+            ("a\nb\n", true),
+            ("a\r\nb\r\n", true),
+            ("\n", true),
+            ("\r\n", true),
+            ("a\r\nb\n", false),
+            ("a\nb\r\n", false),
+            ("a\rb", false),
+            ("a\r", false),
+            ("\u{feff}a\r\n", true),
+        ] {
+            assert_eq!(super::even_line_ends(text), even, "{text:?}");
+        }
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn edited_text_is_read_whole() {
+        assert_eq!(
+            u64::try_from(super::EDIT_TEXT_BYTES).ok(),
+            Some(super::TEXT_PREVIEW_BYTES),
+            "the viewer reads all of a file the editor takes"
+        );
+    }
 
     #[test]
     fn new_documents_are_named_odt() {
