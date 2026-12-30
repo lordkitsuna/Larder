@@ -931,3 +931,10 @@ reads Larder's output identically.
 their spans and links, following LibreOffice's whitespace rules case by
 case, writes edited runs back so they read the same, and resolves named and
 automatic styles to the formatting shown (D-073).
+
+## 14.1c Blocks, new styles and new documents (2026-12-29)
+`larder-odf` reads a text document's body as paragraphs, lists, sections and
+tables (everything else kept whole), adds formatting as shared automatic
+styles (text, paragraph, bulleted and numbered lists), and makes new blank
+documents with the usual styles. LibreOffice reads a Larder-made document
+with every format intact (D-074). The text model of 14.1 is done.

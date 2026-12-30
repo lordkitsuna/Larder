@@ -108,7 +108,6 @@ impl Attribute {
     }
 }
 
-/// The part of a qualified name after its prefix.
 /// The value of the attribute `local` in `namespace` among `attributes`.
 pub(crate) fn find_attribute<'a>(
     attributes: &'a [Attribute],
@@ -119,6 +118,20 @@ pub(crate) fn find_attribute<'a>(
         .iter()
         .find(|attribute| attribute.is(namespace, local))
         .map(|attribute| attribute.value.as_str())
+}
+
+/// The prefix of a qualified name, `""` for none.
+pub(crate) fn prefix_part(name: &str) -> &str {
+    name.split_once(':').map_or("", |(prefix, _)| prefix)
+}
+
+/// `prefix:local`, or `local` for no prefix (the default namespace).
+pub(crate) fn qualified(prefix: &str, local: &str) -> String {
+    if prefix.is_empty() {
+        local.to_owned()
+    } else {
+        format!("{prefix}:{local}")
+    }
 }
 
 /// The part of a qualified name after its prefix.

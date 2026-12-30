@@ -1,15 +1,30 @@
 //! An OpenDocument text document (`.odt`) opened for editing.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::Attribute;
+use crate::Block;
+use crate::ContainerKind;
 use crate::Element;
 use crate::Limits;
+use crate::MANIFEST;
 use crate::Node;
 use crate::OdfError;
 use crate::Package;
+use crate::ParagraphProperties;
 use crate::StyleSheet;
 use crate::TextBudget;
+use crate::TextProperties;
 use crate::XmlDocument;
+use crate::is_paragraph;
 use crate::namespace;
+use crate::read_blocks;
 use crate::read_runs;
+use crate::style_writer;
+use crate::style_writer::ListKind;
+use crate::style_writer::Prefixes;
+use crate::write_blocks;
 
 /// Where the body and its automatic styles are.
 const CONTENT: &str = "content.xml";
@@ -25,6 +40,12 @@ const TEXT_MEDIA_TYPES: [&str; 5] = [
     "application/vnd.oasis.opendocument.text-web",
 ];
 
+/// The parts of [`TextDocument::new`].
+const BLANK_MANIFEST: &str = include_str!("blank/manifest.xml");
+const BLANK_CONTENT: &str = include_str!("blank/content.xml");
+const BLANK_STYLES: &str = include_str!("blank/styles.xml");
+const BLANK_META: &str = include_str!("blank/meta.xml");
+
 /// A text document: its package, its parsed `content.xml` and `styles.xml`,
 /// and their styles. Everything else in the package is kept as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,9 +54,28 @@ pub struct TextDocument {
     content: XmlDocument,
     styles: Option<XmlDocument>,
     style_sheet: StyleSheet,
+    /// The limits it was opened with, for reading its parts again.
+    limits: Limits,
 }
 
 impl TextDocument {
+    /// A new, empty document: one paragraph, A4 pages, and the common
+    /// styles the editor offers (headings 1 to 6, title, subtitle,
+    /// quotations, preformatted text).
+    ///
+    /// # Panics
+    ///
+    /// Never: the blank parts are fixed, and a test opens them.
+    pub fn new() -> Self {
+        let mut package = Package::new(TEXT_MEDIA_TYPES[0]);
+        package.set(MANIFEST, BLANK_MANIFEST.as_bytes().to_vec());
+        package.set(CONTENT, BLANK_CONTENT.as_bytes().to_vec());
+        package.set(STYLES, BLANK_STYLES.as_bytes().to_vec());
+        package.set("meta.xml", BLANK_META.as_bytes().to_vec());
+        let bytes = package.write().expect("the blank package writes");
+        Self::open(&bytes, &Limits::default()).expect("the blank document opens")
+    }
+
     /// Opens the `.odt` file `bytes`. Its paragraphs are read once here,
     /// so reading them again ([`read_runs`]) fits [`Limits::max_text`].
     pub fn open(bytes: &[u8], limits: &Limits) -> Result<Self, OdfError> {
@@ -61,6 +101,7 @@ impl TextDocument {
             package,
             content,
             styles,
+            limits: *limits,
         };
         if document.body().is_none() {
             return Err(OdfError::MissingPart("text body"));
@@ -73,9 +114,18 @@ impl TextDocument {
     }
 
     /// The document as an `.odt` file.
+    ///
+    /// Refused with [`OdfError::Unwritable`]: a `content.xml` that wouldn't
+    /// read back, such as one using a prefix nothing declares where it
+    /// stands (after blocks were moved out of the container declaring
+    /// it).
     pub fn to_bytes(&self) -> Result<Vec<u8>, OdfError> {
         let mut package = self.package.clone();
-        package.set(CONTENT, self.content.to_xml()?.into_bytes());
+        let content = self.content.to_xml()?;
+        XmlDocument::parse(&content, CONTENT, &self.limits).map_err(|error| {
+            OdfError::Unwritable(format!("content.xml wouldn't read back: {error}"))
+        })?;
+        package.set(CONTENT, content.into_bytes());
         if let Some(styles) = &self.styles {
             package.set(STYLES, styles.to_xml()?.into_bytes());
         }
@@ -106,6 +156,179 @@ impl TextDocument {
         &self.content
     }
 
+    /// The body as blocks. It was read once when the document opened, so
+    /// this fits the limits it opened with.
+    pub fn blocks(&self, limits: &Limits) -> Result<Vec<Block>, OdfError> {
+        let Some(body) = self.body() else {
+            return Ok(Vec::new());
+        };
+        read_blocks(body, &mut TextBudget::new(limits))
+    }
+
+    /// Replaces the body with `blocks`.
+    pub fn set_blocks(&mut self, blocks: &[Block]) {
+        if let Some(body) = self.body_mut() {
+            write_blocks(body, blocks);
+        }
+    }
+
+    /// The prefix `content.xml` binds to the namespace `uri`. If none is
+    /// bound on its root (or the body or automatic styles bind it again to
+    /// something else), `preferred` is declared on the root, numbered if
+    /// that is taken.
+    pub fn prefix(&mut self, uri: &str, preferred: &str) -> String {
+        let rebound = self.inner_prefixes();
+        let root = &mut self.content.root;
+        let bound = root.attributes.iter().find_map(|attribute| {
+            let prefix = attribute.declared_prefix()?;
+            let usable = !prefix.is_empty() && attribute.value == uri && !rebound.contains(prefix);
+            usable.then(|| prefix.to_owned())
+        });
+        if let Some(prefix) = bound {
+            return prefix;
+        }
+        let mut prefix = preferred.to_owned();
+        let mut number = 1;
+        while root.declared_namespace(&prefix).is_some() || rebound.contains(&prefix) {
+            number += 1;
+            prefix = format!("{preferred}{number}");
+        }
+        root.attributes.push(Attribute {
+            name: format!("xmlns:{prefix}"),
+            namespace: Some(Arc::from(namespace::XMLNS)),
+            value: uri.to_owned(),
+        });
+        prefix
+    }
+
+    /// The name of an automatic text style setting `properties`: one the
+    /// document has, or a new one.
+    pub fn text_style(&mut self, properties: &TextProperties) -> String {
+        self.automatic_style("T", |prefixes, name| {
+            style_writer::text_style(prefixes, name, properties)
+        })
+    }
+
+    /// The name of an automatic paragraph style setting `properties` over
+    /// `parent`, the paragraph's style now: one the document has, or a new
+    /// one. Where `parent` is itself automatic, the new style copies it
+    /// (with its common parent) and sets `properties` over it, since an
+    /// automatic style can't be a parent.
+    pub fn paragraph_style(
+        &mut self,
+        parent: Option<&str>,
+        properties: &ParagraphProperties,
+    ) -> String {
+        let automatic = parent.and_then(|name| {
+            self.content
+                .root
+                .child(namespace::OFFICE, "automatic-styles")?
+                .elements()
+                .find(|style| {
+                    style.is(namespace::STYLE, "style")
+                        && style.attribute(namespace::STYLE, "family") == Some("paragraph")
+                        && style.attribute(namespace::STYLE, "name") == Some(name)
+                })
+                .cloned()
+        });
+        match automatic {
+            Some(base) => self.automatic_style("P", |prefixes, name| {
+                style_writer::paragraph_style_over(prefixes, name, &base, properties)
+            }),
+            None => self.automatic_style("P", |prefixes, name| {
+                style_writer::paragraph_style(prefixes, name, parent, properties)
+            }),
+        }
+    }
+
+    /// The name of an automatic list style of `kind`: one the document
+    /// has, or a new one.
+    pub fn list_style(&mut self, kind: ListKind) -> String {
+        self.automatic_style("L", |prefixes, name| {
+            style_writer::list_style(prefixes, name, kind)
+        })
+    }
+
+    /// Finds the automatic style `build` describes, or adds it, named
+    /// `letter` and the first number no style has.
+    fn automatic_style(
+        &mut self,
+        letter: &str,
+        build: impl Fn(&Prefixes, &str) -> Element,
+    ) -> String {
+        let prefixes = Prefixes {
+            style: self.prefix(namespace::STYLE, "style"),
+            fo: self.prefix(namespace::FO, "fo"),
+            text: self.prefix(namespace::TEXT, "text"),
+        };
+        let office = self.prefix(namespace::OFFICE, "office");
+        let wanted = build(&prefixes, "");
+        let taken = self.style_names();
+        let container = automatic_styles_mut(&mut self.content.root, &office);
+        let existing = container
+            .elements()
+            .find(|style| style_writer::same_style(style, &wanted))
+            .and_then(|style| style.attribute(namespace::STYLE, "name"))
+            .map(str::to_owned);
+        if let Some(name) = existing {
+            return name;
+        }
+        let mut number = 1;
+        while taken.contains(&format!("{letter}{number}")) {
+            number += 1;
+        }
+        let name = format!("{letter}{number}");
+        let style = build(&prefixes, &name);
+        if style.is(namespace::STYLE, "style") {
+            self.style_sheet.add_automatic(&style);
+        }
+        container.children.push(Node::Element(style));
+        name
+    }
+
+    /// Every style name in `content.xml`'s automatic styles and
+    /// `styles.xml`'s common and automatic ones, whatever the family.
+    fn style_names(&self) -> HashSet<String> {
+        let mut containers = vec![
+            self.content
+                .root
+                .child(namespace::OFFICE, "automatic-styles"),
+        ];
+        if let Some(styles) = &self.styles {
+            containers.push(styles.root.child(namespace::OFFICE, "styles"));
+            containers.push(styles.root.child(namespace::OFFICE, "automatic-styles"));
+        }
+        let mut names = HashSet::new();
+        for container in containers.into_iter().flatten() {
+            for style in container.elements() {
+                if let Some(name) = style.attribute(namespace::STYLE, "name") {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        names
+    }
+
+    /// The prefixes declared again below the root, where new elements go.
+    fn inner_prefixes(&self) -> HashSet<String> {
+        let root = &self.content.root;
+        let body = root.child(namespace::OFFICE, "body");
+        let inner = [
+            root.child(namespace::OFFICE, "automatic-styles"),
+            body,
+            body.and_then(|body| body.child(namespace::OFFICE, "text")),
+        ];
+        let mut prefixes = HashSet::new();
+        for element in inner.into_iter().flatten() {
+            for attribute in &element.attributes {
+                if let Some(prefix) = attribute.declared_prefix() {
+                    prefixes.insert(prefix.to_owned());
+                }
+            }
+        }
+        prefixes
+    }
+
     /// Every paragraph and heading in the body, in reading order, through
     /// lists, tables and sections. Paragraphs inside notes, frames and
     /// annotations belong to those objects; tracked deletions and
@@ -127,30 +350,15 @@ impl TextDocument {
     }
 }
 
-/// Whether `element` is a paragraph or a heading.
-pub fn is_paragraph(element: &Element) -> bool {
-    element.is(namespace::TEXT, "p") || element.is(namespace::TEXT, "h")
+impl Default for TextDocument {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Whether the body's paragraphs go on inside `element`.
 fn holds_paragraphs(element: &Element) -> bool {
-    match element.namespace.as_deref() {
-        Some(namespace::TEXT) => matches!(
-            element.local_name(),
-            "list" | "list-item" | "list-header" | "section" | "numbered-paragraph"
-        ),
-        Some(namespace::TABLE) => matches!(
-            element.local_name(),
-            "table"
-                | "table-header-rows"
-                | "table-rows"
-                | "table-row-group"
-                | "table-row"
-                | "table-cell"
-                | "covered-table-cell"
-        ),
-        _ => false,
-    }
+    ContainerKind::from_element(element).is_some()
 }
 
 fn collect_paragraphs<'d>(element: &'d Element, found: &mut Vec<&'d Element>) {
@@ -184,4 +392,36 @@ fn child_mut<'e>(
         Node::Element(child) if child.is(namespace, local) => Some(child),
         _ => None,
     })
+}
+
+/// `office:automatic-styles` of `root`, added before the body if missing.
+fn automatic_styles_mut<'r>(root: &'r mut Element, office: &str) -> &'r mut Element {
+    let position = root.children.iter().position(|child| {
+        matches!(child, Node::Element(element) if element.is(namespace::OFFICE, "automatic-styles"))
+    });
+    let index = match position {
+        Some(index) => index,
+        None => {
+            let body = root
+                .children
+                .iter()
+                .position(|child| matches!(child, Node::Element(element) if element.is(namespace::OFFICE, "body")))
+                .unwrap_or(root.children.len());
+            root.children.insert(
+                body,
+                Node::Element(Element {
+                    name: format!("{office}:automatic-styles"),
+                    namespace: Some(Arc::from(namespace::OFFICE)),
+                    attributes: Vec::new(),
+                    children: Vec::new(),
+                }),
+            );
+            body
+        }
+    };
+    match root.children.get_mut(index) {
+        Some(Node::Element(element)) => element,
+        // The index was just found or made for an element.
+        _ => unreachable!("automatic styles at {index}"),
+    }
 }

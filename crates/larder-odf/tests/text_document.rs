@@ -1,11 +1,23 @@
 //! A text document from LibreOffice, read as the editor will see it.
 
+use std::sync::Arc;
+
+use larder_odf::Align;
+use larder_odf::Attribute;
+use larder_odf::Block;
+use larder_odf::Container;
+use larder_odf::ContainerKind;
 use larder_odf::Limits;
+use larder_odf::ListKind;
 use larder_odf::OdfError;
 use larder_odf::Package;
+use larder_odf::Paragraph;
+use larder_odf::ParagraphProperties;
 use larder_odf::Run;
 use larder_odf::TextBudget;
 use larder_odf::TextDocument;
+use larder_odf::TextProperties;
+use larder_odf::Wrapper;
 use larder_odf::namespace;
 use larder_odf::plain_text;
 use larder_odf::read_runs;
@@ -208,4 +220,224 @@ fn opening_refuses_what_isnt_a_text_document() {
         with_content(&content_with_body("<text:p>fine</text:p>")).is_ok(),
         "the same package with document content opens"
     );
+}
+
+#[test]
+fn formatting_becomes_shared_automatic_styles() {
+    let mut document = TextDocument::new();
+    let bold = TextProperties {
+        bold: Some(true),
+        ..TextProperties::default()
+    };
+    let first = document.text_style(&bold);
+    assert_eq!(
+        document.text_style(&bold),
+        first,
+        "the same formatting, the same style"
+    );
+    let italic = TextProperties {
+        italic: Some(true),
+        ..TextProperties::default()
+    };
+    assert_ne!(
+        document.text_style(&italic),
+        first,
+        "other formatting, another style"
+    );
+    let resolved = document
+        .style_sheet()
+        .text(&TextProperties::default(), &first);
+    assert_eq!(resolved.bold, Some(true), "the sheet knows the new style");
+    let centred = ParagraphProperties {
+        align: Some(Align::Center),
+        ..ParagraphProperties::default()
+    };
+    let paragraph = document.paragraph_style(Some("Heading_20_1"), &centred);
+    let shown = document.style_sheet().paragraph(Some(&paragraph));
+    let text = document.style_sheet().paragraph_text(Some(&paragraph));
+    assert_eq!(
+        (shown.align, text.bold, text.font_size.as_deref()),
+        (Some(Align::Center), Some(true), Some("20pt")),
+        "centred over Heading 1"
+    );
+    let bullets = document.list_style(ListKind::Bulleted);
+    assert_eq!(
+        document.list_style(ListKind::Bulleted),
+        bullets,
+        "list styles are shared too"
+    );
+    assert_ne!(
+        document.list_style(ListKind::Numbered),
+        bullets,
+        "numbers differ from bullets"
+    );
+}
+
+#[test]
+fn new_names_avoid_every_existing_style() {
+    let mut document = sample();
+    let name = document.text_style(&TextProperties {
+        color: Some("#123456".to_owned()),
+        ..TextProperties::default()
+    });
+    let sheet = document.style_sheet();
+    assert!(sheet.has("text", &name), "{name} is a text style now");
+    let original = sample();
+    assert!(
+        !original.style_sheet().has("text", &name)
+            && !original.style_sheet().has("paragraph", &name),
+        "{name} wasn't taken before"
+    );
+}
+
+#[test]
+fn missing_prefixes_and_containers_are_added() {
+    let mut document = with_content(concat!(
+        r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:other">"#,
+        "<o:body><o:text><t:p>x</t:p></o:text></o:body></o:document-content>",
+    ))
+    .expect("the document opens");
+    assert_eq!(
+        document.prefix(namespace::TEXT, "text"),
+        "t",
+        "the bound prefix is used"
+    );
+    assert_eq!(
+        document.prefix(namespace::STYLE, "style"),
+        "style2",
+        "a taken prefix isn't reused for another namespace"
+    );
+    let name = document.text_style(&TextProperties {
+        underline: Some(true),
+        ..TextProperties::default()
+    });
+    let bytes = document.to_bytes().expect("the document writes");
+    let reopened = TextDocument::open(&bytes, &Limits::default()).expect("it opens again");
+    let resolved = reopened
+        .style_sheet()
+        .text(&TextProperties::default(), &name);
+    assert_eq!(
+        resolved.underline,
+        Some(true),
+        "the style was written where it is read"
+    );
+}
+
+#[test]
+fn new_documents_take_blocks_and_round_trip() {
+    let mut document = TextDocument::new();
+    let limits = Limits::default();
+    let bold = document.text_style(&TextProperties {
+        bold: Some(true),
+        ..TextProperties::default()
+    });
+    let text = document.prefix(namespace::TEXT, "text");
+    let list_style = document.list_style(ListKind::Numbered);
+    let span = Arc::new(Wrapper {
+        name: format!("{text}:span"),
+        namespace: Some(Arc::from(namespace::TEXT)),
+        attributes: vec![Attribute {
+            name: format!("{text}:style-name"),
+            namespace: Some(Arc::from(namespace::TEXT)),
+            value: bold,
+        }],
+    });
+    let mut heading = Paragraph::new(&text, Some("Heading_20_1"));
+    heading.set_heading_level(Some(1), &text);
+    heading.set_runs(vec![Run::Text {
+        text: "Plan".to_owned(),
+        wrappers: Vec::new(),
+    }]);
+    let mut point = Paragraph::new(&text, None);
+    point.set_runs(vec![
+        Run::Text {
+            text: "First ".to_owned(),
+            wrappers: Vec::new(),
+        },
+        Run::Text {
+            text: "bold".to_owned(),
+            wrappers: vec![span],
+        },
+    ]);
+    let mut item = Container::new(ContainerKind::ListItem, &text);
+    item.children.push(Block::Paragraph(point));
+    let mut list = Container::new(ContainerKind::List, &text);
+    list.wrapper.attributes.push(Attribute {
+        name: format!("{text}:style-name"),
+        namespace: Some(Arc::from(namespace::TEXT)),
+        value: list_style,
+    });
+    list.children.push(Block::Container(item));
+    document.set_blocks(&[Block::Paragraph(heading), Block::Container(list)]);
+    let bytes = document.to_bytes().expect("the document writes");
+    let reopened = TextDocument::open(&bytes, &limits).expect("it opens");
+    assert_eq!(
+        all_text(&reopened),
+        ["Plan", "First bold"],
+        "both paragraphs"
+    );
+    assert_eq!(
+        reopened.blocks(&limits).expect("the blocks read"),
+        document.blocks(&limits).expect("the blocks read"),
+        "the same blocks after a round trip"
+    );
+}
+
+#[test]
+fn paragraph_styles_over_automatic_ones_keep_what_those_set() {
+    let mut document = TextDocument::new();
+    let centred = document.paragraph_style(
+        Some("Heading_20_1"),
+        &ParagraphProperties {
+            align: Some(Align::Center),
+            ..ParagraphProperties::default()
+        },
+    );
+    let indented = document.paragraph_style(
+        Some(&centred),
+        &ParagraphProperties {
+            margin_left: Some("1in".to_owned()),
+            ..ParagraphProperties::default()
+        },
+    );
+    let shown = document.style_sheet().paragraph(Some(&indented));
+    let text = document.style_sheet().paragraph_text(Some(&indented));
+    assert_eq!(
+        (shown.align, shown.margin_left.as_deref(), text.bold),
+        (Some(Align::Center), Some("1in"), Some(true)),
+        "centred, indented, still Heading 1"
+    );
+}
+
+#[test]
+fn unbound_prefixes_are_refused_on_save() {
+    let mut document = TextDocument::new();
+    document.set_blocks(&[Block::Paragraph(Paragraph::new("nowhere", None))]);
+    assert!(
+        matches!(document.to_bytes(), Err(OdfError::Unwritable(_))),
+        "a prefix nothing declares isn't written"
+    );
+}
+
+#[test]
+fn new_names_avoid_the_automatic_styles_of_styles_xml() {
+    let blank = TextDocument::new()
+        .to_bytes()
+        .expect("a blank document writes");
+    let mut package = Package::read(&blank, &Limits::default()).expect("it reads");
+    let styles = String::from_utf8(package.get("styles.xml").expect("styles.xml").to_vec())
+        .expect("styles.xml is UTF-8")
+        .replace(
+            "<office:automatic-styles>",
+            r#"<office:automatic-styles><style:style style:name="T1" style:family="text"/>"#,
+        );
+    package.set("styles.xml", styles.into_bytes());
+    let mut document = TextDocument::open(&package.write().expect("it writes"), &Limits::default())
+        .expect("it opens");
+    let name = document.text_style(&TextProperties {
+        bold: Some(true),
+        ..TextProperties::default()
+    });
+    assert_ne!(name, "T1", "T1 is taken in styles.xml");
 }

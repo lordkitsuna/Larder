@@ -1880,3 +1880,62 @@ The text model of Phase 14 sits over D-072's trees.
   without change. Checked by hand once: LibreOffice reads an edited
   paragraph with leading, double and trailing spaces, a tab and a break
   exactly as written.
+
+## D-074 OpenDocument: blocks, new styles and new documents (2026-12-29)
+The last part of the text model (14.1) before the editor.
+- **Blocks** (`read_blocks`, `write_blocks`, `TextDocument::blocks`):
+  the body as paragraphs, containers and everything else.
+  - Containers are lists, list items and headers, numbered paragraphs,
+    sections, and tables with their row groups, rows and cells. A
+    container is its element without children plus its blocks, so any
+    attribute (a list's style, a cell's span) is kept.
+  - Anything else (frames anchored to the page, indexes, tracked changes,
+    column definitions, whitespace) is kept whole and written back as
+    read.
+  - A paragraph writes back its XML exactly until its runs change.
+    Headings carry their level (1 to 10). A heading made a paragraph
+    loses what only headings may have (`text:restart-numbering`,
+    `text:start-value`, `text:is-list-header`, `text:number`).
+- **New formatting is new automatic styles**, never a change to an
+  existing one, since other paragraphs may share it.
+  - `text_style`, `paragraph_style` and `list_style` find an automatic
+    style in `content.xml` that says the same (the same attributes in
+    any order), or add one.
+  - New styles are named `T`, `P` or `L` plus the first number no style
+    of any family has, in `content.xml` or `styles.xml` (common and
+    automatic).
+  - A paragraph style over an automatic one copies it (its common
+    parent, text properties and list style included) and sets the new
+    properties over it: an automatic style can't be a parent.
+  - Bold, italic and size are written for Asian and complex scripts too.
+  - A font is written as `fo:font-family` (no font-face declaration
+    needed).
+  - Superscript and subscript are written as `58%`, as LibreOffice
+    writes them.
+  - List styles describe all ten levels, indented a quarter inch each:
+    bullets `•`, `◦` and `▪` in turn, or numbers `1.`, `a.` and `i.` in
+    turn.
+- **Prefixes**: new elements use the prefixes `content.xml`'s root binds.
+  Where none is bound, or the body or automatic styles bind the same
+  prefix to something else, one is declared on the root (`style`, then
+  `style2`, and so on). New elements and attributes always take such a
+  prefix, never the default namespace (an attribute without a prefix is
+  in no namespace); a paragraph in the default namespace writes extra
+  spaces as separate `<s/>` elements for the same reason. A document
+  that rebinds a prefix deeper inside the body is not one any program
+  writes; saving checks that `content.xml` reads back, and refuses
+  (`Unwritable`) rather than write one that doesn't.
+- **New documents** (`TextDocument::new`):
+  - one empty paragraph;
+  - A4 pages with 2 cm margins;
+  - the common styles the toolbar offers: Standard, Text body, Heading
+    and Headings 1 to 6, Title, Subtitle, Quotations, Preformatted Text,
+    Table Contents, Internet link;
+  - fonts: Liberation Serif, Sans and Mono;
+  - meta.xml names only the generator, "Larder".
+  The page size is a default the editor may later offer to change.
+- **Checked with LibreOffice**: a document made by Larder (heading;
+  bold, italic, underline, strikethrough, colour, highlight,
+  superscript, font and size; centred paragraph; numbered and bulleted
+  lists), converted to flat XML and text, keeps every style, and shows
+  `1.`, `2.` and `•`.

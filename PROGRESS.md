@@ -60,10 +60,11 @@ startup, and opens the chunk store in `data_dir`. What works:
   turned off by an administrator for someone locked out (D-063); security
   keys as the second step too (D-071).
 - Pages run only Larder's own scripts (a nonce-based CSP, D-070).
-- Phase 14 under way: OpenDocument packages and lossless XML trees in
-  `larder-odf` (D-072).
+- Phase 14 under way: `larder-odf`'s text model is done: packages and
+  lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
+  styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-073.
+Decisions: docs/DECISIONS.md D-001 to D-074.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -77,6 +78,6 @@ its filter's focus as uploads land (no decision). The owner then planned
 Phases 14 to 17 (2026-12-29): a Rust-built document editor saving
 OpenDocument files, with Office previews and import (14); full-text
 search (15); spreadsheets (16); real-time editing together (17). Their
-decisions are in each PLAN.md section. Under way: 14.1, with packages and
-XML (D-072) and paragraph runs and styles (D-073) done; next, lists and
-tables as blocks, and new formatting as automatic styles.
+decisions are in each PLAN.md section. The text model (14.1) is done:
+packages and XML (D-072), paragraph runs and styles (D-073), blocks, new
+styles and new documents (D-074). Next: 14.2, the editor.

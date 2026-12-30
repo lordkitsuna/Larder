@@ -24,6 +24,8 @@ use crate::Node;
 use crate::OdfError;
 use crate::element::find_attribute;
 use crate::element::local_part;
+use crate::element::prefix_part;
+use crate::element::qualified;
 use crate::is_xml_char;
 use crate::namespace;
 
@@ -138,13 +140,8 @@ pub fn read_runs(paragraph: &Element, budget: &mut TextBudget) -> Result<Vec<Run
 /// [`read_runs`] gives back [`normalize`]`(runs)`. The whitespace elements
 /// take the paragraph's own prefix, which names the text namespace.
 pub fn write_runs(paragraph: &mut Element, runs: &[Run]) {
-    let prefix = paragraph
-        .name
-        .split_once(':')
-        .map(|(prefix, _)| format!("{prefix}:"))
-        .unwrap_or_default();
     let mut writer = Writer {
-        prefix,
+        prefix: prefix_part(&paragraph.name).to_owned(),
         namespace: paragraph.namespace.clone(),
         space_before: true,
     };
@@ -357,7 +354,7 @@ impl Reader<'_> {
 }
 
 struct Writer {
-    /// The text namespace's prefix with its colon, or nothing.
+    /// The paragraph's prefix, `""` for the default namespace.
     prefix: String,
     namespace: Option<Arc<str>>,
     space_before: bool,
@@ -438,8 +435,16 @@ impl Writer {
             left -= 1;
         }
         if left > 0 {
-            let attribute = (left > 1).then(|| left.to_string());
-            nodes.push(self.element("s", attribute));
+            if self.prefix.is_empty() {
+                // `text:c` would need a prefix; in the default namespace
+                // each space is its own element.
+                for _ in 0..left {
+                    nodes.push(self.element("s", None));
+                }
+            } else {
+                let attribute = (left > 1).then(|| left.to_string());
+                nodes.push(self.element("s", attribute));
+            }
             self.space_before = false;
         }
         *count = 0;
@@ -449,14 +454,14 @@ impl Writer {
     fn element(&self, local: &str, count: Option<String>) -> Node {
         let attributes = count
             .map(|count| Attribute {
-                name: format!("{}c", self.prefix),
+                name: qualified(&self.prefix, "c"),
                 namespace: self.namespace.clone(),
                 value: count,
             })
             .into_iter()
             .collect();
         Node::Element(Element {
-            name: format!("{}{local}", self.prefix),
+            name: qualified(&self.prefix, local),
             namespace: self.namespace.clone(),
             attributes,
             children: Vec::new(),

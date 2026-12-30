@@ -211,19 +211,7 @@ impl StyleSheet {
             let Some(family) = element.attribute(namespace::STYLE, "family") else {
                 continue;
             };
-            let style = Style {
-                parent: element
-                    .attribute(namespace::STYLE, "parent-style-name")
-                    .map(str::to_owned),
-                text: element
-                    .child(namespace::STYLE, "text-properties")
-                    .map(|properties| self.read_text(properties))
-                    .unwrap_or_default(),
-                paragraph: element
-                    .child(namespace::STYLE, "paragraph-properties")
-                    .map(read_paragraph)
-                    .unwrap_or_default(),
-            };
+            let style = self.read_style(element);
             if default {
                 self.defaults.insert(family.to_owned(), style);
             } else if let Some(name) = element.attribute(namespace::STYLE, "name") {
@@ -234,6 +222,37 @@ impl StyleSheet {
             }
         }
         families
+    }
+
+    /// Adds `element`, a `style:style` just written into `content.xml`'s
+    /// automatic styles.
+    pub(crate) fn add_automatic(&mut self, element: &Element) {
+        if let (Some(family), Some(name)) = (
+            element.attribute(namespace::STYLE, "family"),
+            element.attribute(namespace::STYLE, "name"),
+        ) {
+            let style = self.read_style(element);
+            self.automatic
+                .entry(family.to_owned())
+                .or_default()
+                .insert(name.to_owned(), style);
+        }
+    }
+
+    fn read_style(&self, element: &Element) -> Style {
+        Style {
+            parent: element
+                .attribute(namespace::STYLE, "parent-style-name")
+                .map(str::to_owned),
+            text: element
+                .child(namespace::STYLE, "text-properties")
+                .map(|properties| self.read_text(properties))
+                .unwrap_or_default(),
+            paragraph: element
+                .child(namespace::STYLE, "paragraph-properties")
+                .map(read_paragraph)
+                .unwrap_or_default(),
+        }
     }
 
     fn read_text(&self, properties: &Element) -> TextProperties {
