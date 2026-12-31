@@ -1141,3 +1141,10 @@ values, formulas, styles and layout, and opens it (D-106).
 `.ods` files of encrypted libraries open in the spreadsheet editor (or
 as tables to read), decrypted, saved sealed and converted to Excel and
 CSV in the browser (D-107). Phase 16 is done.
+
+## 17.1a Spreadsheet operations for editing together (2027-01-01)
+The owner chose WebSockets and no live editing in encrypted libraries for
+now. Spreadsheet changes become operations with formats by value, their
+undo, and their places moved through others'. The server's copy is the
+authority and browsers run their own changes again on top; a randomised
+test ends with every copy identical to the server's (D-108).

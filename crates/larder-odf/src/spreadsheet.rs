@@ -376,6 +376,44 @@ impl Spreadsheet {
         })
     }
 
+    /// The format the cell style `style` gives, all of its parents and
+    /// the defaults applied; the defaults alone for `None`.
+    pub(crate) fn style_format(&self, style: Option<&str>) -> CellFormat {
+        self.style_sheet.cell_format(style)
+    }
+
+    /// The format a new automatic cell style starts from: its parent's
+    /// (`Default`, if the file has one), or the defaults.
+    pub(crate) fn base_cell_format(&self) -> CellFormat {
+        let parent = self
+            .style_sheet
+            .has("table-cell", "Default")
+            .then_some("Default");
+        self.style_sheet.cell_format(parent)
+    }
+
+    /// The cell style setting exactly `format` (its `Some` parts) over
+    /// [`Spreadsheet::base_cell_format`]: an automatic one, made if no
+    /// such style is there yet, or `Default` for a format that sets
+    /// nothing. Named, so a row's or column's style doesn't show through.
+    ///
+    /// # Errors
+    /// A format a file can't hold; a spreadsheet without sheets.
+    pub(crate) fn exact_cell_style(&mut self, format: &CellFormat) -> Result<String, SheetError> {
+        if *format == CellFormat::default() && self.style_sheet.has("table-cell", "Default") {
+            return Ok("Default".to_owned());
+        }
+        if !valid_format(format) {
+            return Err(SheetError::BadFormat);
+        }
+        let (_, mut restyler) = Restyler::new(self, 0, "table-cell", "ce")?;
+        let parent = restyler.parent(None);
+        let name = restyler.add(None, &|prefixes, name, base| {
+            style_writer::cell_style(prefixes, name, base, parent.as_deref(), format)
+        });
+        Ok(name)
+    }
+
     /// The number formats, by name.
     pub fn data_styles(&self) -> &DataStyles {
         &self.data_styles

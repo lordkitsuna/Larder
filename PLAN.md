@@ -642,7 +642,7 @@ libraries, edited, read and converted in the browser. Phase 16 is done.
 - Tests: the model and formulas (unit), and e2e for editing, formulas, a
   save that reopens identically, and an encrypted sheet.
 
-## Phase 17: Real-time editing together (queued)
+## Phase 17: Real-time editing together (under way)
 Asked for by the owner (2026-12-29). Several people edit the same
 document or spreadsheet at once and see each other's changes and cursors
 as they type.
@@ -660,6 +660,28 @@ Facts and choices to settle when it starts:
 - **Encrypted libraries.** Changes would have to be encrypted in the
   browser and relayed by the server unread. This may come later, or not
   at all; to be decided.
+
+Settled (2027-01-01): WebSockets (the owner's yes; axum's `ws` feature,
+already compiled in through leptos_axum, so no new crate); encrypted
+libraries not now (they keep single-editor saves; a gap to revisit). The
+merge scheme is server-authoritative: a change is a list of operations
+carrying formats by value, made at a server revision; the server maps
+its places through the changes since, runs it on its own copy and sends
+it to everyone in order; each browser keeps the confirmed copy and runs
+its unconfirmed changes again on top. Every copy runs the same Rust, so
+all end identical (D-108).
+
+Steps:
+- 17.1a (D-108, done): spreadsheet operations: what each does, its
+  inverse for undo, and how its places move through others; serialised;
+  a randomised convergence test.
+- 17.1b: text document operations, the same.
+- 17.1c: live sessions on the server over a WebSocket: access, order,
+  catching up, saving as versions, limits.
+- 17.2a: the spreadsheet editor live: others' changes, cursors, who is
+  editing, undo of one's own changes.
+- 17.2b: the document editor live.
+- 17.3: limits, and e2e with two browsers.
 
 ### 17.1 Sessions and changes
 - A live editing session per open file.

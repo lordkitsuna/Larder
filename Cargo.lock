@@ -1868,8 +1868,10 @@ dependencies = [
 name = "larder-odf"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "flate2",
  "quick-xml",
+ "serde",
  "thiserror 2.0.21",
  "zip",
 ]

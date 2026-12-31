@@ -17,6 +17,8 @@ use crate::Node;
 use crate::element;
 use crate::is_xml_char;
 use crate::namespace;
+use serde::Deserialize;
+use serde::Serialize;
 
 mod layout;
 
@@ -61,7 +63,7 @@ pub struct Sheet {
 }
 
 /// What a cell holds, by OpenDocument's value types.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CellValue {
     /// Nothing.
     Empty,
@@ -91,7 +93,7 @@ pub enum CellValue {
 }
 
 /// How many rows and columns a cell spans, both at least 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     /// Rows, down from the cell.
     pub rows: u32,
@@ -140,7 +142,7 @@ impl Cell {
 }
 
 /// A rectangle of cells, from 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellRange {
     /// Its first row.
     pub row: u32,
@@ -240,7 +242,7 @@ pub struct Band {
 }
 
 /// Which bands a change is to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Bands {
     /// Rows.
     Rows,
@@ -1492,6 +1494,43 @@ impl Sheet {
         places: std::ops::Range<u32>,
         change: &mut dyn FnMut(Option<&str>) -> String,
     ) -> Result<(), SheetError> {
+        self.each_band(bands, places, &mut |band, prefixes| {
+            let style = band
+                .attribute(namespace::TABLE, "style-name")
+                .map(str::to_owned);
+            let style = change(style.as_deref());
+            set_table_attribute(band, "style-name", &style, prefixes);
+        })
+    }
+
+    /// Gives the rows or columns `places` `style` as the style of their
+    /// cells without one of their own; none for `None`.
+    ///
+    /// # Errors
+    /// No places, or past the sheet.
+    pub(crate) fn set_band_cell_style(
+        &mut self,
+        bands: Bands,
+        places: std::ops::Range<u32>,
+        style: Option<&str>,
+    ) -> Result<(), SheetError> {
+        self.each_band(bands, places, &mut |band, prefixes| match style {
+            Some(style) => set_table_attribute(band, "default-cell-style-name", style, prefixes),
+            None => band.attributes.retain(|attribute| {
+                attribute.namespace.as_deref() != Some(namespace::TABLE)
+                    || element::local_part(&attribute.name) != "default-cell-style-name"
+            }),
+        })
+    }
+
+    /// Calls `visit` with each run of the rows or columns `places`, cut
+    /// to them, made first if the sheet ends before.
+    fn each_band(
+        &mut self,
+        bands: Bands,
+        places: std::ops::Range<u32>,
+        visit: &mut dyn FnMut(&mut Element, &SheetPrefixes),
+    ) -> Result<(), SheetError> {
         let (axis, most) = match bands {
             Bands::Rows => (&ROWS, MAX_ROWS),
             Bands::Columns => (&COLUMNS, MAX_COLUMNS),
@@ -1511,11 +1550,7 @@ impl Sheet {
         cut(children, axis, places.end, &prefixes);
         let mut start = 0;
         each_in(children, axis, &places, &mut start, &mut |_, band| {
-            let style = band
-                .attribute(namespace::TABLE, "style-name")
-                .map(str::to_owned);
-            let style = change(style.as_deref());
-            set_table_attribute(band, "style-name", &style, &prefixes);
+            visit(band, &prefixes);
         });
         Ok(())
     }

@@ -15,6 +15,8 @@ use crate::Node;
 use crate::XmlDocument;
 use crate::element;
 use crate::namespace;
+use serde::Deserialize;
+use serde::Serialize;
 
 /// `settings.xml` for a file that has none.
 pub(crate) const BLANK_SETTINGS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
@@ -26,7 +28,7 @@ xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\" office:version
 const FROZEN: &str = "2";
 
 /// How many rows, from the top, and columns, from the left, stay in view.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frozen {
     /// Rows from the top.
     pub rows: u32,

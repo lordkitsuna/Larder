@@ -3943,3 +3943,102 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   LibreOffice budget, edits a cell, sees the total follow, saves, closes,
   reopens with the edit, and downloads the sheet as CSV and the
   spreadsheet as Excel, both converted in the browser.
+
+## D-108 Editing together: spreadsheet operations (2027-01-01)
+- Context: Phase 17, step 17.1a. The owner chose WebSockets for the live
+  connection. Axum's `ws` feature is already compiled in through
+  leptos_axum and server_fn, so no crate is added, and `standards.toml`
+  lists only direct dependencies (`axum` is approved). The owner also
+  chose no live editing in encrypted libraries for now. Several people
+  editing one spreadsheet need a merge scheme that every copy agrees on.
+- Decision: **the server's copy is the authority.**
+  - A change is a list of operations (`SheetOp`, at most 64), made on a
+    revision. The operations are the editor's own: typing, pastes,
+    fill, clear, sort, formats, number formats, merges, rows and
+    columns, sheets.
+  - The server (`SheetAuthority`) does three things with a change:
+    - It moves the change's places through the changes since its
+      revision (`SheetOp::after`). Rows, columns and sheets that were
+      inserted, deleted or moved are followed.
+    - It makes the change on its copy, all of it or none, with its own
+      time for `NOW()`.
+    - It sends the change as made (`Confirmed`) to every copy, in
+      order.
+    It keeps the last 1024 changes. A change made on an older revision
+    is refused (`Refusal::Behind`), and that browser loads the
+    spreadsheet again.
+  - A browser (`SheetReplica`) keeps the confirmed copy and its own
+    unconfirmed changes:
+    - It sends one change at a time. Edits made meanwhile wait, and go
+      as one change when the last is confirmed. So the server moves a
+      change only through others' changes, never through the sender's
+      own.
+    - Others' changes are made on the confirmed copy. The unconfirmed
+      changes, and the undo and redo steps, are moved through them, and
+      the view is the confirmed copy with the unconfirmed changes made
+      again.
+    - A refused change is dropped.
+  - **Convergence doesn't depend on the transform.** Every copy runs the
+    same Rust on the same operations in the same order. Moving places
+    only keeps intent, such as typing following its row when rows are
+    inserted above.
+  - **Formats travel by value.** Automatic style names (`ce12`) depend
+    on the order styles were made in, which differs between a browser's
+    view and the confirmed copy. So a pasted clip (`SharedClip`) carries
+    each cell's format as what it sets over a new style's base, and
+    number formats as values, their conditions resolved. A cell is
+    always given a named style (`Default` when it sets nothing), so a
+    row's or column's style doesn't show through.
+  - **Undo covers your own changes only.** Making an operation returns
+    the operations undoing it:
+    - a paste of what its range held, values or formats as it changed
+      them;
+    - deletes for inserts;
+    - for deleted rows or columns: inserting them again, their sizes
+      and default cell formats by value (`BandStyles`), their cells,
+      the formulas elsewhere they turned into `#REF!`, and the merges
+      through them;
+    - the old name, place or merge for sheets and merges.
+    A deleted sheet can't be undone, nor can a change past 20,000
+    cells. Undo steps move through others' changes like unconfirmed
+    ones.
+  - **Every operation is checked before anything is done with it**
+    (`SheetOp::check`): places on the sheet, ranges not empty, sizes
+    under the limits (20,000 cells, cell text, 8 conditions a number
+    format, 4096 band runs, 256 number formats). This happens on the
+    server before moving or making a change, and in the browser before
+    an edit. Moving consumes the operations and never clones a clip,
+    and its arithmetic is checked: places pushed past the sheet's edge
+    drop the operation. A change that splits past 64 operations is
+    refused. A browser keeps at most 1024 operations waiting.
+  - In a browser, edits made after the change it sent are moved
+    through another person's change as that change is after the sent
+    one, so they keep their places.
+  - Operations are serialised with serde. The live protocol will send
+    them as CBOR with `ciborium`, which is already approved; there is
+    no direct serde_json. larder-odf now depends on `serde`, a
+    workspace crate the WASM build already has.
+- Gaps:
+  - A change of several operations is moved through another one
+    operation at a time: an approximation that can lose intent, never
+    agreement.
+  - A formula typed while rows are inserted elsewhere keeps the
+    references it was typed with.
+  - A sort moves cells that a concurrent edit then writes at their old
+    places.
+  - Deleted rows come back unhidden. An undone delete gives back the
+    sizes the rows or columns had of their own, but doesn't take away a
+    size they didn't have.
+  - Undoing a format change gives every cell of the range a named
+    style, so a cell that had its row's or column's style keeps the
+    same look but no longer follows that style.
+- Consequences: tests cover:
+  - each operation and its undo on the LibreOffice budget;
+  - a change made whole or not at all;
+  - places through rows, columns and sheets;
+  - a CBOR round trip;
+  - a paste between copies whose styles were made in another order;
+  - the server moving a late change and refusing lost ones;
+  - a randomised run, 12 seeds of three browsers and 300 steps, with
+    changes, undo, redo and messages crossing in any order. At the end
+    every copy's file is byte-for-byte the server's.

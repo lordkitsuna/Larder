@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-107.
+Decisions: docs/DECISIONS.md D-001 to D-108.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -107,5 +107,8 @@ one in a folder (16.3e, D-104); spreadsheets download as Excel
 workbooks and sheets as CSV (16.3f, D-105); "Open in editor" on an
 Excel workbook makes an `.ods` copy (16.3g, D-106); spreadsheets of
 encrypted libraries are edited, read and converted in the browser
-(16.3h, D-107). Phase 16 is done. Next, Phase 17 (real-time editing
-together), which starts with the owner's answer on WebSockets.
+(16.3h, D-107). Phase 16 is done. Phase 17, real-time editing
+together, has begun (the owner chose WebSockets, and no live editing in
+encrypted libraries for now): spreadsheet operations, their undo and the
+server-authoritative merge are done (17.1a, D-108). Next, text document
+operations (17.1b).

@@ -28,6 +28,8 @@ use crate::sheet::CellWrite;
 use crate::sheet::Cut;
 use crate::sheet_grid;
 use crate::spreadsheet::Retype;
+use serde::Deserialize;
+use serde::Serialize;
 
 /// The most cells one copy, paste, fill or clear changes.
 pub const MAX_RANGE_EDIT_CELLS: u64 = 20_000;
@@ -60,7 +62,7 @@ pub struct RangeChange {
 }
 
 /// Which way a sort goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortOrder {
     /// Smallest first: numbers, then text from A, then errors.
     Ascending,
@@ -69,7 +71,7 @@ pub enum SortOrder {
 }
 
 /// Which way a fill goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fill {
     /// The range's first row into the rows under it.
     Down,
@@ -750,6 +752,19 @@ impl Spreadsheet {
             cells,
         };
         self.paste(sheet, range.row, range.column, &sorted, now)
+    }
+
+    /// Writes `writes` into the sheet `sheet`, values as given, and works
+    /// the formulas out again, as [`Spreadsheet::paste`] does: for the
+    /// operations of documents edited together (D-108).
+    pub(crate) fn write_cells(
+        &mut self,
+        sheet: usize,
+        writes: Vec<CellWrite>,
+        range: CellRange,
+        now: f64,
+    ) -> Result<RangeChange, SheetError> {
+        self.write_range(sheet, writes, Retype::Kept, range, now)
     }
 
     /// Writes `writes` into the sheet `sheet` in one pass and works the

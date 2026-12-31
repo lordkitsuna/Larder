@@ -21,6 +21,8 @@ use crate::is_xml_char;
 use crate::namespace;
 use crate::numbers;
 use crate::numbers::CivilDate;
+use serde::Deserialize;
+use serde::Serialize;
 
 /// The most parts a data style has that are read; the rest are left out.
 pub const MAX_FORMAT_PARTS: usize = 64;
@@ -41,7 +43,7 @@ const MAX_SHOWN: usize = 1024;
 const NULL_DATE: (i64, i64, i64) = (1899, 12, 30);
 
 /// What a data style formats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FormatKind {
     /// `number:number-style`.
     Number,
@@ -84,7 +86,7 @@ impl FormatKind {
 }
 
 /// A number format.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NumberFormat {
     /// What it formats.
     pub kind: FormatKind,
@@ -104,7 +106,7 @@ pub struct NumberFormat {
 }
 
 /// One part of a number format.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FormatPart {
     /// Text shown as it is.
     Text(String),
@@ -187,7 +189,7 @@ pub enum FormatPart {
 }
 
 /// A number in fixed notation.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct NumberPart {
     /// Decimals shown at most; `None` shows the number as General does.
     pub decimals: Option<u8>,
@@ -202,7 +204,7 @@ pub struct NumberPart {
 }
 
 /// A fraction's denominator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Denominator {
     /// Always this one: `/4`.
     Fixed(u32),
@@ -213,7 +215,7 @@ pub enum Denominator {
 }
 
 /// A condition of a number format.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FormatMap {
     /// When it applies.
     pub condition: Condition,
@@ -222,7 +224,7 @@ pub struct FormatMap {
 }
 
 /// `value() >= 0` and the like.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Condition {
     /// The comparison.
     pub compare: Compare,
@@ -231,7 +233,7 @@ pub struct Condition {
 }
 
 /// A comparison.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Compare {
     /// `<`
     Less,

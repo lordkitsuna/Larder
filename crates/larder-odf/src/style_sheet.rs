@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use crate::Element;
 use crate::XmlDocument;
 use crate::namespace;
+use serde::Deserialize;
+use serde::Serialize;
 
 /// How many parents a style chain may have before it is cut off (and how
 /// a loop of parents ends).
@@ -49,7 +51,7 @@ struct Style {
 
 /// The formatting of a spreadsheet cell (D-096). `None` means "as the
 /// parent style has it"; resolved, "as the program showing it likes".
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CellFormat {
     /// Its text's font, size, colour and decoration.
     pub text: TextProperties,
@@ -61,7 +63,7 @@ pub struct CellFormat {
 }
 
 /// What `style:table-cell-properties` sets, and the number format.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CellProperties {
     /// `#rrggbb` or `transparent`.
     pub background: Option<String>,
@@ -77,7 +79,7 @@ pub struct CellProperties {
 
 /// Lines round a cell, each as OpenDocument writes it: `none`, or a
 /// width, a style and a colour (`0.06pt solid #000000`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Borders {
     /// Above.
     pub top: Option<String>,
@@ -90,7 +92,7 @@ pub struct Borders {
 }
 
 /// Where a cell's contents sit, top to bottom.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VerticalAlign {
     /// At the top.
     Top,
@@ -111,7 +113,7 @@ pub struct RowHeight {
 }
 
 /// Character formatting. `None` means "as the parent style has it".
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TextProperties {
     /// Bold (`fo:font-weight` bold, or 600 and up).
     pub bold: Option<bool>,
@@ -135,7 +137,7 @@ pub struct TextProperties {
 }
 
 /// Superscript and subscript.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TextPosition {
     /// On the line.
     Normal,
@@ -161,7 +163,7 @@ pub struct ParagraphProperties {
 }
 
 /// Paragraph alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Align {
     /// The start of the line in the writing direction.
     Start,

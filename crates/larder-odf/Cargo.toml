@@ -13,8 +13,14 @@ publish.workspace = true
 # zip's deflate goes through flate2; its Rust backend builds for WASM too.
 flate2 = { workspace = true, features = ["rust_backend"] }
 quick-xml.workspace = true
+# Operations sent between the copies of a document edited together (D-108).
+serde.workspace = true
 thiserror.workspace = true
 zip = { workspace = true, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+# Operations round trip as the live protocol sends them (D-108).
+ciborium.workspace = true
 
 [lints]
 workspace = true
