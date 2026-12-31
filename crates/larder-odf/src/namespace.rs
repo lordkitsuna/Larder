@@ -37,3 +37,6 @@ pub const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 /// `calcext:` LibreOffice's extensions to spreadsheets: a cell's
 /// value type again, with `error` among them.
 pub const CALCEXT: &str = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";
+
+/// The settings namespace (`config:`), of `settings.xml`.
+pub const CONFIG: &str = "urn:oasis:names:tc:opendocument:xmlns:config:1.0";

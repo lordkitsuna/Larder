@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-095.
+Decisions: docs/DECISIONS.md D-001 to D-096.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -92,5 +92,6 @@ tables (D-089) and presentations as slides (D-090). Phase 15 is done:
 text files (D-091), office files (D-092) and PDFs (D-094) are
 searchable by their contents, and administrators see and run the index
 (D-093). Phase 16, spreadsheets, is under way: the sheet model's cells,
-merges and sheets are done (16.1a, D-095); next, its formatting
-(16.1b).
+merges and sheets are done (16.1a, D-095), and its formatting: cell
+styles, widths, heights, frozen panes (16.1b, D-096). Next, number
+formats (16.1c).

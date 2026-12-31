@@ -36,6 +36,78 @@ struct Style {
     /// A table style: whether the table fills the width between the
     /// margins (`table:align="margins"`, or `style:rel-width="100%"`).
     fills_width: Option<bool>,
+    /// A table cell style's own properties.
+    cell: CellProperties,
+    /// A column style's `style:column-width`.
+    column_width: Option<String>,
+    /// A row style's height.
+    row_height: RowHeight,
+    /// A cell style aligning by the value's type: no alignment of its
+    /// own, whatever its parents had.
+    aligned_by_value: bool,
+}
+
+/// The formatting of a spreadsheet cell (D-096). `None` means "as the
+/// parent style has it"; resolved, "as the program showing it likes".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct CellFormat {
+    /// Its text's font, size, colour and decoration.
+    pub text: TextProperties,
+    /// Horizontal alignment; `None` is by the value (numbers right, text
+    /// left).
+    pub align: Option<Align>,
+    /// Everything else a cell style sets.
+    pub cell: CellProperties,
+}
+
+/// What `style:table-cell-properties` sets, and the number format.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct CellProperties {
+    /// `#rrggbb` or `transparent`.
+    pub background: Option<String>,
+    /// The lines round the cell.
+    pub borders: Borders,
+    /// Vertical alignment.
+    pub vertical: Option<VerticalAlign>,
+    /// Whether text wraps onto more lines.
+    pub wrap: Option<bool>,
+    /// The number format, the name of a data style (16.1c reads them).
+    pub data_style: Option<String>,
+}
+
+/// Lines round a cell, each as OpenDocument writes it: `none`, or a
+/// width, a style and a colour (`0.06pt solid #000000`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Borders {
+    /// Above.
+    pub top: Option<String>,
+    /// On the right.
+    pub right: Option<String>,
+    /// Below.
+    pub bottom: Option<String>,
+    /// On the left.
+    pub left: Option<String>,
+}
+
+/// Where a cell's contents sit, top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VerticalAlign {
+    /// At the top.
+    Top,
+    /// In the middle.
+    Middle,
+    /// At the bottom.
+    Bottom,
+}
+
+/// A row's height: as written, and whether it fits its contents.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowHeight {
+    /// `style:row-height`, `0.178in`.
+    pub height: Option<String>,
+    /// `style:use-optimal-row-height`: the program showing it sizes the
+    /// row to its contents, the height being what it last found.
+    pub fits_contents: Option<bool>,
 }
 
 /// Character formatting. `None` means "as the parent style has it".
@@ -106,6 +178,48 @@ pub enum Align {
 }
 
 impl StyleSheet {
+    /// The formatting a cell styled `style` (its own, its row's or its
+    /// column's) has, the table cell default included.
+    pub fn cell_format(&self, style: Option<&str>) -> CellFormat {
+        let mut format = CellFormat::default();
+        let chain = self.chain("table-cell", style);
+        for style in self
+            .defaults
+            .get("table-cell")
+            .into_iter()
+            .chain(chain.into_iter().rev())
+        {
+            format.text.apply(&style.text);
+            if style.aligned_by_value {
+                format.align = None;
+            } else {
+                set(&mut format.align, style.paragraph.align.as_ref());
+            }
+            format.cell.apply(&style.cell);
+        }
+        format
+    }
+
+    /// The width of a column styled `style`.
+    pub fn column_width(&self, style: Option<&str>) -> Option<String> {
+        self.chain("table-column", style)
+            .into_iter()
+            .find_map(|style| style.column_width.clone())
+    }
+
+    /// The height of a row styled `style`.
+    pub fn row_height(&self, style: Option<&str>) -> RowHeight {
+        let mut height = RowHeight::default();
+        for style in self.chain("table-row", style).into_iter().rev() {
+            set(&mut height.height, style.row_height.height.as_ref());
+            set(
+                &mut height.fits_contents,
+                style.row_height.fits_contents.as_ref(),
+            );
+        }
+        height
+    }
+
     /// The styles of a document whose `styles.xml` is `styles` (if it has
     /// one) and whose `content.xml` is `content`. The automatic styles of
     /// `styles.xml` belong to headers, footers and page layouts, not the
@@ -289,6 +403,26 @@ impl StyleSheet {
                     (align.is_some() || width.is_some())
                         .then(|| align == Some("margins") || width == Some("100%"))
                 }),
+            cell: read_cell(element),
+            aligned_by_value: element
+                .child(namespace::STYLE, "table-cell-properties")
+                .and_then(|properties| properties.attribute(namespace::STYLE, "text-align-source"))
+                == Some("value-type"),
+            column_width: element
+                .child(namespace::STYLE, "table-column-properties")
+                .and_then(|properties| properties.attribute(namespace::STYLE, "column-width"))
+                .map(str::to_owned),
+            row_height: element
+                .child(namespace::STYLE, "table-row-properties")
+                .map(|properties| RowHeight {
+                    height: properties
+                        .attribute(namespace::STYLE, "row-height")
+                        .map(str::to_owned),
+                    fits_contents: properties
+                        .attribute(namespace::STYLE, "use-optimal-row-height")
+                        .map(|value| value == "true"),
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -343,6 +477,57 @@ impl ParagraphProperties {
         set(&mut self.text_indent, over.text_indent.as_ref());
         set(&mut self.page_break_before, over.page_break_before.as_ref());
     }
+}
+
+impl CellProperties {
+    /// Applies what `over` sets on top of `self`.
+    pub fn apply(&mut self, over: &CellProperties) {
+        set(&mut self.background, over.background.as_ref());
+        set(&mut self.borders.top, over.borders.top.as_ref());
+        set(&mut self.borders.right, over.borders.right.as_ref());
+        set(&mut self.borders.bottom, over.borders.bottom.as_ref());
+        set(&mut self.borders.left, over.borders.left.as_ref());
+        set(&mut self.vertical, over.vertical.as_ref());
+        set(&mut self.wrap, over.wrap.as_ref());
+        set(&mut self.data_style, over.data_style.as_ref());
+    }
+}
+
+/// The cell properties and number format of the style `element`.
+fn read_cell(element: &Element) -> CellProperties {
+    let mut cell = CellProperties {
+        data_style: element
+            .attribute(namespace::STYLE, "data-style-name")
+            .map(str::to_owned),
+        ..CellProperties::default()
+    };
+    let Some(properties) = element.child(namespace::STYLE, "table-cell-properties") else {
+        return cell;
+    };
+    let fo = |local| {
+        properties
+            .attribute(namespace::FO, local)
+            .map(str::to_owned)
+    };
+    cell.background = fo("background-color");
+    let all = fo("border");
+    cell.borders = Borders {
+        top: fo("border-top").or_else(|| all.clone()),
+        right: fo("border-right").or_else(|| all.clone()),
+        bottom: fo("border-bottom").or_else(|| all.clone()),
+        left: fo("border-left").or(all),
+    };
+    cell.vertical = match properties.attribute(namespace::STYLE, "vertical-align") {
+        Some("top") => Some(VerticalAlign::Top),
+        Some("middle") => Some(VerticalAlign::Middle),
+        Some("bottom") => Some(VerticalAlign::Bottom),
+        // `automatic` and the unknown: as the parent has it.
+        _ => None,
+    };
+    cell.wrap = properties
+        .attribute(namespace::FO, "wrap-option")
+        .map(|value| value == "wrap");
+    cell
 }
 
 fn read_paragraph(properties: &Element) -> ParagraphProperties {

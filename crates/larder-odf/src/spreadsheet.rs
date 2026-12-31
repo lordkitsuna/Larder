@@ -1,22 +1,50 @@
 //! An OpenDocument spreadsheet (`.ods`) opened for editing (D-095).
 
+use std::collections::HashMap;
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 
+use crate::CellFormat;
+use crate::CellRange;
 use crate::Element;
+use crate::Frozen;
 use crate::Limits;
 use crate::MANIFEST;
+use crate::MAX_COLUMNS;
+use crate::MAX_ROWS;
 use crate::Node;
 use crate::OdfError;
 use crate::Package;
+use crate::RowHeight;
+use crate::SheetError;
+use crate::StyleSheet;
+use crate::TextProperties;
 use crate::XmlDocument;
+use crate::automatic_styles;
 use crate::element;
+use crate::is_xml_char;
 use crate::namespace;
+use crate::settings;
+use crate::sheet::Bands;
 use crate::sheet::Sheet;
 use crate::sheet::SheetPrefixes;
+use crate::style_writer;
+use crate::style_writer::Prefixes;
 
 /// Where the sheets are.
 const CONTENT: &str = "content.xml";
+/// Where the common styles are.
+const STYLES: &str = "styles.xml";
+/// Where the view settings are.
+const SETTINGS: &str = "settings.xml";
+
+/// The longest sheet name, in characters.
+pub const MAX_SHEET_NAME: usize = 255;
+
+/// The characters a sheet name can't have, as LibreOffice refuses them
+/// (formulas name sheets).
+const SHEET_NAME_FORBIDDEN: [char; 7] = ['[', ']', '*', '?', ':', '/', '\\'];
 
 /// The most sheets a spreadsheet may have, as LibreOffice allows.
 pub const MAX_SPREADSHEET_SHEETS: usize = 10_000;
@@ -43,6 +71,16 @@ pub struct Spreadsheet {
     content: XmlDocument,
     body: Vec<BodyNode>,
     prefixes: Arc<SheetPrefixes>,
+    /// `styles.xml`, read for the common styles; written back as it was.
+    styles: Option<XmlDocument>,
+    style_sheet: StyleSheet,
+    /// `settings.xml`, if there is one that reads.
+    settings: Option<XmlDocument>,
+    /// Whether `settings` changed, so it is written back.
+    settings_changed: bool,
+    /// The prefixes declared again inside the body or the automatic
+    /// styles: not for what is written there.
+    rebound: HashSet<String>,
     limits: Limits,
 }
 
@@ -98,11 +136,24 @@ impl Spreadsheet {
         if spreadsheet_element(&content.root).is_none() {
             return Err(OdfError::MissingPart("spreadsheet body"));
         }
-        let rebound = content
+        let mut rebound = content
             .root
             .child(namespace::OFFICE, "body")
             .map(rebound_prefixes)
             .unwrap_or_default();
+        if let Some(automatic) = content.root.child(namespace::OFFICE, "automatic-styles") {
+            rebound.extend(
+                automatic
+                    .attributes
+                    .iter()
+                    .filter_map(|attribute| attribute.declared_prefix().map(str::to_owned)),
+            );
+        }
+        let styles = package.xml(STYLES, limits)?;
+        let style_sheet = StyleSheet::new(styles.as_ref(), &content);
+        // Settings that don't read are left as they are, and replaced
+        // only if the panes are changed.
+        let settings = package.xml(SETTINGS, limits).ok().flatten();
         let prefixes = Arc::new(SheetPrefixes {
             office: element::bind_prefix(&mut content.root, &rebound, namespace::OFFICE, "office"),
             table: element::bind_prefix(&mut content.root, &rebound, namespace::TABLE, "table"),
@@ -125,6 +176,11 @@ impl Spreadsheet {
             content,
             body,
             prefixes,
+            styles,
+            style_sheet,
+            settings,
+            settings_changed: false,
+            rebound,
             limits: *limits,
         };
         match spreadsheet.sheets().count() {
@@ -157,6 +213,12 @@ impl Spreadsheet {
         })?;
         let mut package = self.package.clone();
         package.set(CONTENT, xml.into_bytes());
+        if self.settings_changed
+            && let Some(settings) = &self.settings
+        {
+            // Listed in the manifest when it was added (`set_frozen`).
+            package.set(SETTINGS, settings.to_xml()?.into_bytes());
+        }
         package.write()
     }
 
@@ -180,26 +242,242 @@ impl Spreadsheet {
     }
 
     /// Adds an empty sheet called `name` at `index` (at the end if past
-    /// it), and returns where it is. `None`, and nothing added, at
+    /// it), and returns where it is.
+    ///
+    /// # Errors
+    /// A name another sheet has or that can't be one
+    /// ([`SheetError::BadName`]); [`SheetError::TooLarge`] at
     /// [`MAX_SPREADSHEET_SHEETS`].
-    #[must_use]
-    pub fn add_sheet(&mut self, index: usize, name: &str) -> Option<usize> {
+    pub fn add_sheet(&mut self, index: usize, name: &str) -> Result<usize, SheetError> {
+        self.check_name(name, None)?;
         let count = self.sheets().count();
         if count >= MAX_SPREADSHEET_SHEETS {
-            return None;
+            return Err(SheetError::TooLarge);
         }
         let index = index.min(count);
         let sheet = BodyNode::Sheet(Sheet::blank(name, Arc::clone(&self.prefixes)));
         // Before the sheet now at `index`, else after the last: a
         // spreadsheet always has one.
-        let at = self.body_index(index).or_else(|| {
-            count
-                .checked_sub(1)
-                .and_then(|last| self.body_index(last))
-                .map(|last| last + 1)
-        })?;
+        let at = self
+            .body_index(index)
+            .or_else(|| {
+                count
+                    .checked_sub(1)
+                    .and_then(|last| self.body_index(last))
+                    .map(|last| last + 1)
+            })
+            .ok_or(SheetError::NoSuchSheet)?;
         self.body.insert(at, sheet);
-        Some(index)
+        Ok(index)
+    }
+
+    /// Renames the sheet at `index`, its view settings too.
+    ///
+    /// # Errors
+    /// No such sheet; a name another sheet has or that can't be one.
+    pub fn rename_sheet(&mut self, index: usize, name: &str) -> Result<(), SheetError> {
+        self.check_name(name, Some(index))?;
+        let sheet = self.sheet_mut(index).ok_or(SheetError::NoSuchSheet)?;
+        let old = sheet.name().to_owned();
+        sheet.set_name(name);
+        if let Some(settings) = &mut self.settings {
+            settings::rename_sheet(settings, &old, name);
+            self.settings_changed = true;
+        }
+        Ok(())
+    }
+
+    /// Whether `name` can be the name of a sheet, the one at `except`
+    /// aside: not empty, at most [`MAX_SHEET_NAME`] characters, none
+    /// that LibreOffice or XML refuses, no other sheet's (as
+    /// LibreOffice compares them, ignoring case).
+    fn check_name(&self, name: &str, except: Option<usize>) -> Result<(), SheetError> {
+        let bad = name.is_empty()
+            || name.chars().count() > MAX_SHEET_NAME
+            || name.starts_with('\'')
+            || name.ends_with('\'')
+            || name
+                .chars()
+                .any(|c| SHEET_NAME_FORBIDDEN.contains(&c) || c.is_control() || !is_xml_char(c));
+        let taken = self.sheets().enumerate().any(|(at, sheet)| {
+            Some(at) != except && sheet.name().to_lowercase() == name.to_lowercase()
+        });
+        if bad || taken {
+            return Err(SheetError::BadName);
+        }
+        Ok(())
+    }
+
+    /// The formatting of the cell at `row` and `column` of the sheet
+    /// `sheet`, by its style, its row's or its column's.
+    pub fn cell_format(&self, sheet: usize, row: u32, column: u32) -> CellFormat {
+        let style = self
+            .sheets()
+            .nth(sheet)
+            .and_then(|sheet| sheet.cell_style(row, column));
+        self.style_sheet.cell_format(style.as_deref())
+    }
+
+    /// Sets what `format` sets (its `Some` parts) on every cell of `range`
+    /// in the sheet `sheet`, the rest of each cell's format kept: shared
+    /// automatic styles, one for each style the cells had.
+    ///
+    /// # Errors
+    /// No such sheet, a bad range, a format a file can't hold; too many
+    /// differently styled runs at once ([`SheetError::TooLarge`]).
+    pub fn format_cells(
+        &mut self,
+        sheet: usize,
+        range: CellRange,
+        format: &CellFormat,
+    ) -> Result<(), SheetError> {
+        if !valid_format(format) {
+            return Err(SheetError::BadFormat);
+        }
+        let (sheet, mut restyler) = Restyler::new(self, sheet, "table-cell", "ce")?;
+        let mut made: HashMap<Option<String>, String> = HashMap::new();
+        sheet.restyle_cells(range, &mut |current| {
+            let key = current.map(str::to_owned);
+            if let Some(name) = made.get(&key) {
+                return name.clone();
+            }
+            let parent = restyler.parent(current);
+            let name = restyler.add(current, &|prefixes, name, base| {
+                style_writer::cell_style(prefixes, name, base, parent.as_deref(), format)
+            });
+            made.insert(key, name.clone());
+            name
+        })
+    }
+
+    /// The width of the column `column` of the sheet `sheet`, as written.
+    pub fn column_width(&self, sheet: usize, column: u32) -> Option<String> {
+        let style = self.sheets().nth(sheet)?.column(column).style;
+        self.style_sheet.column_width(style.as_deref())
+    }
+
+    /// The height of the row `row` of the sheet `sheet`.
+    pub fn row_height(&self, sheet: usize, row: u32) -> RowHeight {
+        let style = self
+            .sheets()
+            .nth(sheet)
+            .and_then(|sheet| sheet.row(row).style);
+        self.style_sheet.row_height(style.as_deref())
+    }
+
+    /// Makes the columns `columns` of the sheet `sheet` `width` wide (a
+    /// length: `2.5cm`).
+    ///
+    /// # Errors
+    /// No such sheet or columns, or a width that isn't a length.
+    pub fn set_column_width(
+        &mut self,
+        sheet: usize,
+        columns: Range<u32>,
+        width: &str,
+    ) -> Result<(), SheetError> {
+        if !is_length(width) {
+            return Err(SheetError::BadFormat);
+        }
+        self.restyle_bands(
+            sheet,
+            Bands::Columns,
+            columns,
+            "co",
+            &|prefixes, name, base| style_writer::column_style(prefixes, name, base, width),
+        )
+    }
+
+    /// Makes the rows `rows` of the sheet `sheet` `height` high (a
+    /// length), or fit their contents for `None`.
+    ///
+    /// # Errors
+    /// No such sheet or rows, or a height that isn't a length.
+    pub fn set_row_height(
+        &mut self,
+        sheet: usize,
+        rows: Range<u32>,
+        height: Option<&str>,
+    ) -> Result<(), SheetError> {
+        if !height.is_none_or(is_length) {
+            return Err(SheetError::BadFormat);
+        }
+        self.restyle_bands(sheet, Bands::Rows, rows, "ro", &|prefixes, name, base| {
+            style_writer::row_style(prefixes, name, base, height)
+        })
+    }
+
+    /// Gives `places` of `bands` in the sheet `sheet` the automatic style
+    /// `build` makes over each one's style, named `letter` and a number.
+    fn restyle_bands(
+        &mut self,
+        sheet: usize,
+        bands: Bands,
+        places: Range<u32>,
+        letter: &str,
+        build: &dyn Fn(&Prefixes, &str, Option<&Element>) -> Element,
+    ) -> Result<(), SheetError> {
+        let family = match bands {
+            Bands::Rows => "table-row",
+            Bands::Columns => "table-column",
+        };
+        let (sheet, mut restyler) = Restyler::new(self, sheet, family, letter)?;
+        let mut made: HashMap<Option<String>, String> = HashMap::new();
+        sheet.restyle_bands(bands, places, &mut |current| {
+            let key = current.map(str::to_owned);
+            if let Some(name) = made.get(&key) {
+                return name.clone();
+            }
+            let name = restyler.add(current, build);
+            made.insert(key, name.clone());
+            name
+        })
+    }
+
+    /// The rows and columns of the sheet `sheet` frozen in view.
+    pub fn frozen(&self, sheet: usize) -> Frozen {
+        match (&self.settings, self.sheets().nth(sheet)) {
+            (Some(settings), Some(sheet)) => settings::frozen(settings, sheet.name()),
+            _ => Frozen::default(),
+        }
+    }
+
+    /// Freezes `frozen` rows and columns of the sheet `sheet`; none for
+    /// 0. A `settings.xml` that didn't read is replaced.
+    ///
+    /// # Errors
+    /// No such sheet; all the rows or columns of a sheet.
+    pub fn set_frozen(&mut self, sheet: usize, frozen: Frozen) -> Result<(), SheetError> {
+        if frozen.rows >= MAX_ROWS || frozen.columns >= MAX_COLUMNS {
+            return Err(SheetError::BadRange);
+        }
+        let name = self
+            .sheets()
+            .nth(sheet)
+            .ok_or(SheetError::NoSuchSheet)?
+            .name()
+            .to_owned();
+        let limits = self.limits;
+        // A part the file doesn't have is listed in its manifest now, so
+        // a manifest that can't list it refuses this, not every write.
+        if self.package.get(SETTINGS).is_none() {
+            self.package
+                .set_listed(
+                    SETTINGS,
+                    settings::BLANK_SETTINGS.as_bytes().to_vec(),
+                    "text/xml",
+                    &limits,
+                )
+                .map_err(|_| SheetError::Unlistable)?;
+        }
+        let settings = self.settings.get_or_insert_with(|| {
+            // Fixed and well-formed: a test writes it.
+            XmlDocument::parse(settings::BLANK_SETTINGS, SETTINGS, &limits)
+                .unwrap_or_else(|_| unreachable!("the blank settings parse"))
+        });
+        settings::set_frozen(settings, &name, frozen);
+        self.settings_changed = true;
+        Ok(())
     }
 
     /// Removes the sheet at `index`, unless it is the only one: a
@@ -267,6 +545,235 @@ impl Spreadsheet {
 impl Default for Spreadsheet {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Makes the automatic styles of one change to a spreadsheet's cells,
+/// rows or columns: each a copy of the style it replaces with something
+/// set over it.
+struct Restyler<'s> {
+    content: &'s mut XmlDocument,
+    styles: Option<&'s XmlDocument>,
+    style_sheet: &'s mut StyleSheet,
+    rebound: &'s HashSet<String>,
+    office: String,
+    family: &'static str,
+    letter: &'s str,
+    /// Bound when the first style is made, so a refused change binds
+    /// nothing.
+    prefixes: Option<Prefixes>,
+    adder: Option<automatic_styles::Adder>,
+    /// The automatic styles of the family by name, read once.
+    automatic: HashMap<String, Element>,
+}
+
+impl<'s> Restyler<'s> {
+    /// The sheet `sheet` of `spreadsheet` and a restyler of `family`
+    /// styles named `letter` and a number.
+    fn new(
+        spreadsheet: &'s mut Spreadsheet,
+        sheet: usize,
+        family: &'static str,
+        letter: &'s str,
+    ) -> Result<(&'s mut Sheet, Self), SheetError> {
+        let Spreadsheet {
+            body,
+            content,
+            styles,
+            style_sheet,
+            rebound,
+            prefixes,
+            ..
+        } = spreadsheet;
+        let sheet = sheet_in(body, sheet)?;
+        let mut automatic = HashMap::new();
+        if let Some(container) = content.root.child(namespace::OFFICE, "automatic-styles") {
+            for style in container.elements() {
+                if style.is(namespace::STYLE, "style")
+                    && style.attribute(namespace::STYLE, "family") == Some(family)
+                    && let Some(name) = style.attribute(namespace::STYLE, "name")
+                {
+                    // The first of a name, as a search would find.
+                    automatic
+                        .entry(name.to_owned())
+                        .or_insert_with(|| style.clone());
+                }
+            }
+        }
+        let restyler = Self {
+            automatic,
+            content,
+            styles: styles.as_ref(),
+            style_sheet,
+            rebound,
+            office: prefixes.office.clone(),
+            family,
+            letter,
+            prefixes: None,
+            adder: None,
+        };
+        Ok((sheet, restyler))
+    }
+
+    /// The common style a new style over `current` names as its parent:
+    /// none if `current` is automatic (it is copied), else `current` if
+    /// it is a style of the family, else `Default` if there is one.
+    fn parent(&self, current: Option<&str>) -> Option<String> {
+        if current.is_some_and(|name| self.automatic.contains_key(name)) {
+            return None;
+        }
+        current
+            .filter(|name| self.style_sheet.has(self.family, name))
+            .or_else(|| {
+                self.style_sheet
+                    .has(self.family, "Default")
+                    .then_some("Default")
+            })
+            .map(str::to_owned)
+    }
+
+    /// The name of the style `build` makes over `current` (the style the
+    /// cell, row or column has): over a copy of it if it is automatic or
+    /// common, else over nothing.
+    fn add(
+        &mut self,
+        current: Option<&str>,
+        build: &dyn Fn(&Prefixes, &str, Option<&Element>) -> Element,
+    ) -> String {
+        let root = &mut self.content.root;
+        let prefixes = self.prefixes.get_or_insert_with(|| {
+            let mut bind =
+                |uri, preferred| element::bind_prefix(root, self.rebound, uri, preferred);
+            Prefixes {
+                style: bind(namespace::STYLE, "style"),
+                fo: bind(namespace::FO, "fo"),
+                text: bind(namespace::TEXT, "text"),
+                table: bind(namespace::TABLE, "table"),
+            }
+        });
+        let base = current.and_then(|name| {
+            self.automatic
+                .get(name)
+                .or_else(|| {
+                    // A common cell style is a parent instead (see
+                    // `format_cells`); a common row or column style is
+                    // copied.
+                    (self.family != "table-cell")
+                        .then(|| {
+                            self.styles.and_then(|styles| {
+                                automatic_styles::common_style(styles, self.family, name)
+                            })
+                        })
+                        .flatten()
+                })
+                .cloned()
+        });
+        let styles = self.styles;
+        let adder = self
+            .adder
+            .get_or_insert_with(|| automatic_styles::Adder::new(root, styles));
+        let (name, added) = adder.add(root, &self.office, self.letter, |name| {
+            build(prefixes, name, base.as_ref())
+        });
+        if let Some(style) = added {
+            self.style_sheet.add_automatic(&style);
+            self.automatic.entry(name.clone()).or_insert(style);
+        }
+        name
+    }
+}
+
+/// The sheet `index` among `body`.
+fn sheet_in(body: &mut [BodyNode], index: usize) -> Result<&mut Sheet, SheetError> {
+    body.iter_mut()
+        .filter_map(|node| match node {
+            BodyNode::Sheet(sheet) => Some(sheet),
+            BodyNode::Other(_) => None,
+        })
+        .nth(index)
+        .ok_or(SheetError::NoSuchSheet)
+}
+
+/// Whether a file can hold `format`: lengths, colours, borders and names
+/// as OpenDocument writes them.
+fn valid_format(format: &CellFormat) -> bool {
+    let text: &TextProperties = &format.text;
+    let name = |name: &str| {
+        !name.is_empty()
+            && name.chars().count() <= 256
+            && name.chars().all(|c| is_xml_char(c) && !c.is_control())
+    };
+    text.font_family.as_deref().is_none_or(name)
+        && text
+            .font_size
+            .as_deref()
+            .is_none_or(|size| is_length(size) || is_percentage(size))
+        && text.color.as_deref().is_none_or(is_colour)
+        && text
+            .highlight
+            .as_deref()
+            .is_none_or(|colour| colour == "transparent" || is_colour(colour))
+        && format
+            .cell
+            .background
+            .as_deref()
+            .is_none_or(|colour| colour == "transparent" || is_colour(colour))
+        && [
+            &format.cell.borders.top,
+            &format.cell.borders.right,
+            &format.cell.borders.bottom,
+            &format.cell.borders.left,
+        ]
+        .into_iter()
+        .all(|side| side.as_deref().is_none_or(is_border))
+        && format
+            .cell
+            .data_style
+            .as_deref()
+            .is_none_or(|data_style| name(data_style) && !data_style.contains(char::is_whitespace))
+}
+
+/// A length as OpenDocument writes one: a number, not negative, and a
+/// unit (`2.5cm`, `0.178in`, `10pt`).
+fn is_length(length: &str) -> bool {
+    ["cm", "mm", "in", "pt", "pc", "px"].iter().any(|unit| {
+        length.strip_suffix(unit).is_some_and(|number| {
+            !number.is_empty()
+                && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && number
+                    .parse::<f64>()
+                    .is_ok_and(|n| n.is_finite() && n <= 10_000.0)
+        })
+    })
+}
+
+/// A percentage, `120%`.
+fn is_percentage(text: &str) -> bool {
+    text.strip_suffix('%').is_some_and(|number| {
+        !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && number.parse::<f64>().is_ok()
+    })
+}
+
+/// `#rrggbb`.
+fn is_colour(colour: &str) -> bool {
+    colour.len() == 7
+        && colour.starts_with('#')
+        && colour.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+}
+
+/// A border as OpenDocument writes one: `none`, or a width, a line style
+/// and a colour.
+fn is_border(border: &str) -> bool {
+    const STYLES: [&str; 8] = [
+        "solid", "dotted", "dashed", "double", "groove", "ridge", "inset", "outset",
+    ];
+    let parts: Vec<&str> = border.split_whitespace().collect();
+    match parts.as_slice() {
+        ["none" | "hidden"] => true,
+        [width, style, colour] => is_length(width) && STYLES.contains(style) && is_colour(colour),
+        _ => false,
     }
 }
 

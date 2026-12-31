@@ -3221,3 +3221,96 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   its merge starting one, a default namespace and a prefix bound again
   on `office:body`, sheet moves at their edges, white space and
   errors written to last, and NaN in a file.
+
+## D-096 Spreadsheets: cell formats, widths, heights, frozen panes (2026-12-30)
+- Context: 16.1b, the formatting part of the sheet model (D-095): cell
+  styles (font, colours, borders, alignment, wrap), column widths, row
+  heights and frozen panes. Number formats need their own reader and
+  formatter, so they are 16.1c; here a cell's number format is only
+  kept, by the name of its data style.
+- Decision:
+  - **Reading**: a cell's style is its own (`table:style-name`), else
+    its row's `table:default-cell-style-name`, else its column's.
+    LibreOffice leans on the column's: a cell without a style takes its
+    column's number format, and a header names `Default` to have none.
+    The style sheet of text documents (D-073) resolves the chain over
+    the `table-cell` default and gains `CellFormat`: text properties,
+    horizontal alignment (none where `style:text-align-source` is
+    `value-type`, LibreOffice's "by the value"), background, the four
+    borders (`fo:border` and its sides), vertical alignment, wrapping
+    and the data style. Column widths and row heights (with whether the
+    row fits its contents) are read from their styles as written.
+  - **Writing**: `format_cells` sets the `Some` parts of a format over
+    every cell of a range, the rest of each cell's format kept. For
+    each style the cells have, one automatic style is made: a copy of
+    an automatic style with the new properties set over it (an
+    automatic style can't be a parent), else a new style over the
+    common one (or `Default`). Equal styles are shared, as for text
+    (the find-or-add code is now shared between the two). Four equal
+    borders are written as one `fo:border`, one changed side splits it.
+    Alignment is written with `style:text-align-source="fix"`.
+  - **Runs, not cells**: formatting changes cell runs, cut at the
+    range's edges and where the columns' default styles change, so the
+    style each part keeps from its column is known (columns past the
+    declared ones have none); a column of a million rows is a few
+    elements. Before anything changes, one pass over the rows in the
+    range counts the runs the change touches (those there and those
+    cuts make) and the bytes cutting copies (a run cut is copied whole,
+    its text too); past 2^20 runs or 64 MiB the change is refused, so
+    a hostile file can't make one edit explode. A row's cells are cut
+    in one pass, and the styles there are indexed once per change (by
+    name, and by what they say for sharing), so a range of thousands of
+    distinct styles takes milliseconds.
+  - A new style's parent is a common style of its family (or
+    `Default`); a dangling name or a style of another family is never
+    named. A base naming a font face (`style:font-name`, as LibreOffice
+    writes) loses it when a font family is set. "By value" alignment
+    resets what a parent sets. Prefixes are declared only once a
+    change is accepted.
+  - **Widths and heights**: `set_column_width` and `set_row_height`
+    restyle runs of columns or rows the same way (`co`, `ro` styles,
+    copies of the automatic style they had). A height of `None` fits
+    the row to its contents. Lengths are a number and a unit (cm, mm,
+    in, pt, pc, px), at most 10,000; colours `#rrggbb`; borders `none`
+    or a width, a line style and a colour; anything else is refused.
+  - **Frozen panes** live where LibreOffice keeps them: in
+    `settings.xml`, the first view's `Tables` entry for the sheet's
+    name, split mode 2 with the position in rows or columns. Freezing
+    adds what is missing (and `settings.xml` itself, listed in the
+    manifest then, or refused if the manifest can't list it);
+    everything else there is kept. Renaming a sheet renames its entry,
+    drops a stale one of the new name and moves `ActiveTable`. Settings that don't read
+    are left alone unless panes are frozen, which replaces them.
+  - **Sheet names**, which formulas and settings refer to, are checked:
+    not empty, at most 255 characters, none of `[]*?:/\`, no
+    apostrophe first or last, no control characters, and no other
+    sheet's name ignoring case, as LibreOffice requires. Renaming goes
+    through `Spreadsheet::rename_sheet`, which renames the sheet's view
+    settings too. `add_sheet` now returns why it refused. Formulas
+    naming a renamed sheet aren't changed yet: that is formulas' work
+    (16.2).
+- Also fixed (D-095): a merge reaching past the end of a shorter row
+  left the missing cells uncovered; rows are now padded first, and
+  unmerging a file's span past the sheet stops at the sheet's edge.
+- Consequences: LibreOffice 26.8 reads it all: converting a file
+  formatted through the model to `.xlsx` gave the cell's font, colour,
+  fill, border, alignment and its kept number format, the column width
+  and row height, and a frozen pane of one row and one column. Parts
+  that don't change (`styles.xml`, `settings.xml`) are written back
+  byte for byte.
+- Checked: tests of LibreOffice's formats read through columns,
+  formatting a range keeping each cell's number format (one style for
+  each base), a whole column formatted in milliseconds and a few
+  bytes, equal formats shared, every property written and read back,
+  one border side changed, alignment by value type, row before column
+  defaults, refused formats and places changing nothing, too many runs
+  refused unchanged and quickly, widths and heights set (past the end
+  too, copies keeping the rest), frozen panes kept through a rename and
+  undone, unchanged parts kept, sheet names, and merges over short rows;
+  and, from the review: columns past the declared ones, a megabyte cell
+  cut a thousand times refused, 16,384 distinct styles formatted in
+  well under a second, a named font face replaced, "by value" over a
+  centred parent, a refused change declaring nothing, a span of four
+  billion columns unmerged within the sheet, no dangling parents, a
+  common column style copied, the active sheet renamed and a stale
+  view dropped, and a manifest that can't list settings.

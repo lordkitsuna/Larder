@@ -8,7 +8,12 @@ use zip::ZipArchive;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
+use std::sync::Arc;
+
+use crate::Attribute;
+use crate::Element;
 use crate::Limits;
+use crate::Node;
 use crate::OdfError;
 use crate::XmlDocument;
 use crate::namespace;
@@ -254,6 +259,77 @@ impl Package {
         }
     }
 
+    /// Puts `data` at `path` (a picture, say), listed in the manifest as
+    /// `media_type`, in place of any part of that name.
+    ///
+    /// # Errors
+    /// A manifest that doesn't read within `limits`, or whose root
+    /// declares no prefix for its namespace.
+    pub fn set_listed(
+        &mut self,
+        path: &str,
+        data: Vec<u8>,
+        media_type: &str,
+        limits: &Limits,
+    ) -> Result<(), OdfError> {
+        self.edit_manifest(limits, |root, prefix| {
+            remove_manifest_entry(root, path);
+            let attribute = |local: &str, value: &str| Attribute {
+                name: format!("{prefix}:{local}"),
+                namespace: Some(Arc::from(namespace::MANIFEST)),
+                value: value.to_owned(),
+            };
+            root.children.push(Node::Element(Element {
+                name: format!("{prefix}:file-entry"),
+                namespace: Some(Arc::from(namespace::MANIFEST)),
+                attributes: vec![
+                    attribute("full-path", path),
+                    attribute("media-type", media_type),
+                ],
+                children: Vec::new(),
+            }));
+        })?;
+        self.set(path, data);
+        Ok(())
+    }
+
+    /// Takes the part at `path` out of the package and the manifest.
+    ///
+    /// # Errors
+    /// As for [`Package::set_listed`].
+    pub fn remove_listed(&mut self, path: &str, limits: &Limits) -> Result<(), OdfError> {
+        self.edit_manifest(limits, |root, _| remove_manifest_entry(root, path))?;
+        self.remove(path);
+        Ok(())
+    }
+
+    /// Changes the manifest's root, given the prefix its namespace has
+    /// there. A package without a manifest is left as it is: there is
+    /// nothing to list in. One whose root declares no prefix for its
+    /// namespace (a default namespace only) is refused: its entries
+    /// couldn't be written as this writes them.
+    fn edit_manifest(
+        &mut self,
+        limits: &Limits,
+        change: impl FnOnce(&mut Element, &str),
+    ) -> Result<(), OdfError> {
+        let Some(mut manifest) = self.xml(MANIFEST, limits)? else {
+            return Ok(());
+        };
+        let Some(prefix) = manifest.root.attributes.iter().find_map(|attribute| {
+            let prefix = attribute.declared_prefix()?;
+            (!prefix.is_empty() && attribute.value == namespace::MANIFEST)
+                .then(|| prefix.to_owned())
+        }) else {
+            return Err(OdfError::Unwritable(
+                "the manifest has no prefix for its namespace".to_owned(),
+            ));
+        };
+        change(&mut manifest.root, &prefix);
+        self.set(MANIFEST, manifest.to_xml()?.into_bytes());
+        Ok(())
+    }
+
     /// Removes the entry at `path`; whether there was one.
     pub fn remove(&mut self, path: &str) -> bool {
         let before = self.entries.len();
@@ -396,6 +472,15 @@ fn read_limited(
         return Err(OdfError::TooLarge("an entry unpacks too large"));
     }
     Ok(data)
+}
+
+/// Takes the manifest's entry for `path` out of its root.
+fn remove_manifest_entry(root: &mut Element, path: &str) {
+    root.children.retain(|child| {
+        !matches!(child, Node::Element(entry)
+            if entry.is(namespace::MANIFEST, "file-entry")
+                && entry.attribute(namespace::MANIFEST, "full-path") == Some(path))
+    });
 }
 
 #[cfg(test)]

@@ -422,7 +422,6 @@ fn bad_changes_are_refused() {
         sheet.set_style(0, 0, Some("\u{1}")),
         Err(SheetError::BadText)
     );
-    assert_eq!(sheet.set_name("\u{2}"), Err(SheetError::BadText));
     for number in [f64::NAN, f64::INFINITY] {
         assert_eq!(
             sheet.set_cell(0, 0, &CellValue::Number(number), None),
@@ -445,8 +444,8 @@ fn sheets_are_added_moved_renamed_and_removed() {
         "<table:calculation-settings/><table:table table:name=\"One\"><table:table-row><table:table-cell/></table:table-row></table:table>\
          <table:named-expressions/>",
     ));
-    assert_eq!(spreadsheet.add_sheet(5, "Two"), Some(1));
-    assert_eq!(spreadsheet.add_sheet(0, "Zero"), Some(0));
+    assert_eq!(spreadsheet.add_sheet(5, "Two"), Ok(1));
+    assert_eq!(spreadsheet.add_sheet(0, "Zero"), Ok(0));
     let names = |spreadsheet: &Spreadsheet| -> Vec<String> {
         spreadsheet
             .sheets()
@@ -458,10 +457,8 @@ fn sheets_are_added_moved_renamed_and_removed() {
     assert_eq!(names(&spreadsheet), ["One", "Two", "Zero"]);
     assert!(!spreadsheet.move_sheet(0, 3), "no place 3");
     spreadsheet
-        .sheet_mut(1)
-        .expect("a second sheet")
-        .set_name("Deux")
-        .expect("a name XML can hold");
+        .rename_sheet(1, "Deux")
+        .expect("a name a sheet can have");
     assert!(spreadsheet.remove_sheet(0), "removed");
     assert_eq!(names(&spreadsheet), ["Deux", "Zero"]);
     let xml = content(&spreadsheet.to_bytes().expect("it writes"))
@@ -692,7 +689,7 @@ fn sheet_lists_at_their_edges() {
     let mut spreadsheet = Spreadsheet::new();
     assert!(spreadsheet.move_sheet(0, 0), "a sheet to its own place");
     assert!(!spreadsheet.move_sheet(0, 1), "no second sheet");
-    assert_eq!(spreadsheet.add_sheet(9, "B"), Some(1));
+    assert_eq!(spreadsheet.add_sheet(9, "B"), Ok(1));
     assert!(spreadsheet.move_sheet(1, 0), "moved forward");
     let names: Vec<&str> = spreadsheet.sheets().map(|sheet| sheet.name()).collect();
     assert_eq!(names, ["B", "Sheet1"]);

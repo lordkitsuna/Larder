@@ -1067,3 +1067,11 @@ and their values, formulas and merges, read and changed through the
 repeated rows and columns ODF stores, so a huge sheet costs no more than
 its file. What isn't changed is written back as it was, and LibreOffice
 opens the result with its formulas recalculated (D-095).
+
+## 16.1b Spreadsheet formatting (2026-12-30)
+`larder-odf` reads and sets a spreadsheet's cell formats (font, colours,
+borders, alignment, wrapping) as shared automatic styles that keep each
+cell's number format, column widths, row heights and frozen panes, a
+run of cells at a time so whole columns cost no more than one cell.
+Sheet names are checked as LibreOffice checks them. LibreOffice reads
+every format back (D-096).

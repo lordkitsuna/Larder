@@ -5,11 +5,14 @@ use std::sync::Arc;
 
 use crate::Align;
 use crate::Attribute;
+use crate::Borders;
+use crate::CellFormat;
 use crate::Element;
 use crate::Node;
 use crate::ParagraphProperties;
 use crate::TextPosition;
 use crate::TextProperties;
+use crate::VerticalAlign;
 use crate::namespace;
 
 /// How many levels a list style describes; OpenDocument allows ten.
@@ -143,6 +146,13 @@ pub(crate) fn table_cell_style(prefixes: &Prefixes, name: &str) -> Element {
 /// are set for Asian and complex scripts too, as word processors do.
 pub(crate) fn text_style(prefixes: &Prefixes, name: &str, properties: &TextProperties) -> Element {
     let builder = Builder { prefixes };
+    let attributes = text_attributes(&builder, properties);
+    let properties = builder.element(Space::Style, "text-properties", attributes);
+    builder.style(name, "text", None, properties)
+}
+
+/// The attributes of `style:text-properties` setting `properties`.
+fn text_attributes(builder: &Builder<'_>, properties: &TextProperties) -> Vec<Attribute> {
     let mut attributes = Vec::new();
     let mut set = |space: Space, local: &str, value: &str| {
         attributes.push(builder.attribute(space, local, value));
@@ -198,8 +208,258 @@ pub(crate) fn text_style(prefixes: &Prefixes, name: &str, properties: &TextPrope
         };
         set(Space::Style, "text-position", position);
     }
-    let properties = builder.element(Space::Style, "text-properties", attributes);
-    builder.style(name, "text", None, properties)
+    attributes
+}
+
+/// The order the properties of a table cell, column or row style come in.
+const PROPERTIES_ORDER: [&str; 5] = [
+    "table-column-properties",
+    "table-row-properties",
+    "table-cell-properties",
+    "paragraph-properties",
+    "text-properties",
+];
+
+/// A style of `family` named `name`: a copy of `base`, an automatic
+/// style, if given, else a new one over the common style `parent`.
+fn style_from(
+    builder: &Builder<'_>,
+    name: &str,
+    family: &str,
+    base: Option<&Element>,
+    parent: Option<&str>,
+) -> Element {
+    match base {
+        Some(base) => {
+            let mut style = base.clone();
+            for attribute in &mut style.attributes {
+                if attribute.is(namespace::STYLE, "name") {
+                    name.clone_into(&mut attribute.value);
+                }
+            }
+            style
+        }
+        None => {
+            let mut attributes = vec![
+                builder.attribute(Space::Style, "name", name),
+                builder.attribute(Space::Style, "family", family),
+            ];
+            if let Some(parent) = parent {
+                attributes.push(builder.attribute(Space::Style, "parent-style-name", parent));
+            }
+            builder.element(Space::Style, "style", attributes)
+        }
+    }
+}
+
+/// Sets `attributes` on the child `local` of `style` (a properties
+/// element), added in its place if missing; each replaces the one of its
+/// name there.
+fn set_properties(
+    builder: &Builder<'_>,
+    style: &mut Element,
+    local: &str,
+    attributes: Vec<Attribute>,
+) {
+    if attributes.is_empty() {
+        return;
+    }
+    let properties = properties_mut(builder, style, local);
+    for attribute in attributes {
+        let namespace = attribute.namespace.as_deref().unwrap_or_default();
+        let name = attribute.local_name().to_owned();
+        properties
+            .attributes
+            .retain(|old| !old.is(namespace, &name));
+        properties.attributes.push(attribute);
+    }
+}
+
+/// The child `local` of `style`, added where [`PROPERTIES_ORDER`] puts it
+/// if missing.
+fn properties_mut<'s>(
+    builder: &Builder<'_>,
+    style: &'s mut Element,
+    local: &str,
+) -> &'s mut Element {
+    let rank = |name: &str| PROPERTIES_ORDER.iter().position(|known| *known == name);
+    let position = style.children.iter().position(
+        |child| matches!(child, Node::Element(element) if element.is(namespace::STYLE, local)),
+    );
+    let index = position.unwrap_or_else(|| {
+        let after = style
+            .children
+            .iter()
+            .position(|child| match child {
+                Node::Element(element)
+                    if element.namespace.as_deref() == Some(namespace::STYLE) =>
+                {
+                    rank(element.local_name()) > rank(local)
+                }
+                _ => false,
+            })
+            .unwrap_or(style.children.len());
+        let empty = builder.element(Space::Style, local, Vec::new());
+        style.children.insert(after, Node::Element(empty));
+        after
+    });
+    match style.children.get_mut(index) {
+        Some(Node::Element(element)) => element,
+        // Just found or made.
+        _ => unreachable!("properties at {index}"),
+    }
+}
+
+/// A table cell style named `name` setting `format` over `base` (an
+/// automatic cell style, copied) or the common style `parent`. What
+/// `format` leaves `None` is as the base has it.
+pub(crate) fn cell_style(
+    prefixes: &Prefixes,
+    name: &str,
+    base: Option<&Element>,
+    parent: Option<&str>,
+    format: &CellFormat,
+) -> Element {
+    let builder = Builder { prefixes };
+    let mut style = style_from(&builder, name, "table-cell", base, parent);
+    if let Some(data_style) = &format.cell.data_style {
+        style
+            .attributes
+            .retain(|old| !old.is(namespace::STYLE, "data-style-name"));
+        style
+            .attributes
+            .push(builder.attribute(Space::Style, "data-style-name", data_style));
+    }
+    let cell = &format.cell;
+    let mut attributes = Vec::new();
+    if let Some(background) = &cell.background {
+        attributes.push(builder.attribute(Space::Fo, "background-color", background));
+    }
+    if let Some(vertical) = cell.vertical {
+        let vertical = match vertical {
+            VerticalAlign::Top => "top",
+            VerticalAlign::Middle => "middle",
+            VerticalAlign::Bottom => "bottom",
+        };
+        attributes.push(builder.attribute(Space::Style, "vertical-align", vertical));
+    }
+    if let Some(wrap) = cell.wrap {
+        let wrap = if wrap { "wrap" } else { "no-wrap" };
+        attributes.push(builder.attribute(Space::Fo, "wrap-option", wrap));
+    }
+    if format.align.is_some() {
+        attributes.push(builder.attribute(Space::Style, "text-align-source", "fix"));
+    }
+    set_properties(&builder, &mut style, "table-cell-properties", attributes);
+    set_borders(&builder, &mut style, &cell.borders);
+    let paragraph = ParagraphProperties {
+        align: format.align,
+        ..ParagraphProperties::default()
+    };
+    set_properties(
+        &builder,
+        &mut style,
+        "paragraph-properties",
+        paragraph_attributes(&builder, &paragraph),
+    );
+    set_properties(
+        &builder,
+        &mut style,
+        "text-properties",
+        text_attributes(&builder, &format.text),
+    );
+    // A font face named in the base would win over the family set.
+    if format.text.font_family.is_some() {
+        properties_mut(&builder, &mut style, "text-properties")
+            .attributes
+            .retain(|old| !old.is(namespace::STYLE, "font-name"));
+    }
+    style
+}
+
+/// Sets the sides `borders` gives on `style`'s cell properties: one
+/// `fo:border` there for all four is split into sides first, and four
+/// equal sides are written as one `fo:border`.
+fn set_borders(builder: &Builder<'_>, style: &mut Element, borders: &Borders) {
+    let wanted = [
+        ("border-top", &borders.top),
+        ("border-right", &borders.right),
+        ("border-bottom", &borders.bottom),
+        ("border-left", &borders.left),
+    ];
+    if wanted.iter().all(|(_, side)| side.is_none()) {
+        return;
+    }
+    let properties = properties_mut(builder, style, "table-cell-properties");
+    let all = properties
+        .attribute(namespace::FO, "border")
+        .map(str::to_owned);
+    let mut sides: Vec<(&str, Option<String>)> = wanted
+        .iter()
+        .map(|(local, side)| {
+            let had = properties
+                .attribute(namespace::FO, local)
+                .map(str::to_owned)
+                .or_else(|| all.clone());
+            (*local, side.as_ref().cloned().or(had))
+        })
+        .collect();
+    properties.attributes.retain(|old| {
+        !(old.is(namespace::FO, "border")
+            || wanted.iter().any(|(local, _)| old.is(namespace::FO, local)))
+    });
+    let first = sides.first().and_then(|(_, side)| side.clone());
+    if first.is_some() && sides.iter().all(|(_, side)| *side == first) {
+        sides = vec![("border", first)];
+    }
+    for (local, side) in sides {
+        if let Some(side) = side {
+            properties
+                .attributes
+                .push(builder.attribute(Space::Fo, local, &side));
+        }
+    }
+}
+
+/// A column style named `name`, `width` wide, over `base` (an automatic
+/// column style, copied) if given.
+pub(crate) fn column_style(
+    prefixes: &Prefixes,
+    name: &str,
+    base: Option<&Element>,
+    width: &str,
+) -> Element {
+    let builder = Builder { prefixes };
+    let mut style = style_from(&builder, name, "table-column", base, None);
+    let mut attributes = vec![builder.attribute(Space::Style, "column-width", width)];
+    if base.is_none() {
+        attributes.insert(0, builder.attribute(Space::Fo, "break-before", "auto"));
+    }
+    set_properties(&builder, &mut style, "table-column-properties", attributes);
+    style
+}
+
+/// A row style named `name` over `base` (an automatic row style, copied)
+/// if given: `height` high, or fitting its contents if `None`.
+pub(crate) fn row_style(
+    prefixes: &Prefixes,
+    name: &str,
+    base: Option<&Element>,
+    height: Option<&str>,
+) -> Element {
+    let builder = Builder { prefixes };
+    let mut style = style_from(&builder, name, "table-row", base, None);
+    let mut attributes = Vec::new();
+    if base.is_none() {
+        attributes.push(builder.attribute(Space::Fo, "break-before", "auto"));
+    }
+    if let Some(height) = height {
+        attributes.push(builder.attribute(Space::Style, "row-height", height));
+    }
+    let fits = if height.is_some() { "false" } else { "true" };
+    attributes.push(builder.attribute(Space::Style, "use-optimal-row-height", fits));
+    set_properties(&builder, &mut style, "table-row-properties", attributes);
+    style
 }
 
 /// A paragraph style named `name`, over the common style `parent`, setting
@@ -341,22 +601,35 @@ pub(crate) fn list_style(prefixes: &Prefixes, name: &str, kind: ListKind) -> Ele
     style
 }
 
-/// Whether two style elements say the same thing, their names aside:
-/// the same element, the same attributes in any order, and the same
-/// children.
-pub(crate) fn same_style(a: &Element, b: &Element) -> bool {
-    let (a_children, b_children) = (child_elements(a), child_elements(b));
-    // Text or comments inside a style are something this can't compare.
-    a.namespace == b.namespace
-        && a.local_name() == b.local_name()
-        && style_attributes(a) == style_attributes(b)
-        && a_children.len() == a.children.len()
-        && b_children.len() == b.children.len()
-        && a_children.len() == b_children.len()
-        && a_children
-            .into_iter()
-            .zip(b_children)
-            .all(|(a, b)| same_style(a, b))
+/// What a style element says, its names aside, as a key: two styles
+/// with equal keys are the same element with the same attributes in any
+/// order and the same children. `None` for a style holding text or
+/// comments, which this can't compare.
+pub(crate) fn style_key(element: &Element) -> Option<String> {
+    let mut key = String::new();
+    write_key(element, &mut key)?;
+    Some(key)
+}
+
+fn write_key(element: &Element, key: &mut String) -> Option<()> {
+    use std::fmt::Write as _;
+    // Debug quoting keeps the parts apart, whatever they hold.
+    // Writing to a String can't fail.
+    let _ = write!(
+        key,
+        "({:?} {:?} {:?} [",
+        element.namespace.as_deref(),
+        element.local_name(),
+        style_attributes(element)
+    );
+    for child in &element.children {
+        match child {
+            Node::Element(child) => write_key(child, key)?,
+            _ => return None,
+        }
+    }
+    key.push_str("])");
+    Some(())
 }
 
 /// The attributes of `element` but its name, sorted.
@@ -375,10 +648,6 @@ fn style_attributes(element: &Element) -> Vec<(Option<&str>, &str, &str)> {
         .collect();
     attributes.sort_unstable();
     attributes
-}
-
-fn child_elements(element: &Element) -> Vec<&Element> {
-    element.elements().collect()
 }
 
 /// A font family as `fo:font-family` wants it: bare when it is a plain

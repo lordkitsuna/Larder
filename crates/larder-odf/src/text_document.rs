@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use crate::Attribute;
 use crate::Block;
@@ -19,6 +18,7 @@ use crate::StyleSheet;
 use crate::TextBudget;
 use crate::TextProperties;
 use crate::XmlDocument;
+use crate::automatic_styles;
 use crate::element;
 use crate::is_paragraph;
 use crate::namespace;
@@ -267,16 +267,7 @@ impl TextDocument {
         properties: &ParagraphProperties,
     ) -> String {
         let automatic = parent.and_then(|name| {
-            self.content
-                .root
-                .child(namespace::OFFICE, "automatic-styles")?
-                .elements()
-                .find(|style| {
-                    style.is(namespace::STYLE, "style")
-                        && style.attribute(namespace::STYLE, "family") == Some("paragraph")
-                        && style.attribute(namespace::STYLE, "name") == Some(name)
-                })
-                .cloned()
+            automatic_styles::automatic_style(&self.content.root, "paragraph", name).cloned()
         });
         match automatic {
             Some(base) => self.automatic_style("P", |prefixes, name| {
@@ -304,55 +295,13 @@ impl TextDocument {
         data: Vec<u8>,
         media_type: &str,
     ) -> Result<(), OdfError> {
-        self.edit_manifest(|root, prefix| {
-            remove_entry(root, path);
-            let attribute = |local: &str, value: &str| Attribute {
-                name: format!("{prefix}:{local}"),
-                namespace: Some(Arc::from(namespace::MANIFEST)),
-                value: value.to_owned(),
-            };
-            root.children.push(Node::Element(Element {
-                name: format!("{prefix}:file-entry"),
-                namespace: Some(Arc::from(namespace::MANIFEST)),
-                attributes: vec![
-                    attribute("full-path", path),
-                    attribute("media-type", media_type),
-                ],
-                children: Vec::new(),
-            }));
-        })?;
-        self.package.set(path, data);
-        Ok(())
+        self.package
+            .set_listed(path, data, media_type, &self.limits)
     }
 
     /// Takes the part at `path` out of the package and the manifest.
     pub fn remove_part(&mut self, path: &str) -> Result<(), OdfError> {
-        self.edit_manifest(|root, _| remove_entry(root, path))?;
-        self.package.remove(path);
-        Ok(())
-    }
-
-    /// Changes the manifest's root, given the prefix its namespace has
-    /// there. A package without a manifest is left as it is: there is
-    /// nothing to list in. One whose root declares no prefix for its
-    /// namespace (a default namespace only) is refused: its entries
-    /// couldn't be written as this writes them.
-    fn edit_manifest(&mut self, change: impl FnOnce(&mut Element, &str)) -> Result<(), OdfError> {
-        let Some(mut manifest) = self.package.xml(MANIFEST, &self.limits)? else {
-            return Ok(());
-        };
-        let Some(prefix) = manifest.root.attributes.iter().find_map(|attribute| {
-            let prefix = attribute.declared_prefix()?;
-            (!prefix.is_empty() && attribute.value == namespace::MANIFEST)
-                .then(|| prefix.to_owned())
-        }) else {
-            return Err(OdfError::Unwritable(
-                "the manifest has no prefix for its namespace".to_owned(),
-            ));
-        };
-        change(&mut manifest.root, &prefix);
-        self.package.set(MANIFEST, manifest.to_xml()?.into_bytes());
-        Ok(())
+        self.package.remove_listed(path, &self.limits)
     }
 
     /// The package the document is in: its pictures and other parts.
@@ -386,51 +335,19 @@ impl TextDocument {
             table: self.prefix(namespace::TABLE, "table"),
         };
         let office = self.prefix(namespace::OFFICE, "office");
-        let wanted = build(&prefixes, "");
-        let taken = self.style_names();
-        let container = automatic_styles_mut(&mut self.content.root, &office);
-        let existing = container
-            .elements()
-            .find(|style| style_writer::same_style(style, &wanted))
-            .and_then(|style| style.attribute(namespace::STYLE, "name"))
-            .map(str::to_owned);
-        if let Some(name) = existing {
-            return name;
-        }
-        let mut number = 1;
-        while taken.contains(&format!("{letter}{number}")) {
-            number += 1;
-        }
-        let name = format!("{letter}{number}");
-        let style = build(&prefixes, &name);
-        if style.is(namespace::STYLE, "style") {
+        let (name, added) = automatic_styles::find_or_add(
+            &mut self.content.root,
+            self.styles.as_ref(),
+            &office,
+            letter,
+            |name| build(&prefixes, name),
+        );
+        if let Some(style) = added
+            && style.is(namespace::STYLE, "style")
+        {
             self.style_sheet.add_automatic(&style);
         }
-        container.children.push(Node::Element(style));
         name
-    }
-
-    /// Every style name in `content.xml`'s automatic styles and
-    /// `styles.xml`'s common and automatic ones, whatever the family.
-    fn style_names(&self) -> HashSet<String> {
-        let mut containers = vec![
-            self.content
-                .root
-                .child(namespace::OFFICE, "automatic-styles"),
-        ];
-        if let Some(styles) = &self.styles {
-            containers.push(styles.root.child(namespace::OFFICE, "styles"));
-            containers.push(styles.root.child(namespace::OFFICE, "automatic-styles"));
-        }
-        let mut names = HashSet::new();
-        for container in containers.into_iter().flatten() {
-            for style in container.elements() {
-                if let Some(name) = style.attribute(namespace::STYLE, "name") {
-                    names.insert(name.to_owned());
-                }
-            }
-        }
-        names
     }
 
     /// The prefixes declared again below the root, where new elements go.
@@ -596,38 +513,6 @@ fn child_mut<'e>(
     })
 }
 
-/// `office:automatic-styles` of `root`, added before the body if missing.
-fn automatic_styles_mut<'r>(root: &'r mut Element, office: &str) -> &'r mut Element {
-    let position = root.children.iter().position(|child| {
-        matches!(child, Node::Element(element) if element.is(namespace::OFFICE, "automatic-styles"))
-    });
-    let index = match position {
-        Some(index) => index,
-        None => {
-            let body = root
-                .children
-                .iter()
-                .position(|child| matches!(child, Node::Element(element) if element.is(namespace::OFFICE, "body")))
-                .unwrap_or(root.children.len());
-            root.children.insert(
-                body,
-                Node::Element(Element {
-                    name: format!("{office}:automatic-styles"),
-                    namespace: Some(Arc::from(namespace::OFFICE)),
-                    attributes: Vec::new(),
-                    children: Vec::new(),
-                }),
-            );
-            body
-        }
-    };
-    match root.children.get_mut(index) {
-        Some(Node::Element(element)) => element,
-        // The index was just found or made for an element.
-        _ => unreachable!("automatic styles at {index}"),
-    }
-}
-
 /// What marks each of the ten levels of the list style `style`, from
 /// level 1: one pass over it, the first level style for each level.
 pub fn list_markers(style: &Element) -> [Option<ListKind>; 10] {
@@ -653,13 +538,4 @@ pub fn list_markers(style: &Element) -> [Option<ListKind>; 10] {
         };
     }
     markers
-}
-
-/// Takes `path`'s entries out of a manifest's root.
-fn remove_entry(root: &mut Element, path: &str) {
-    root.children.retain(|child| {
-        !matches!(child, Node::Element(entry)
-            if entry.is(namespace::MANIFEST, "file-entry")
-                && entry.attribute(namespace::MANIFEST, "full-path") == Some(path))
-    });
 }

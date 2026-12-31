@@ -197,5 +197,5 @@ Builds and other tools:
   `scripts/clean-builds.sh` (Larder's own build output and incremental
   caches; compiled dependencies stay). `cargo clean` only after dependency
   changes. Leave no builds, temp folders or test databases behind.
-- Test counts: 407 in `cargo test --workspace` (and 1 ignored benchmark); the database command runs 170
+- Test counts: 432 in `cargo test --workspace` (and 1 ignored benchmark); the database command runs 170
   (94 of them database tests, and 1 ignored benchmark); e2e 41. Update when they change.

@@ -28,6 +28,14 @@ pub const MAX_COLUMNS: u32 = 1 << 14;
 /// merge each time it repeats.
 pub const MAX_MERGES_LISTED: usize = 1 << 16;
 
+/// The most runs of cells one format change may restyle: the runs the
+/// rows in its range have there, and those cutting them makes.
+pub const MAX_RESTYLED_RUNS: u64 = 1 << 20;
+
+/// The most bytes of cells and rows one format change may copy in
+/// cutting runs, roughly: a run cut in two is copied whole.
+pub const MAX_RESTYLED_BYTES: u64 = 64 << 20;
+
 /// The most bytes of a cell's text read.
 pub const MAX_CELL_TEXT: usize = 1 << 20;
 
@@ -181,6 +189,43 @@ pub enum SheetError {
     /// A merge of one cell, past the sheet, or over another merge.
     #[error("those cells can't be merged")]
     BadMerge,
+    /// A range of no cells, or past the sheet.
+    #[error("not a range of cells in the sheet")]
+    BadRange,
+    /// A length, colour, border or font that isn't one.
+    #[error("not a format a file can hold")]
+    BadFormat,
+    /// A change that would make more than [`MAX_RESTYLED_RUNS`] runs.
+    #[error("too many differently formatted cells to change at once")]
+    TooLarge,
+    /// No sheet at that place.
+    #[error("no such sheet")]
+    NoSuchSheet,
+    /// A part the file's manifest can't list (it names its namespace by
+    /// a default namespace only).
+    #[error("the file's manifest can't list a new part")]
+    Unlistable,
+    /// A sheet name another sheet has, or that can't be one.
+    #[error("not a name a sheet can have here")]
+    BadName,
+}
+
+/// A row or a column, as its run declares it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Band {
+    /// Its style, `table:style-name`: its width or height.
+    pub style: Option<String>,
+    /// The style of its cells without one of their own.
+    pub cell_style: Option<String>,
+    /// Hidden or filtered out (`table:visibility`).
+    pub hidden: bool,
+}
+
+/// Which bands a change is to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bands {
+    Rows,
+    Columns,
 }
 
 /// Rows or columns: what their elements and groups are called.
@@ -345,15 +390,55 @@ fn cut(children: &mut Vec<Node>, axis: &Axis, at: u64, prefixes: &SheetPrefixes)
     siblings.splice(*last..=*last, [Node::Element(before), Node::Element(after)]);
 }
 
-/// Calls `change` on each run of `axis` among `children` whose places all
-/// lie in `places`, counting from `start`. Runs are cut at its ends
+/// Cuts the cell runs of `row` at each of `at` (sorted), in one pass, so
+/// a run starts at each.
+fn cut_cells(row: &mut Element, at: &[u64], prefixes: &SheetPrefixes) {
+    let mut start: u64 = 0;
+    let mut next = 0;
+    let mut children = Vec::with_capacity(row.children.len());
+    for node in std::mem::take(&mut row.children) {
+        let Node::Element(cell) = node else {
+            children.push(node);
+            continue;
+        };
+        if !CELLS.is_item(&cell) {
+            children.push(Node::Element(cell));
+            continue;
+        }
+        let repeat = CELLS.repeat(&cell);
+        let end = start.saturating_add(repeat);
+        while at.get(next).is_some_and(|point| *point <= start) {
+            next += 1;
+        }
+        let mut from = start;
+        while let Some(point) = at.get(next).copied().filter(|point| *point < end) {
+            let mut part = cell.clone();
+            set_count(&mut part, CELLS.repeat, point - from, prefixes);
+            children.push(Node::Element(part));
+            from = point;
+            next += 1;
+        }
+        if from == start {
+            children.push(Node::Element(cell));
+        } else {
+            let mut rest = cell;
+            set_count(&mut rest, CELLS.repeat, end - from, prefixes);
+            children.push(Node::Element(rest));
+        }
+        start = end;
+    }
+    row.children = children;
+}
+
+/// Calls `change` with each run of `axis` among `children` whose places
+/// all lie in `places`, and where it starts, counting from `start`. Runs are cut at its ends
 /// first ([`cut`]), so none lies across them.
 fn each_in(
     children: &mut [Node],
     axis: &Axis,
     places: &std::ops::Range<u64>,
     start: &mut u64,
-    change: &mut dyn FnMut(&mut Element),
+    change: &mut dyn FnMut(u64, &mut Element),
 ) {
     for node in children {
         if *start >= places.end {
@@ -365,7 +450,7 @@ fn each_in(
         if axis.is_item(element) {
             let repeat = axis.repeat(element);
             if *start >= places.start && start.saturating_add(repeat) <= places.end {
-                change(element);
+                change(*start, element);
             }
             *start = start.saturating_add(repeat);
         } else if axis.is_group(element) {
@@ -498,14 +583,9 @@ impl Sheet {
             .unwrap_or_default()
     }
 
-    /// Renames the sheet.
-    ///
-    /// # Errors
-    /// [`SheetError::BadText`]: a character XML can't hold.
-    pub fn set_name(&mut self, name: &str) -> Result<(), SheetError> {
-        if !writable(name) {
-            return Err(SheetError::BadText);
-        }
+    /// Renames the sheet: [`Spreadsheet::rename_sheet`](crate::Spreadsheet::rename_sheet)
+    /// checks the name.
+    pub(crate) fn set_name(&mut self, name: &str) {
         set_attribute(
             &mut self.element.attributes,
             namespace::TABLE,
@@ -513,7 +593,6 @@ impl Sheet {
             "name",
             name,
         );
-        Ok(())
     }
 
     /// The rows and columns holding something, from the first: up to the
@@ -709,7 +788,7 @@ impl Sheet {
         let last_row = range.row + range.span.rows - 1;
         let last_column = range.column + range.span.columns - 1;
         self.cell_mut(last_row, last_column)?;
-        self.change_runs(&area, &mut |cell| {
+        self.change_runs(&area, &[], &mut |_, _, cell| {
             rename_cell(cell, "covered-table-cell", &prefixes);
         });
         let first = self.cell_mut(range.row, range.column)?;
@@ -726,11 +805,18 @@ impl Sheet {
             _ => return,
         };
         let prefixes = Arc::clone(&self.prefixes);
+        // Only what is inside the sheet: a file's span may reach past it.
         let area = Area {
-            rows: u64::from(row)..u64::from(row).saturating_add(u64::from(span.rows)),
-            columns: u64::from(column)..u64::from(column).saturating_add(u64::from(span.columns)),
+            rows: u64::from(row)
+                ..u64::from(row)
+                    .saturating_add(u64::from(span.rows))
+                    .min(u64::from(MAX_ROWS)),
+            columns: u64::from(column)
+                ..u64::from(column)
+                    .saturating_add(u64::from(span.columns))
+                    .min(u64::from(MAX_COLUMNS)),
         };
-        self.change_runs(&area, &mut |cell| {
+        self.change_runs(&area, &[], &mut |_, _, cell| {
             if is_covered(cell) {
                 rename_cell(cell, "table-cell", &prefixes);
             }
@@ -741,20 +827,182 @@ impl Sheet {
         }
     }
 
-    /// Calls `change` on every run of cells inside `area` that exists,
-    /// runs cut at its edges first.
-    fn change_runs(&mut self, area: &Area, change: &mut dyn FnMut(&mut Element)) {
+    /// Calls `change` with every run of cells inside `area`, its row's
+    /// default cell style and the column it starts at. The rows must exist ([`Sheet::cell_mut`]
+    /// on the far corner); rows shorter than the area get an empty run up
+    /// to it, and runs are cut at its edges and at `cuts` first.
+    fn change_runs(
+        &mut self,
+        area: &Area,
+        cuts: &[u64],
+        change: &mut dyn FnMut(Option<&str>, u64, &mut Element),
+    ) {
         let prefixes = Arc::clone(&self.prefixes);
         let children = &mut self.element.children;
         cut(children, &ROWS, area.rows.start, &prefixes);
         cut(children, &ROWS, area.rows.end, &prefixes);
         let mut start = 0;
-        each_in(children, &ROWS, &area.rows, &mut start, &mut |row| {
-            cut(&mut row.children, &CELLS, area.columns.start, &prefixes);
-            cut(&mut row.children, &CELLS, area.columns.end, &prefixes);
+        each_in(children, &ROWS, &area.rows, &mut start, &mut |_, row| {
+            pad(row, area.columns.end, &prefixes);
+            let mut at: Vec<u64> = [area.columns.start, area.columns.end]
+                .into_iter()
+                .chain(cuts.iter().copied())
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            cut_cells(row, &at, &prefixes);
+            let default = row
+                .attribute(namespace::TABLE, "default-cell-style-name")
+                .map(str::to_owned);
             let mut start = 0;
-            each_in(&mut row.children, &CELLS, &area.columns, &mut start, change);
+            each_in(
+                &mut row.children,
+                &CELLS,
+                &area.columns,
+                &mut start,
+                &mut |column, cell| change(default.as_deref(), column, cell),
+            );
         });
+    }
+
+    /// The row at `row`: empty past the sheet's end.
+    pub fn row(&self, row: u32) -> Band {
+        match locate(&self.element.children, &ROWS, u64::from(row)) {
+            Ok(found) => {
+                element_at(&self.element.children, &found.path).map_or_else(Band::default, band)
+            }
+            Err(_) => Band::default(),
+        }
+    }
+
+    /// The column at `column`, as for rows.
+    pub fn column(&self, column: u32) -> Band {
+        match locate(&self.element.children, &COLUMNS, u64::from(column)) {
+            Ok(found) => {
+                element_at(&self.element.children, &found.path).map_or_else(Band::default, band)
+            }
+            Err(_) => Band::default(),
+        }
+    }
+
+    /// The style the cell at `row` and `column` has: its own, else its
+    /// row's default, else its column's.
+    pub fn cell_style(&self, row: u32, column: u32) -> Option<String> {
+        self.cell(row, column)
+            .style
+            .or_else(|| self.row(row).cell_style)
+            .or_else(|| self.column(column).cell_style)
+    }
+
+    /// Gives every cell in `range` the style `change` makes of the style
+    /// it has ([`Sheet::cell_style`]), a run of cells at a time: `change`
+    /// is called once for each run, so it should remember what it made.
+    ///
+    /// # Errors
+    /// A range of no cells or past the sheet; [`SheetError::TooLarge`]
+    /// past [`MAX_RESTYLED_RUNS`], and nothing changed.
+    pub(crate) fn restyle_cells(
+        &mut self,
+        range: CellRange,
+        change: &mut dyn FnMut(Option<&str>) -> String,
+    ) -> Result<(), SheetError> {
+        let area = self.area_in_sheet(range)?;
+        // Where the columns' default cell styles change inside the range,
+        // the cells are cut, as each part's style differs.
+        let mut columns: Vec<(u64, Option<String>)> = Vec::new();
+        let mut declared = 0;
+        for_each_band(
+            &self.element.children,
+            &COLUMNS,
+            &mut declared,
+            &mut |at, repeat, column| {
+                let end = at.saturating_add(repeat);
+                if end > area.columns.start && at < area.columns.end {
+                    columns.push((at.max(area.columns.start), band(column).cell_style));
+                }
+            },
+        );
+        // Columns past the declared ones have no default.
+        if declared < area.columns.end {
+            columns.push((declared.max(area.columns.start), None));
+        }
+        let cuts: Vec<u64> = columns.iter().map(|(at, _)| *at).collect();
+        let mut edges = cuts.clone();
+        edges.push(area.columns.end);
+        if !within_restyle_limits(&self.element.children, &area, &edges) {
+            return Err(SheetError::TooLarge);
+        }
+        // Inside the sheet, checked above: no overflow.
+        self.cell_mut(
+            range.row + range.span.rows - 1,
+            range.column + range.span.columns - 1,
+        )?;
+        let prefixes = Arc::clone(&self.prefixes);
+        self.change_runs(&area, &cuts, &mut |row_default, column, cell| {
+            let column_default = match columns.binary_search_by(|(at, _)| at.cmp(&column)) {
+                Ok(index) => columns.get(index),
+                Err(index) => index.checked_sub(1).and_then(|index| columns.get(index)),
+            }
+            .and_then(|(_, style)| style.as_deref());
+            let style = cell
+                .attribute(namespace::TABLE, "style-name")
+                .or(row_default)
+                .or(column_default)
+                .map(str::to_owned);
+            let style = change(style.as_deref());
+            set_table_attribute(cell, "style-name", &style, &prefixes);
+        });
+        Ok(())
+    }
+
+    /// Gives the rows or columns `places` the style `change` makes of the
+    /// style each run has, as for cells.
+    ///
+    /// # Errors
+    /// No places, or past the sheet.
+    pub(crate) fn restyle_bands(
+        &mut self,
+        bands: Bands,
+        places: std::ops::Range<u32>,
+        change: &mut dyn FnMut(Option<&str>) -> String,
+    ) -> Result<(), SheetError> {
+        let (axis, most) = match bands {
+            Bands::Rows => (&ROWS, MAX_ROWS),
+            Bands::Columns => (&COLUMNS, MAX_COLUMNS),
+        };
+        if places.is_empty() || places.end > most {
+            return Err(SheetError::BadRange);
+        }
+        // They exist up to the last.
+        match bands {
+            Bands::Rows => self.cell_mut(places.end - 1, 0)?,
+            Bands::Columns => self.cell_mut(0, places.end - 1)?,
+        };
+        let prefixes = Arc::clone(&self.prefixes);
+        let places = u64::from(places.start)..u64::from(places.end);
+        let children = &mut self.element.children;
+        cut(children, axis, places.start, &prefixes);
+        cut(children, axis, places.end, &prefixes);
+        let mut start = 0;
+        each_in(children, axis, &places, &mut start, &mut |_, band| {
+            let style = band
+                .attribute(namespace::TABLE, "style-name")
+                .map(str::to_owned);
+            let style = change(style.as_deref());
+            set_table_attribute(band, "style-name", &style, &prefixes);
+        });
+        Ok(())
+    }
+
+    /// `range` in 64-bit places, if it is cells inside the sheet.
+    fn area_in_sheet(&self, range: CellRange) -> Result<Area, SheetError> {
+        let area = Area::of(&range);
+        let inside =
+            area.rows.end <= u64::from(MAX_ROWS) && area.columns.end <= u64::from(MAX_COLUMNS);
+        if range.span.rows == 0 || range.span.columns == 0 || !inside {
+            return Err(SheetError::BadRange);
+        }
+        Ok(area)
     }
 
     /// The cell at `row` and `column` as a run of its own, rows, cells and
@@ -831,6 +1079,23 @@ impl Sheet {
     }
 }
 
+/// Adds an empty run of cells to `row` if it ends before `end`, after
+/// its last cell.
+fn pad(row: &mut Element, end: u64, prefixes: &SheetPrefixes) {
+    let have = row_cells(row).fold(0u64, |sum, cell| sum.saturating_add(CELLS.repeat(cell)));
+    if have >= end {
+        return;
+    }
+    let mut filler = table_element(prefixes, "table-cell");
+    set_count(&mut filler, CELLS.repeat, end - have, prefixes);
+    let at = row
+        .children
+        .iter()
+        .rposition(|node| matches!(node, Node::Element(cell) if CELLS.is_item(cell)))
+        .map_or(row.children.len(), |at| at + 1);
+    row.children.insert(at, Node::Element(filler));
+}
+
 /// A new row of one empty cell.
 fn new_row(prefixes: &SheetPrefixes) -> Element {
     let mut row = table_element(prefixes, "table-row");
@@ -881,6 +1146,111 @@ fn element_at<'a>(children: &'a [Node], path: &[usize]) -> Option<&'a Element> {
 /// The cells of `row`.
 fn row_cells(row: &Element) -> impl Iterator<Item = &Element> {
     row.elements().filter(|cell| CELLS.is_item(cell))
+}
+
+/// Whether restyling `area` of the table `children`, cutting each row's
+/// cells at `cuts` (the area's end among them), stays within
+/// [`MAX_RESTYLED_RUNS`] and [`MAX_RESTYLED_BYTES`]. One pass over the
+/// rows in the area, before anything changes.
+fn within_restyle_limits(children: &[Node], area: &Area, cuts: &[u64]) -> bool {
+    let cut_count = u64::try_from(cuts.len()).unwrap_or(u64::MAX);
+    let mut runs: u64 = 0;
+    let mut bytes: u64 = 0;
+    let mut start = 0;
+    for_each_band(children, &ROWS, &mut start, &mut |at, repeat, row| {
+        let end = at.saturating_add(repeat);
+        if end <= area.rows.start || at >= area.rows.end {
+            return;
+        }
+        // A row run across an edge of the area is cut, copied whole.
+        if at < area.rows.start || end > area.rows.end {
+            bytes = bytes.saturating_add(copy_size(row));
+        }
+        // Each cut, the padding and the area's start make a run.
+        runs = runs.saturating_add(cut_count.saturating_add(2));
+        let mut column: u64 = 0;
+        for cell in row_cells(row) {
+            let after = column.saturating_add(CELLS.repeat(cell));
+            if after > area.columns.start && column < area.columns.end {
+                runs = runs.saturating_add(1);
+                let inside = cuts
+                    .iter()
+                    .chain([&area.columns.start])
+                    .filter(|at| **at > column && **at < after)
+                    .count();
+                if inside > 0 {
+                    let copies = u64::try_from(inside).unwrap_or(u64::MAX);
+                    bytes = bytes.saturating_add(copies.saturating_mul(copy_size(cell)));
+                }
+            }
+            column = after;
+        }
+    });
+    // Rows the sheet doesn't have yet are added: a run of them, cut.
+    if start < area.rows.end {
+        runs = runs.saturating_add(cut_count.saturating_add(3));
+    }
+    runs <= MAX_RESTYLED_RUNS && bytes <= MAX_RESTYLED_BYTES
+}
+
+/// About how many bytes copying `element` takes: its names, values and
+/// text, and a little for each element and attribute.
+fn copy_size(element: &Element) -> u64 {
+    let length = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let mut size: u64 = 0;
+    let mut stack = vec![element];
+    while let Some(element) = stack.pop() {
+        size = size.saturating_add(64 + length(element.name.len()));
+        for attribute in &element.attributes {
+            size = size.saturating_add(length(attribute.name.len() + attribute.value.len() + 32));
+        }
+        for node in &element.children {
+            match node {
+                Node::Element(child) => stack.push(child),
+                Node::Text(text) | Node::Comment(text) | Node::ProcessingInstruction(text) => {
+                    size = size.saturating_add(length(text.len()));
+                }
+            }
+        }
+    }
+    size
+}
+
+/// The row or column `element` as a [`Band`].
+fn band(element: &Element) -> Band {
+    let table = |local| {
+        element
+            .attribute(namespace::TABLE, local)
+            .map(str::to_owned)
+    };
+    Band {
+        style: table("style-name"),
+        cell_style: table("default-cell-style-name"),
+        hidden: table("visibility").is_some_and(|visibility| visibility != "visible"),
+    }
+}
+
+/// Calls `visit` with each run of `axis` among `children`, through
+/// groups: where it starts (from `start`), how many it stands for, and
+/// the run.
+fn for_each_band(
+    children: &[Node],
+    axis: &Axis,
+    start: &mut u64,
+    visit: &mut dyn FnMut(u64, u64, &Element),
+) {
+    for node in children {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        if axis.is_item(element) {
+            let repeat = axis.repeat(element);
+            visit(*start, repeat, element);
+            *start = start.saturating_add(repeat);
+        } else if axis.is_group(element) {
+            for_each_band(&element.children, axis, start, visit);
+        }
+    }
 }
 
 /// Calls `visit` with each row run among `children`, through groups, and
