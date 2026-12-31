@@ -1769,3 +1769,86 @@ async fn documents_download_as_markdown_and_web_pages(pool: PgPool) {
     let (status, _, _) = fetch(&app, Method::GET, &format!("{base}md"), "", &[]).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "signed in only");
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn spreadsheets_download_as_excel_workbooks_and_csv(pool: PgPool) {
+    let (app, cookie, library, _store) = setup(pool).await;
+    let fixture = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods");
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{library}/upload?path=/Budget.ods"),
+        &cookie,
+        "application/octet-stream",
+        fixture.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let base = format!("/api/v1/libraries/{library}/export?path=/Budget.ods&format=");
+    let (status, headers, body) =
+        fetch(&app, Method::GET, &format!("{base}xlsx"), &cookie, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let media_type = text(&headers, header::CONTENT_TYPE);
+    assert!(media_type.ends_with("spreadsheetml.sheet"), "{media_type}");
+    let disposition = text(&headers, header::CONTENT_DISPOSITION);
+    assert!(disposition.contains("Budget.xlsx"), "{disposition}");
+    assert!(body.starts_with(b"PK"), "a zip");
+
+    // The first sheet unless another is named; of several, its name in
+    // the file's.
+    let (status, headers, body) =
+        fetch(&app, Method::GET, &format!("{base}csv"), &cookie, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let media_type = text(&headers, header::CONTENT_TYPE);
+    assert!(media_type.starts_with("text/csv"), "{media_type}");
+    let disposition = text(&headers, header::CONTENT_DISPOSITION);
+    assert!(disposition.contains("Budget - Budget.csv"), "{disposition}");
+    let csv = String::from_utf8(body).expect("UTF-8");
+    assert!(csv.starts_with("Item,Cost,Date,Share\r\n"), "{csv}");
+    let (status, headers, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}csv&sheet=1"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let disposition = text(&headers, header::CONTENT_DISPOSITION);
+    assert!(disposition.contains("Budget - Notes.csv"), "{disposition}");
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("{base}csv&sheet=2"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no third sheet");
+
+    // A text document isn't a spreadsheet, nor the other way round.
+    let document = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-text.odt");
+    let (status, body) = send(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/libraries/{library}/upload?path=/Notes.odt"),
+        &cookie,
+        "application/octet-stream",
+        document.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, _) = fetch(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{library}/export?path=/Notes.odt&format=xlsx"),
+        &cookie,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not a spreadsheet");
+    let (status, _, _) = fetch(&app, Method::GET, &format!("{base}docx"), &cookie, &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not a text document");
+    let (status, _, _) = fetch(&app, Method::GET, &format!("{base}xlsx"), "", &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "signed in only");
+}

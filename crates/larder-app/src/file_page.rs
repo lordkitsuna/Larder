@@ -170,6 +170,15 @@ fn FileView(preview: FileShown) -> impl IntoView {
             <a class="button subtle" href=href("docx") download rel="external" title="Download as a Word file">"Word"</a>
         }
     });
+    // An OpenDocument spreadsheet also downloads as an Excel workbook,
+    // and its first sheet as CSV (D-105): what was last saved.
+    let sheet_exports = (viewer == Viewer::Spreadsheet && is_ods(&name) && html.is_some()).then(|| {
+        let href = |format: &str| format!("{}&format={format}", export_href(&library.id, &path));
+        view! {
+            <a class="button subtle" href=href("xlsx") download rel="external" title="Download as an Excel workbook">"Excel"</a>
+            <a class="button subtle" href=href("csv") download rel="external" title="Download the first sheet as CSV">"CSV"</a>
+        }
+    });
     // Documents open for editing for those who may change them (D-078).
     let editable = (viewer == Viewer::Document && !word && can_write)
         .then(|| html.clone().zip(version))
@@ -260,6 +269,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
                     <button type="button" class="button subtle" on:click=move |_| open(FileDialog::Delete)>"Delete"</button>
                 })}
                 {exports}
+                {sheet_exports}
                 <a class="button" href=download_href(&library.id, &path) download rel="external">"Download"</a>
             </div>
         </div>

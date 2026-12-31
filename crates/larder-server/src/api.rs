@@ -671,13 +671,18 @@ async fn document_picture(
 struct ExportQuery {
     /// The document.
     path: String,
-    /// `md`, `html` or `docx`.
+    /// `md`, `html`, `docx`, `xlsx` or `csv`.
     format: String,
+    /// For `csv`: the sheet, from 0.
+    #[serde(default)]
+    sheet: usize,
 }
 
 /// `GET /libraries/{library}/export?path=/a.odt&format=md`: a text
 /// document downloaded as Markdown, as a web page (D-084) or as a Word
-/// file (D-085). 404 if it isn't one Larder reads.
+/// file (D-085); a spreadsheet as an Excel workbook (`xlsx`) or a sheet
+/// of it (`&sheet=`, from 0) as CSV (D-105). 404 if it isn't one Larder
+/// reads.
 async fn document_export(
     State(state): State<AppState>,
     SignedIn(user): SignedIn,
@@ -688,10 +693,12 @@ async fn document_export(
         "md" => larder_service::ExportFormat::Markdown,
         "html" => larder_service::ExportFormat::WebPage,
         "docx" => larder_service::ExportFormat::Word,
+        "xlsx" => larder_service::ExportFormat::Excel,
+        "csv" => larder_service::ExportFormat::Csv(query.sheet),
         _ => {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
-                "the format is md, html or docx".to_owned(),
+                "the format is md, html, docx, xlsx or csv".to_owned(),
             ));
         }
     };

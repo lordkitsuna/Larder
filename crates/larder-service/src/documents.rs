@@ -236,7 +236,8 @@ pub async fn document_picture(
     Ok(picture)
 }
 
-/// A format a text document is downloaded as (D-084).
+/// A format an office file is downloaded as: a text document's (D-084)
+/// or a spreadsheet's (D-105).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
     /// Markdown, `.md`.
@@ -245,6 +246,10 @@ pub enum ExportFormat {
     WebPage,
     /// A Word file, `.docx` (D-085).
     Word,
+    /// An Excel workbook, `.xlsx`.
+    Excel,
+    /// One sheet, by its place from 0, as CSV.
+    Csv(usize),
 }
 
 impl ExportFormat {
@@ -255,6 +260,8 @@ impl ExportFormat {
             Self::Markdown => "md",
             Self::WebPage => "html",
             Self::Word => "docx",
+            Self::Excel => "xlsx",
+            Self::Csv(_) => "csv",
         }
     }
 
@@ -265,11 +272,13 @@ impl ExportFormat {
             Self::Markdown => "text/markdown; charset=utf-8",
             Self::WebPage => "text/html; charset=utf-8",
             Self::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            Self::Excel => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            Self::Csv(_) => "text/csv; charset=utf-8",
         }
     }
 }
 
-/// A text document converted for download.
+/// An office file converted for download.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentExport {
     /// The file's name: the document's, with the format's extension.
@@ -278,9 +287,10 @@ pub struct DocumentExport {
     pub bytes: Vec<u8>,
 }
 
-/// The document at `path`, read as `user`, as `format`. `None` if it
-/// isn't a text document Larder can read, or is past the limits
-/// [`document_preview`] keeps to.
+/// The office file at `path`, read as `user`, as `format`. `None` if it
+/// isn't a text document (or, for a spreadsheet's formats, an
+/// OpenDocument spreadsheet) Larder can read, has no such sheet, or is
+/// past the limits [`document_preview`] keeps to.
 pub async fn document_export(
     database: &Database,
     store: Arc<ChunkStore>,
@@ -297,7 +307,7 @@ pub async fn document_export(
         .rsplit_once('.')
         .map_or(file_name.as_str(), |(stem, _)| stem)
         .to_owned();
-    let name = format!("{stem}.{}", format.extension());
+    let mut name = format!("{stem}.{}", format.extension());
     // The permit first: the read holds the whole document in memory.
     let permit = RENDERING
         .acquire()
@@ -306,18 +316,37 @@ pub async fn document_export(
     let Some((bytes, _)) = read_document(database, store, user, id, path, None).await? else {
         return Ok(None);
     };
-    let bytes = tokio::task::spawn_blocking(move || {
+    let export = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let editor = larder_odf::Editor::open(&bytes, &Limits::default()).ok()?;
-        match format {
-            ExportFormat::Markdown => editor.to_markdown().map(String::into_bytes),
-            ExportFormat::WebPage => editor.to_web_page(&stem).map(String::into_bytes),
-            ExportFormat::Word => editor.to_docx(),
-        }
+        let limits = Limits::default();
+        let text = || larder_odf::Editor::open(&bytes, &limits).ok();
+        let spreadsheet = || larder_odf::Spreadsheet::open(&bytes, &limits).ok();
+        let bytes = match format {
+            ExportFormat::Markdown => text()?.to_markdown().map(String::into_bytes),
+            ExportFormat::WebPage => text()?.to_web_page(&stem).map(String::into_bytes),
+            ExportFormat::Word => text()?.to_docx(),
+            ExportFormat::Excel => spreadsheet()?.to_xlsx(),
+            ExportFormat::Csv(sheet) => {
+                let spreadsheet = spreadsheet()?;
+                // One sheet of several is named in the file's name.
+                if spreadsheet.sheets().nth(1).is_some() {
+                    let sheet_name: String = spreadsheet
+                        .sheets()
+                        .nth(sheet)?
+                        .name()
+                        .chars()
+                        .filter(|c| !matches!(c, '/' | '\\') && !c.is_control())
+                        .collect();
+                    name = format!("{stem} - {sheet_name}.csv");
+                }
+                spreadsheet.to_csv(sheet).map(String::into_bytes)
+            }
+        }?;
+        Some(DocumentExport { name, bytes })
     })
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?;
-    Ok(bytes.map(|bytes| DocumentExport { name, bytes }))
+    Ok(export)
 }
 
 /// Makes a text document of the Word file at `path`, beside it: the same

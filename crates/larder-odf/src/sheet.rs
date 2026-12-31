@@ -846,6 +846,52 @@ impl Sheet {
         (!over).then_some(window)
     }
 
+    /// Calls `visit` with each run of rows, through groups: the rows it
+    /// covers (within [`MAX_ROWS`]), the run as a [`Band`], and its cell
+    /// runs, empty ones too, each with the columns it covers (within
+    /// [`MAX_COLUMNS`]). One pass over the sheet.
+    pub(crate) fn for_each_row_run(&self, visit: &mut RowRunVisitor<'_>) {
+        let mut start: u64 = 0;
+        for_each_row(&self.element.children, &mut |row: &Element, repeat: u64| {
+            let rows = clamp(start, MAX_ROWS)..clamp(start.saturating_add(repeat), MAX_ROWS);
+            start = start.saturating_add(repeat);
+            if rows.is_empty() {
+                return;
+            }
+            let mut column: u64 = 0;
+            let mut cells = Vec::new();
+            for cell in row_cells(row) {
+                let across = CELLS.repeat(cell);
+                let columns =
+                    clamp(column, MAX_COLUMNS)..clamp(column.saturating_add(across), MAX_COLUMNS);
+                column = column.saturating_add(across);
+                if !columns.is_empty() {
+                    cells.push((columns, read_cell(cell)));
+                }
+            }
+            visit(rows, band(row), cells);
+        });
+    }
+
+    /// Each run of columns: the columns it covers (within
+    /// [`MAX_COLUMNS`]) and the run as a [`Band`].
+    pub(crate) fn column_runs(&self) -> Vec<(Range<u32>, Band)> {
+        let mut runs = Vec::new();
+        let mut start = 0;
+        for_each_band(
+            &self.element.children,
+            &COLUMNS,
+            &mut start,
+            &mut |at: u64, repeat: u64, element: &Element| {
+                let columns = clamp(at, MAX_COLUMNS)..clamp(at.saturating_add(repeat), MAX_COLUMNS);
+                if !columns.is_empty() {
+                    runs.push((columns, band(element)));
+                }
+            },
+        );
+        runs
+    }
+
     /// The columns' default cell styles, run by run, within
     /// [`MAX_COLUMNS`]: one pass over the columns.
     pub(crate) fn column_cell_styles(&self) -> Vec<(Range<u32>, Option<String>)> {
@@ -1123,6 +1169,10 @@ pub struct WindowRow {
     /// short ([`MAX_WINDOW_TEXT`]).
     pub cells: Vec<(Cell, Option<String>)>,
 }
+
+/// What [`Sheet::for_each_row_run`] calls: rows, their run, and its
+/// cell runs.
+pub(crate) type RowRunVisitor<'v> = dyn FnMut(Range<u32>, Band, Vec<(Range<u32>, Cell)>) + 'v;
 
 /// What [`Sheet::for_each_cell_run`] calls: the rows and columns of a
 /// run, its cell, and its row's default cell style.

@@ -3766,3 +3766,69 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   reads the first back; a unit test covers the names; the e2e test
   makes one, types, saves and reloads, without a page load, and makes
   an unnamed one.
+
+## D-105 Spreadsheets as Excel workbooks and CSV (2026-12-31)
+- Context: step 16.3f. Spreadsheets edited in Larder should leave it in
+  the formats other programs take: Excel's, and CSV. The `.ods` itself
+  is the plain Download.
+- Decision: `larder-odf` writes SpreadsheetML itself (`xlsx_export.rs`),
+  zipped as Word files are (D-085):
+  - values with their kinds, and shared strings, since LibreOffice
+    reads an empty inline string as an empty cell;
+  - formulas in Excel's syntax with their last results; `fullCalcOnLoad`
+    asks for them to be worked out again. Sheet names are always quoted,
+    and `COM.MICROSOFT.` functions are written as `_xlfn.`;
+  - cell styles: fonts, fills, borders, alignment, wrapping and number
+    formats, with conditions as Excel's sections;
+  - merges, within Excel's 1,048,576 rows, and never overlapping when
+    repeated; column widths, row heights, hidden rows and columns, and
+    frozen panes;
+  - sheet names cut to Excel's 31 characters, with none used twice.
+
+  A formula Excel can't hold as written keeps only its value. That
+  covers another namespace, a range across sheets, another file, a
+  sheet the workbook lacks, unions (`~`) and intersections (`!`) of
+  references, array constants, and other programs' functions
+  (`ORG.OPENOFFICE.`).
+
+  Dates and times whose format Excel can't write (eras, quarters, weeks)
+  are shown as ISO dates. CSV (RFC 4180, CRLF, UTF-8 without a byte
+  order mark) holds one sheet, each cell as shown, up to the last row and
+  column that hold something. The cells are written as they are, with
+  nothing escaped against spreadsheet formula injection, as other
+  programs do.
+
+  The sizes are capped: a workbook's XML is at most `MAX_XLSX_XML`
+  (128 MiB) in all and a sheet's CSV at most `MAX_CSV` (64 MiB). Both
+  are checked while each repeated cell is written, so a long text
+  repeated across a sheet stops at the cap. Past either, the export
+  answers 404.
+
+  `/api/v1/libraries/{id}/export` takes `format=xlsx`, or `format=csv`
+  with `&sheet=` (from 0). A CSV of one sheet among several is named
+  "name - sheet.csv". The export reads what was last saved, under the
+  rendering permit, in a blocking task. The file page of an `.ods`
+  offers "Excel" and "CSV" (the first sheet), and the editor's sheet
+  menu has "Download as CSV" for the sheet shown. That link is offered
+  only while no edits wait to be saved, so the sheet's place is the
+  saved one.
+- Gaps:
+  - Locale-specific separators (a German decimal comma) aren't
+    written, since there are no `[$-407]` codes.
+  - At most two conditions of a format are written.
+  - Not exported: charts, pictures, comments, validations, conditional
+    formatting, named ranges and print settings.
+  - LibreOffice 26.8 reads some things in an `.xlsx` differently from
+    an `.ods`, and its own export does the same: `NOT` of an empty
+    string, and a lone `#REF!` read as `#NAME?`.
+- Consequences: unit tests cover formulas, number formats, borders, CSV
+  quoting and the limits. Integration tests check:
+  - the budget fixture reads back through Larder's own Excel reader
+    with the same shown values;
+  - kinds, styles, merges and panes are kept;
+  - sheet names are made Excel's;
+  - CSV matches what is shown.
+
+  An API test fetches both formats, and the e2e test downloads them from
+  the page. LibreOffice reading the fixtures' workbooks gives the same
+  values as reading the `.ods` files, apart from the gaps above.

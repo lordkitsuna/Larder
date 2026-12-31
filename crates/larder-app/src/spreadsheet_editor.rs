@@ -14,6 +14,7 @@ use larder_odf::VerticalAlign;
 use leptos::prelude::*;
 
 use crate::document_editor::SaveState;
+use crate::format::export_href;
 
 /// The spreadsheet at `path` of library `library_id`, editable: `html`
 /// is the server's preview of `version`, shown until the file is open.
@@ -103,6 +104,13 @@ pub fn SpreadsheetEditor(
     });
     // Toolbar buttons leave the keys with the grid.
     let keep_focus = |event: web_sys::MouseEvent| event.prevent_default();
+    // The saved file is what is shown: no edits wait to be saved.
+    let saved_shown = move || {
+        matches!(
+            state.get(),
+            SaveState::Saved | SaveState::Loading | SaveState::Unavailable(_)
+        )
+    };
     let locked = move || {
         matches!(
             state.get(),
@@ -374,6 +382,21 @@ pub fn SpreadsheetEditor(
                                 close_menu();
                                 client::delete_sheet(shown_sheet.get_untracked());
                             }>"Delete"</button>
+                        // The sheet as last saved, as CSV (D-105): offered
+                        // only while that is what is shown, so the sheet's
+                        // place is the saved one.
+                        <a role="menuitem" download rel="external"
+                            aria-disabled=move || (!saved_shown()).then_some("true")
+                            title=move || (!saved_shown()).then_some("Once the last edits are saved")
+                            href=move || saved_shown().then(|| {
+                                let (library, path) = place.get_value();
+                                format!(
+                                    "{}&format=csv&sheet={}",
+                                    export_href(&library, &path),
+                                    shown_sheet.get()
+                                )
+                            })
+                            on:click=move |_| close_menu()>"Download as CSV"</a>
                     </div>
                 </details>
             </nav>

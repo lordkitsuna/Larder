@@ -45,6 +45,7 @@ mod spreadsheet;
 mod style_sheet;
 mod style_writer;
 mod text_document;
+mod xlsx_export;
 mod xml_document;
 
 pub use block::Block;

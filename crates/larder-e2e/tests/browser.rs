@@ -2852,6 +2852,41 @@ async fn new_spreadsheets_open_for_editing() {
     page.reload().await.expect("the page reloads");
     wait_for_text(page, ".editor-status", "All changes saved").await;
     wait_for_text(page, cell, "42").await;
+    // It downloads as an Excel workbook and as CSV, from the file's
+    // buttons and its sheet's menu (D-105).
+    let fetched: Vec<String> = page
+        .evaluate(
+            "(async () => {
+                const link = text => [...document.querySelectorAll('a.button')]
+                    .find(a => a.textContent === text);
+                const excel = await fetch(link('Excel').href);
+                const bytes = new Uint8Array(await excel.arrayBuffer());
+                const csv = await fetch(link('CSV').href);
+                const menu = document.querySelector('.sheet-menu-items a');
+                const sheet = await fetch(menu.href);
+                return [
+                    excel.headers.get('content-type'),
+                    String.fromCharCode(bytes[0], bytes[1]),
+                    await csv.text(),
+                    menu.textContent,
+                    await sheet.text(),
+                ];
+            })()",
+        )
+        .await
+        .expect("the downloads load")
+        .into_value()
+        .expect("strings");
+    assert_eq!(
+        fetched,
+        [
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "PK",
+            "42\r\n",
+            "Download as CSV",
+            "42\r\n",
+        ]
+    );
 
     // A second, unnamed: the default name.
     click_text(page, ".breadcrumbs a.crumb", "Sums").await;

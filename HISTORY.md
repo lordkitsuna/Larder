@@ -1128,3 +1128,7 @@ alignment (D-103).
 ## 16.3e New spreadsheets (2026-12-31)
 "+ New Spreadsheet" in a folder makes an empty spreadsheet and opens it
 in the editor (D-104).
+
+## 16.3f Spreadsheet downloads (2026-12-31)
+Spreadsheets download as Excel workbooks, written by Larder, and each
+sheet as CSV (D-105).
