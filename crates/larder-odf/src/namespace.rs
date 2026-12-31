@@ -34,3 +34,6 @@ pub const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub const XML: &str = "http://www.w3.org/XML/1998/namespace";
 /// Namespace declarations (`xmlns`, `xmlns:p`).
 pub const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
+/// `calcext:` LibreOffice's extensions to spreadsheets: a cell's
+/// value type again, with `error` among them.
+pub const CALCEXT: &str = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0";

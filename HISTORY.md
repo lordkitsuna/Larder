@@ -1060,3 +1060,10 @@ PDF files are now found by the words on their pages, with snippets
 (D-094). Each PDF is read by a separate process with its own memory and
 time limits, so a damaged or hostile file fails on its own and is listed
 under Admin, Storage. Scans without a text layer aren't searchable.
+
+## 16.1a The spreadsheet model (2026-12-30)
+`larder-odf` opens OpenDocument spreadsheets for editing: sheets, cells
+and their values, formulas and merges, read and changed through the
+repeated rows and columns ODF stores, so a huge sheet costs no more than
+its file. What isn't changed is written back as it was, and LibreOffice
+opens the result with its formulas recalculated (D-095).

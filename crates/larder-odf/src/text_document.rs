@@ -19,6 +19,7 @@ use crate::StyleSheet;
 use crate::TextBudget;
 use crate::TextProperties;
 use crate::XmlDocument;
+use crate::element;
 use crate::is_paragraph;
 use crate::namespace;
 use crate::read_blocks;
@@ -212,27 +213,7 @@ impl TextDocument {
     /// that is taken.
     pub fn prefix(&mut self, uri: &str, preferred: &str) -> String {
         let rebound = self.inner_prefixes();
-        let root = &mut self.content.root;
-        let bound = root.attributes.iter().find_map(|attribute| {
-            let prefix = attribute.declared_prefix()?;
-            let usable = !prefix.is_empty() && attribute.value == uri && !rebound.contains(prefix);
-            usable.then(|| prefix.to_owned())
-        });
-        if let Some(prefix) = bound {
-            return prefix;
-        }
-        let mut prefix = preferred.to_owned();
-        let mut number = 1;
-        while root.declared_namespace(&prefix).is_some() || rebound.contains(&prefix) {
-            number += 1;
-            prefix = format!("{preferred}{number}");
-        }
-        root.attributes.push(Attribute {
-            name: format!("xmlns:{prefix}"),
-            namespace: Some(Arc::from(namespace::XMLNS)),
-            value: uri.to_owned(),
-        });
-        prefix
+        element::bind_prefix(&mut self.content.root, &rebound, uri, preferred)
     }
 
     /// Declares on `content.xml`'s root the namespaces `attributes`

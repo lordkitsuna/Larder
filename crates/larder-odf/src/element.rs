@@ -1,5 +1,6 @@
 //! The nodes of a part's XML tree.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::namespace;
@@ -64,6 +65,14 @@ impl Element {
     /// The child elements, in order.
     pub fn elements(&self) -> impl Iterator<Item = &Element> {
         self.children.iter().filter_map(|child| match child {
+            Node::Element(element) => Some(element),
+            _ => None,
+        })
+    }
+
+    /// The child elements, in order, to change.
+    pub fn elements_mut(&mut self) -> impl Iterator<Item = &mut Element> {
+        self.children.iter_mut().filter_map(|child| match child {
             Node::Element(element) => Some(element),
             _ => None,
         })
@@ -137,4 +146,35 @@ pub(crate) fn qualified(prefix: &str, local: &str) -> String {
 /// The part of a qualified name after its prefix.
 pub(crate) fn local_part(name: &str) -> &str {
     name.split_once(':').map_or(name, |(_, local)| local)
+}
+
+/// The prefix `root` binds to `uri` that none of `rebound` (prefixes
+/// declared again inside the parts being edited) shadows; else
+/// `preferred`, numbered if taken, declared on `root`.
+pub(crate) fn bind_prefix(
+    root: &mut Element,
+    rebound: &HashSet<String>,
+    uri: &str,
+    preferred: &str,
+) -> String {
+    let bound = root.attributes.iter().find_map(|attribute| {
+        let prefix = attribute.declared_prefix()?;
+        let usable = !prefix.is_empty() && attribute.value == uri && !rebound.contains(prefix);
+        usable.then(|| prefix.to_owned())
+    });
+    if let Some(prefix) = bound {
+        return prefix;
+    }
+    let mut prefix = preferred.to_owned();
+    let mut number = 1;
+    while root.declared_namespace(&prefix).is_some() || rebound.contains(&prefix) {
+        number += 1;
+        prefix = format!("{preferred}{number}");
+    }
+    root.attributes.push(Attribute {
+        name: format!("xmlns:{prefix}"),
+        namespace: Some(Arc::from(namespace::XMLNS)),
+        value: uri.to_owned(),
+    });
+    prefix
 }

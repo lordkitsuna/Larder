@@ -3141,3 +3141,83 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   a broken one recorded as failed, a PDF left queued when the reader
   can't run, and PDFs left alone without a reader; the browser test of content search finding a PDF through the
   release binary.
+
+## D-095 Spreadsheets: the sheet model (2026-12-30)
+- Context: 16.1 of the plan, the model the spreadsheet editor works on:
+  sheets, rows and columns with their repeated runs as ODF stores them,
+  cell values, formulas and merges, everything else kept, safe against
+  billions of repeated rows. Done in two parts: this one (16.1a) is
+  cells and sheets; formatting (cell styles, number formats, widths,
+  heights, frozen panes) is 16.1b.
+- Decision:
+  - **`Spreadsheet`** opens `.ods` and `.ots` (the media type is
+    checked), keeps the package and every part but `content.xml` as
+    read, and holds the children of `office:spreadsheet` as sheets
+    and, kept whole in their places, everything else (calculation
+    settings, named ranges, database ranges). It adds, removes (never
+    the last), moves and renames sheets, at most 10,000, and writes the
+    file back, refusing a `content.xml` that wouldn't read back. A
+    file without a sheet isn't opened. `Spreadsheet::new` is one empty
+    sheet, "Sheet1".
+  - **A sheet is its `table:table` element**, not a grid built from it.
+    Rows and columns stay runs (`number-rows-repeated`,
+    `number-columns-repeated`) in their groups (row and column groups,
+    header rows and columns); reading a cell walks the runs. A count
+    from the file is read as at most 2^32 - 1 and sums saturate, so a
+    hostile count can't wrap and shift the cells after it. Changing a cell splits the row run and the cell run it
+    is in into at most three each, the copies identical but for their
+    counts, and nothing else changes. A sheet ending before the cell
+    gets one filler run and the new row, cell or column declaration.
+    So a sheet of a billion repeated rows is one element, and setting
+    a cell in it adds a few. Places past 1,048,576 rows or 16,384
+    columns (LibreOffice's largest sheet) are kept as written but not
+    read or changed.
+  - **Cells**: values by `office:value-type` (number, percentage,
+    currency with its code, date and time as written, boolean, text)
+    and LibreOffice's `calcext:value-type="error"` as an error; text
+    from the paragraphs (spaces, tabs, line breaks; notes left out), at
+    most 1 MiB a cell; a value that doesn't parse reads as its text.
+    The formula is kept as written (`of:=…`); evaluating is 16.2.
+    Setting a cell replaces its value attributes, formula,
+    LibreOffice's stale `calcext:value-type` and paragraphs, and keeps
+    its style, note and everything else. The text shown is written
+    plainly (the program opening the file formats it again; 16.1b
+    formats it), its spaces and tabs as `text:s` and `text:tab` so
+    they don't collapse. An error is written as its text: the program
+    opening the file computes it again. Numbers must be finite; text,
+    formulas, style and sheet names with characters XML can't hold
+    are refused.
+  - **Merges**: a spanning cell and covered cells, as ODF has them.
+    Merging and unmerging change whole runs (cut at the range's edges),
+    never cell by cell, so merging a whole column costs a few elements.
+    Merging refuses one cell, a range past the sheet and one over
+    another merge; covered cells keep their contents as LibreOffice
+    keeps them. Unmerging turns them back into cells. A repeated
+    spanning cell is a merge each time it repeats; the list of merges
+    stops at 65,536, so a few bytes can't ask for billions.
+  - New elements and attributes are written with the prefixes the root
+    binds to their namespaces, unless declared again from `office:body`
+    down; else a prefix is declared on the root. A table attribute
+    added to an element takes the prefix of its other table attributes,
+    never the element's own, which a default namespace leaves empty. The logic is shared with
+    text documents (`bind_prefix`).
+- Consequences: what the editor doesn't touch is written back as it
+  was: an unchanged file's `content.xml` reads back as the same tree
+  and every other part byte for byte. Edits make the file a few
+  elements bigger at most. LibreOffice opens Larder's changes,
+  recalculating the formulas (checked by converting with LibreOffice
+  26.8 headless).
+- Checked: tests of a new spreadsheet, a LibreOffice file's cells and
+  formula, an unchanged file written back, every value type, a sheet of
+  a billion rows of two billion cells changed in one place (under
+  4 KiB, the runs split as described), cells added past the end,
+  a cell's style and note kept and the stale type removed, rows in
+  nested groups and header rows, merges and refusals, bad places and
+  numbers refused, sheets added, moved, renamed and removed in their
+  place, row groups 200 deep and another prefix for the table
+  namespace; and, from the review: counts of 2^64 - 1, a whole-column
+  merge and a sheet-sized merge from a file undone in milliseconds,
+  2^34 repeated merges listed within the limit, a covered cell without
+  its merge starting one, a default namespace and a prefix bound again
+  on `office:body`, sheet moves at their edges, white space and
+  errors written to last, and NaN in a file.
