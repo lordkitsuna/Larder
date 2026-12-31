@@ -8,15 +8,19 @@ use crate::admin_api::AdminCreateUser;
 use crate::admin_api::AdminDeleteLibrary;
 use crate::admin_api::AdminDeleteUser;
 use crate::admin_api::AdminLibraryInfo;
+use crate::admin_api::AdminRebuildSearch;
 use crate::admin_api::AdminResetPassword;
 use crate::admin_api::AdminSetQuota;
 use crate::admin_api::AdminSetRole;
+use crate::admin_api::AdminSetSearch;
 use crate::admin_api::AdminTransferLibrary;
 use crate::admin_api::AdminTurnOffTwoFactor;
 use crate::admin_api::AdminUserInfo;
+use crate::admin_api::SearchAdminInfo;
 use crate::admin_api::StorageInfo;
 use crate::admin_api::UserChoice;
 use crate::admin_api::admin_libraries;
+use crate::admin_api::admin_search;
 use crate::admin_api::admin_storage;
 use crate::admin_api::admin_users;
 use crate::auth::error_message;
@@ -592,6 +596,158 @@ pub fn AdminStoragePage() -> impl IntoView {
                 Ok(stats) => view! { <StorageFigures stats/> }.into_any(),
             })}
         </Transition>
+        <ContentSearch/>
+    }
+}
+
+/// The content search index (D-093): what it holds, its settings, a
+/// rebuild, and the files whose words couldn't be read.
+#[component]
+fn ContentSearch() -> impl IntoView {
+    let save = ServerAction::<AdminSetSearch>::new();
+    let rebuild = ServerAction::<AdminRebuildSearch>::new();
+    let search = Resource::new(
+        move || (save.version().get(), rebuild.version().get()),
+        |_| admin_search(),
+    );
+    view! {
+        <section class="search-admin" aria-labelledby="search-admin-title">
+            <h2 id="search-admin-title" class="section-title">"Content search"</h2>
+            <Transition fallback=|| view! { <p class="empty">"Loading…"</p> }>
+                {move || search.get().map(|result| match result {
+                    Err(error) => view! { <p class="form-error">{error_message(&error)}</p> }.into_any(),
+                    Ok(info) => view! { <SearchSettingsForm info save rebuild/> }.into_any(),
+                })}
+            </Transition>
+        </section>
+    }
+}
+
+/// How a search language is named: PostgreSQL's `simple` reads words of
+/// any language without stemming.
+fn language_label(language: &str) -> String {
+    if language == "simple" {
+        return "Any language (words as written)".to_owned();
+    }
+    let mut chars = language.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+#[component]
+fn SearchSettingsForm(
+    info: SearchAdminInfo,
+    save: ServerAction<AdminSetSearch>,
+    rebuild: ServerAction<AdminRebuildSearch>,
+) -> impl IntoView {
+    let count = |number: i64, one: &str, many: &str| {
+        format!("{number} {}", if number == 1 { one } else { many })
+    };
+    let figures = [
+        (
+            "Index",
+            format_size(info.bytes),
+            count(info.texts, "content indexed", "contents indexed"),
+        ),
+        (
+            "Waiting",
+            info.queued.to_string(),
+            if info.enabled {
+                "Files to read, newest first".to_owned()
+            } else {
+                "Files to read once search is on".to_owned()
+            },
+        ),
+        (
+            "Not indexed",
+            info.failed.to_string(),
+            "Files whose words couldn't be read".to_owned(),
+        ),
+    ];
+    let current = info.language.clone();
+    let mut languages = info.languages;
+    // A language set outside Larder stays chosen, rather than the first.
+    if !languages.contains(&current) {
+        languages.insert(0, current.clone());
+    }
+    let now = info.now;
+    let failures = info.failures;
+    view! {
+        <dl class="storage-figures">
+            {figures
+                .into_iter()
+                .map(|(label, value, detail)| view! {
+                    <div class="storage-figure">
+                        <dt>{label}</dt>
+                        <dd class="storage-value">{value}</dd>
+                        <dd class="muted">{detail}</dd>
+                    </div>
+                })
+                .collect_view()}
+        </dl>
+        <ActionForm action=save attr:class="search-settings">
+            <label class="check">
+                <input type="checkbox" name="enabled" value="on" checked=info.enabled/>
+                " Search the words inside files"
+            </label>
+            <label>
+                "Language "
+                <select name="language">
+                    {languages
+                        .into_iter()
+                        .map(|language| {
+                            let selected = language == current;
+                            let label = language_label(&language);
+                            view! { <option value=language selected=selected>{label}</option> }
+                        })
+                        .collect_view()}
+                </select>
+            </label>
+            <p class="muted">
+                "In a language other than “Any language”, words are found in their other forms (“plans” finds “plan”). A new language reads every file again: until then, fewer files are found by their contents."
+            </p>
+            <button type="submit" class="button">"Save"</button>
+            <ActionError value=save.value()/>
+        </ActionForm>
+        <ActionForm action=rebuild attr:class="search-rebuild">
+            <p class="muted">
+                "Rebuilding reads every file's words again, failed ones too. Search keeps finding what it found meanwhile."
+            </p>
+            <button type="submit" class="button">"Rebuild index"</button>
+            <ActionError value=rebuild.value()/>
+            {move || rebuild.value().with(|value| matches!(value, Some(Ok(())))).then(|| view! {
+                <p class="notice">"Every file is queued to be read again."</p>
+            })}
+        </ActionForm>
+        {(!failures.is_empty()).then(|| view! {
+            <h3 class="section-title">"Files not indexed"</h3>
+            <p class="muted">"Administrators see where and why, not which files: file names stay their owners'."</p>
+            <table class="item-table search-failures">
+                <thead>
+                    <tr>
+                        <th>"Library"</th>
+                        <th>"Why"</th>
+                        <th class="time-cell">"When"</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {failures
+                        .into_iter()
+                        .map(|failure| view! {
+                            <tr>
+                                <td>{failure.library}</td>
+                                <td class="muted">{failure.reason}</td>
+                                <td class="time-cell" title=utc_date_time(failure.failed_at)>
+                                    {relative_time(now, failure.failed_at)}
+                                </td>
+                            </tr>
+                        })
+                        .collect_view()}
+                </tbody>
+            </table>
+        })}
     }
 }
 

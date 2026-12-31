@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-092.
+Decisions: docs/DECISIONS.md D-001 to D-093.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -90,5 +90,5 @@ documents in encrypted libraries (D-086) are done: 14.2 is complete.
 Word files show and open in the editor (D-088), spreadsheets show as
 tables (D-089) and presentations as slides (D-090). Phase 15 is under
 way: text files (D-091) and office files (D-092) are searchable by
-their contents; next, PDF text (15.3), which needs the owner to approve
-a crate.
+their contents, and administrators see and run the index (D-093);
+left, PDF text (15.3), which needs the owner to approve a crate.

@@ -1048,3 +1048,9 @@ OpenDocument text, spreadsheets and presentations, and Word, Excel and
 PowerPoint files are now found by their words, with snippets (D-092).
 Only the parts holding words are unpacked, within limits, so a small
 file that unpacks to gigabytes is refused.
+
+## 15.4 Content search administration (2026-12-30)
+Admin, Storage now shows the content search index: its size, the files
+waiting and the files whose words couldn't be read, with a switch to
+turn content search off, the language words are read in, and a button
+to rebuild the index (D-093).

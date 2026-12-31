@@ -345,3 +345,92 @@ pub async fn admin_storage() -> Result<StorageInfo, ServerFnError> {
         stored_bytes: stats.stored_bytes,
     })
 }
+
+/// A file whose words couldn't be indexed (D-093): its library, not its
+/// name, as administrators see no file names (D-047).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedFileInfo {
+    /// The library of a file with it.
+    pub library: String,
+    /// Why its words couldn't be read.
+    pub reason: String,
+    /// Seconds since 1970.
+    pub failed_at: i64,
+}
+
+/// Content search as the Storage page shows it (D-093).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchAdminInfo {
+    /// Seconds since 1970, for the failures' times.
+    pub now: i64,
+    /// Content search is on.
+    pub enabled: bool,
+    /// The text search configuration words are read with.
+    pub language: String,
+    /// The languages words can be read in.
+    pub languages: Vec<String>,
+    /// Contents indexed.
+    pub texts: i64,
+    /// Bytes the index takes on disk.
+    pub bytes: i64,
+    /// Versions waiting to be indexed.
+    pub queued: i64,
+    /// Versions whose words couldn't be indexed.
+    pub failed: i64,
+    /// The latest of them.
+    pub failures: Vec<FailedFileInfo>,
+}
+
+/// How content search is set up, what the index holds, and what failed.
+#[server(endpoint = "admin_search")]
+pub async fn admin_search() -> Result<SearchAdminInfo, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let search = larder_service::admin_search(&services.database, &user)
+        .await
+        .map_err(server::admin_error)?;
+    Ok(SearchAdminInfo {
+        now: crate::files_api::server::now(),
+        enabled: search.settings.enabled,
+        language: search.settings.language,
+        languages: search.languages,
+        texts: search.status.texts,
+        bytes: search.status.bytes,
+        queued: search.status.queued,
+        failed: search.status.failed,
+        failures: search
+            .failures
+            .into_iter()
+            .map(|failure| FailedFileInfo {
+                library: failure.library,
+                reason: failure.reason,
+                failed_at: failure.failed_at,
+            })
+            .collect(),
+    })
+}
+
+/// Turns content search on (`enabled` sent) or off, in `language`.
+#[server(endpoint = "admin_set_search")]
+pub async fn admin_set_search(
+    enabled: Option<String>,
+    language: String,
+) -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let switch = if enabled.is_some() {
+        larder_service::SearchSwitch::On
+    } else {
+        larder_service::SearchSwitch::Off
+    };
+    larder_service::admin_set_search(&services.database, &user, switch, &language)
+        .await
+        .map_err(server::admin_error)
+}
+
+/// Reads every file's words again.
+#[server(endpoint = "admin_rebuild_search")]
+pub async fn admin_rebuild_search() -> Result<(), ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    larder_service::admin_rebuild_search(&services.database, &user)
+        .await
+        .map_err(server::admin_error)
+}

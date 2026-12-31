@@ -63,10 +63,19 @@ pub struct SearchResults {
     /// There may be more than these.
     pub limited: bool,
     pub results: Vec<SearchResult>,
-    /// Files whose contents match, the newest first.
-    pub contents: Vec<ContentResult>,
-    /// There may be more content matches than these.
-    pub more_contents: bool,
+    /// Files whose contents match.
+    pub contents: ContentMatches,
+}
+
+/// Files whose contents match (D-091).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentMatches {
+    /// The newest first.
+    pub files: Vec<ContentResult>,
+    /// There may be more than these.
+    pub more: bool,
+    /// Content search is turned off on this server (D-093).
+    pub off: bool,
 }
 
 /// Entries whose names contain `term`, and files whose contents match
@@ -82,26 +91,34 @@ pub async fn search_names(term: String) -> Result<SearchResults, ServerFnError> 
     let content_hits = larder_service::search_contents(&services.database, &user, &term)
         .await
         .map_err(server::files_error)?;
+    let contents_off = !larder_service::content_search_enabled(&services.database)
+        .await
+        .map_err(|error| server::files_error(larder_service::FilesError::Database(error)))?;
+    let more = content_hits.len() >= larder_service::CONTENT_SEARCH_LIMIT;
+    let files = content_hits
+        .into_iter()
+        .map(|hit| ContentResult {
+            scope_id: hit.scope.to_string(),
+            scope_name: hit.scope_name,
+            name: hit.path.last().cloned().unwrap_or_default(),
+            path: format!("/{}", hit.path.join("/")),
+            size: hit.size,
+            changed_at: hit.changed_at,
+            snippet: larder_service::snippet_parts(&hit.snippet)
+                .into_iter()
+                .map(|part| SnippetPiece {
+                    text: part.text,
+                    matched: part.matched,
+                })
+                .collect(),
+        })
+        .collect();
     Ok(SearchResults {
-        more_contents: content_hits.len() >= larder_service::CONTENT_SEARCH_LIMIT,
-        contents: content_hits
-            .into_iter()
-            .map(|hit| ContentResult {
-                scope_id: hit.scope.to_string(),
-                scope_name: hit.scope_name,
-                name: hit.path.last().cloned().unwrap_or_default(),
-                path: format!("/{}", hit.path.join("/")),
-                size: hit.size,
-                changed_at: hit.changed_at,
-                snippet: larder_service::snippet_parts(&hit.snippet)
-                    .into_iter()
-                    .map(|part| SnippetPiece {
-                        text: part.text,
-                        matched: part.matched,
-                    })
-                    .collect(),
-            })
-            .collect(),
+        contents: ContentMatches {
+            files,
+            more,
+            off: contents_off,
+        },
         now: server::now(),
         too_short: term.chars().count() < larder_service::MIN_SEARCH_LENGTH,
         limited: hits.len() >= larder_service::SEARCH_LIMIT,
@@ -150,8 +167,12 @@ fn ResultList(results: SearchResults) -> impl IntoView {
         too_short,
         limited,
         results,
-        contents,
-        more_contents,
+        contents:
+            ContentMatches {
+                files: contents,
+                more: more_contents,
+                off: contents_off,
+            },
     } = results;
     if too_short {
         return view! {
@@ -163,6 +184,7 @@ fn ResultList(results: SearchResults) -> impl IntoView {
         return view! {
             <div class="empty-state">
                 <p>"Nothing found for “" {term} "”."</p>
+                {off_note(contents_off)}
                 <p class="muted">"Encrypted libraries aren't searched: their names and contents are sealed."</p>
             </div>
         }
@@ -215,7 +237,16 @@ fn ResultList(results: SearchResults) -> impl IntoView {
             </ul>
         }
     });
-    view! { {names} {matches} }.into_any()
+    view! { {names} {matches} {off_note(contents_off)} }.into_any()
+}
+
+/// Says only names are searched, when content search is off (D-093).
+fn off_note(off: bool) -> Option<impl IntoView> {
+    off.then(|| {
+        view! {
+            <p class="muted search-note">"Only names are searched here: an administrator turned content search off."</p>
+        }
+    })
 }
 
 /// One file whose contents matched: its name, its place and where the

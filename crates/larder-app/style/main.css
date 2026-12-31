@@ -1981,6 +1981,46 @@ tr.checked {
   font-weight: 500;
 }
 
+/* Content search under Admin, Storage (D-093). */
+.search-admin {
+  margin-top: 32px;
+}
+
+.search-admin .section-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.search-admin h3.section-title {
+  margin-top: 24px;
+  font-size: 15px;
+}
+
+.search-settings,
+.search-rebuild {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  max-width: 720px;
+  margin: 16px 0;
+}
+
+.search-settings p,
+.search-rebuild p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.search-settings select {
+  margin-left: 4px;
+}
+
+.search-failures td {
+  overflow-wrap: anywhere;
+}
+
 /* Favorites (D-050): the star shows on hover, and always once set. */
 .star {
   margin-left: 6px;

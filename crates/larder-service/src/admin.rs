@@ -6,6 +6,10 @@ use larder_core::UserId;
 use larder_core::Username;
 use larder_db::Database;
 use larder_db::DatabaseError;
+use larder_db::FailedFile;
+use larder_db::SearchSettings;
+use larder_db::SearchStatus;
+use larder_db::SearchSwitch;
 use larder_db::UserRecord;
 
 use crate::auth::AuthError;
@@ -27,6 +31,8 @@ pub enum AdminError {
     BadQuota,
     #[error("there is no such library")]
     NoLibrary,
+    #[error("there is no such search language")]
+    NoLanguage,
     #[error(transparent)]
     Auth(#[from] AuthError),
     #[error(transparent)]
@@ -275,4 +281,59 @@ pub async fn admin_storage(
 ) -> Result<larder_db::StorageStats, AdminError> {
     require_admin(admin)?;
     Ok(database.storage_stats().await?)
+}
+
+/// The latest failures shown to administrators.
+const FAILURES_SHOWN: i64 = 100;
+
+/// Content search as administrators see it (D-093).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchAdmin {
+    /// Whether it is on, and its language.
+    pub settings: SearchSettings,
+    /// What the index holds and waits for.
+    pub status: SearchStatus,
+    /// The languages words can be read in.
+    pub languages: Vec<String>,
+    /// The latest files whose words couldn't be indexed.
+    pub failures: Vec<FailedFile>,
+}
+
+/// How content search is set up, what the index holds, and what failed.
+pub async fn admin_search(
+    database: &Database,
+    admin: &UserRecord,
+) -> Result<SearchAdmin, AdminError> {
+    require_admin(admin)?;
+    Ok(SearchAdmin {
+        settings: database.search_settings().await?,
+        status: database.search_status().await?,
+        languages: database.search_languages().await?,
+        failures: database.failed_files(FAILURES_SHOWN).await?,
+    })
+}
+
+/// Turns content search on or off and sets its language; a new language
+/// rebuilds the index in it.
+pub async fn admin_set_search(
+    database: &Database,
+    admin: &UserRecord,
+    switch: SearchSwitch,
+    language: &str,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    if database.set_search(switch, language).await? {
+        Ok(())
+    } else {
+        Err(AdminError::NoLanguage)
+    }
+}
+
+/// Reads every file's words again, failed ones too.
+pub async fn admin_rebuild_search(
+    database: &Database,
+    admin: &UserRecord,
+) -> Result<(), AdminError> {
+    require_admin(admin)?;
+    Ok(database.rebuild_search_index().await?)
 }

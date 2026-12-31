@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT q.file_version_id, q.seq, v.content_hash, v.size,\n                      ARRAY(SELECT e.name FROM entries e\n                            JOIN libraries l ON l.id = e.library_id\n                                 AND NOT l.encrypted AND l.deleted_at IS NULL\n                            WHERE e.file_version_id = q.file_version_id\n                            LIMIT 100) AS \"names!\",\n                      EXISTS (SELECT 1 FROM content_text t, search_settings s\n                              WHERE t.content_hash = v.content_hash\n                                AND t.language = s.language) AS \"indexed!\"\n               FROM search_queue q\n               JOIN file_versions v ON v.id = q.file_version_id\n               ORDER BY q.seq DESC\n               LIMIT $1",
+  "query": "SELECT q.file_version_id, q.seq, v.content_hash, v.size,\n                      ARRAY(SELECT e.name FROM entries e\n                            JOIN libraries l ON l.id = e.library_id\n                                 AND NOT l.encrypted AND l.deleted_at IS NULL\n                            WHERE e.file_version_id = q.file_version_id\n                            LIMIT 100) AS \"names!\",\n                      EXISTS (SELECT 1 FROM content_text t, search_settings s\n                              WHERE t.content_hash = v.content_hash\n                                AND t.language = s.language\n                                AND t.read_at >= s.rebuilt_at) AS \"indexed!\"\n               FROM search_queue q\n               JOIN file_versions v ON v.id = q.file_version_id\n               ORDER BY q.seq DESC\n               LIMIT $1",
   "describe": {
     "columns": [
       {
@@ -74,5 +74,5 @@
       null
     ]
   },
-  "hash": "32a373d9bb73b68761ca8107186d359a10a8bd0180a5dbbe4efd142a97df8fc2"
+  "hash": "a71f0ab6a3939803504808471b1f1ace92662f095501eaf63573054f93bcfe91"
 }

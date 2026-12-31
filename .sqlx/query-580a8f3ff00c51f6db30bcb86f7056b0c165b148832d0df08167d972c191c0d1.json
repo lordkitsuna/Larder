@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT n.library AS \"library!\", f.reason,\n                      extract(epoch FROM f.failed_at)::bigint AS \"failed_at!\"\n               FROM search_failures f\n               JOIN LATERAL (\n                   SELECT l.name AS library FROM entries e\n                   JOIN libraries l ON l.id = e.library_id\n                        AND NOT l.encrypted AND l.deleted_at IS NULL\n                   WHERE e.file_version_id = f.file_version_id\n                   ORDER BY l.name LIMIT 1\n               ) n ON true\n               ORDER BY f.failed_at DESC, f.file_version_id\n               LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "library!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "search_failures",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "failed_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "580a8f3ff00c51f6db30bcb86f7056b0c165b148832d0df08167d972c191c0d1"
+}

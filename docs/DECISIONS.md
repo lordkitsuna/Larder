@@ -2994,3 +2994,58 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   called `id`; malformed parts; a database test that finds each fixture
   by its words, a copy named as text read as Word, and a broken `.docx`
   logged; the format list in larder-core.
+
+## D-093 Content search: administration (2026-12-30)
+- Context: 15.4 of the plan: administrators see the index, set its
+  language, rebuild it and can turn content search off (the owner,
+  2026-12-29: one language per server, set by an administrator).
+- Decision:
+  - **Admin, Storage** gains a Content search section: the index's size
+    on disk (texts and word index, `pg_total_relation_size`), the
+    contents indexed in the current language since the last rebuild,
+    the files waiting, and the files whose words couldn't be read, the
+    latest 100 listed with their library, reason and time.
+  - **No file names** in that list: administrators see metadata, not
+    content (D-047, D-049), and no admin page shows a file's name. The
+    library and the reason say where to look. Whether to show names is
+    for the owner to decide.
+  - **Failures** (migration 0023, `search_failures`) are recorded per
+    file version when a file can't be read or the database refuses its
+    text, in the batch's transaction, instead of only logged. A version
+    taken off the queue again loses its old failure (read again, or no
+    longer a format whose words are read); maintenance deletes failures
+    no live file has.
+  - **Off switch** (`search_settings.enabled`): off, the indexer reads
+    nothing and searches find nothing by contents; the search page says
+    only names are searched. The queue keeps filling, so turning search
+    on again indexes what changed meanwhile, newest first.
+  - **Language**: any built-in PostgreSQL text search configuration
+    (`pg_ts_config` in `pg_catalog`), compared by name; `simple`, shown
+    as "Any language (words as written)", stays the default. A language
+    stems words (“plans” finds “plan”). The switch and a new language
+    are saved in one transaction, and a new language rebuilds the
+    index. Words are looked up in the new language, so until a file is
+    read again its contents aren't found; the form says so.
+  - **Rebuild**: every live file of a library that isn't encrypted or
+    deleted is queued in version order (newer versions read first, rows
+    locked in one order), failures are forgotten, and
+    `search_settings.rebuilt_at` is set. A text read before it counts as
+    not indexed, so it is read again, but is searched until then.
+    `content_text.read_at` says when a text was last read;
+    `indexed_at`, which orders results, stays when it was first
+    indexed, so a rebuild doesn't reorder them.
+- Consequences: an administrator can see whether the index keeps up and
+  where files fail, and change how words are read without a command
+  line. Rebuilding a large server reads every file again in the
+  background, new files first; the queueing statement runs in one
+  transaction, which for a very large server holds the queue's rows for
+  its duration.
+- Checked: a database test of members refused, the figures and the
+  failure list, off finding nothing and indexing nothing until on,
+  rebuild queueing everything, keeping results and their order and
+  first indexed times, failures retried, an unknown language refused,
+  English stemming after the change, a failure going when its file is
+  renamed to another format, when its words are read after all, and
+  with its file; a browser test of the section, the failure list
+  without file names, saving the switch and language, the search
+  page's note when off, and the rebuild.

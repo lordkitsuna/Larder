@@ -617,7 +617,7 @@ async fn changes_while_a_batch_runs_are_kept(pool: PgPool) {
     .expect("renaming works");
     let tickets: Vec<_> = read.iter().map(|version| version.ticket).collect();
     database
-        .index_contents(Vec::new(), &tickets)
+        .index_contents(Vec::new(), &tickets, &[])
         .await
         .expect("the batch ends");
     assert_eq!(queued(&pool).await, 1, "queued again, so kept");
@@ -647,7 +647,7 @@ async fn changes_while_a_batch_runs_are_kept(pool: PgPool) {
     let mut ticket = read[0].ticket;
     ticket.known = Some(read[0].content_hash);
     database
-        .index_contents(Vec::new(), &[ticket])
+        .index_contents(Vec::new(), &[ticket], &[])
         .await
         .expect("the batch ends");
     assert_eq!(queued(&pool).await, 1, "its text is gone, so kept");
@@ -916,4 +916,248 @@ async fn office_files_are_found_by_their_words(pool: PgPool) {
             .collect();
         assert!(words.contains("Ship the editor"), "{words:?}");
     }
+}
+
+/// An administrator.
+async fn admin(database: &Database, name: &str) -> UserRecord {
+    let username = name.parse().expect("test usernames are valid");
+    larder_service::create_user(database, &username, "", "long enough", Role::Admin)
+        .await
+        .expect("creating a test user works");
+    larder_service::log_in(database, name, "long enough")
+        .await
+        .expect("the test user can log in")
+        .into_session()
+        .expect("no second step")
+        .1
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn administrators_switch_rebuild_and_change_the_language(pool: PgPool) {
+    use larder_service::AdminError;
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("admin");
+    let root = admin(&database, "root").await;
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/plans.txt",
+        b"Our plans for the gardens",
+    )
+    .await;
+    write(&database, &store, &alice, id, "/broken.docx", b"no zip").await;
+    index_all(&database, &store).await;
+
+    // Members can't see or change it.
+    assert!(matches!(
+        larder_service::admin_search(&database, &alice).await,
+        Err(AdminError::NotAdmin)
+    ));
+    assert!(matches!(
+        larder_service::admin_rebuild_search(&database, &alice).await,
+        Err(AdminError::NotAdmin)
+    ));
+    assert!(matches!(
+        larder_service::admin_set_search(
+            &database,
+            &alice,
+            larder_service::SearchSwitch::Off,
+            "simple"
+        )
+        .await,
+        Err(AdminError::NotAdmin)
+    ));
+
+    let search = larder_service::admin_search(&database, &root)
+        .await
+        .expect("administrators see it");
+    assert!(search.settings.enabled);
+    assert_eq!(search.settings.language, "simple");
+    assert!(
+        search
+            .languages
+            .iter()
+            .any(|language| language == "english"),
+        "{:?}",
+        search.languages
+    );
+    assert_eq!(
+        (
+            search.status.texts,
+            search.status.queued,
+            search.status.failed
+        ),
+        (1, 0, 1)
+    );
+    assert!(search.status.bytes > 0, "{:?}", search.status);
+    assert_eq!(search.failures.len(), 1, "{:?}", search.failures);
+    assert_eq!(search.failures[0].library, "Work");
+
+    // Off: nothing is found by contents, and new files wait.
+    larder_service::admin_set_search(
+        &database,
+        &root,
+        larder_service::SearchSwitch::Off,
+        "simple",
+    )
+    .await
+    .expect("turning it off works");
+    assert!(found(&database, &alice, "gardens").await.is_empty());
+    write(&database, &store, &alice, id, "/more.txt", b"more gardens").await;
+    let report = larder_service::index_queued(&database, store.writer.store())
+        .await
+        .expect("indexing works");
+    assert_eq!(report.taken, 0, "{report:?}");
+    larder_service::admin_set_search(&database, &root, larder_service::SearchSwitch::On, "simple")
+        .await
+        .expect("turning it on works");
+    index_all(&database, &store).await;
+    assert_eq!(found(&database, &alice, "gardens").await.len(), 2);
+    // `simple` reads words as written.
+    assert!(found(&database, &alice, "garden").await.is_empty());
+
+    // Rebuilding: everything is read again, failures tried again, and
+    // search keeps finding what it found meanwhile.
+    larder_service::admin_rebuild_search(&database, &root)
+        .await
+        .expect("rebuilding works");
+    let status = larder_service::admin_search(&database, &root)
+        .await
+        .expect("administrators see it")
+        .status;
+    assert_eq!((status.queued, status.failed), (3, 0), "{status:?}");
+    assert_eq!(found(&database, &alice, "gardens").await.len(), 2);
+    index_all(&database, &store).await;
+    let status = larder_service::admin_search(&database, &root)
+        .await
+        .expect("administrators see it")
+        .status;
+    assert_eq!((status.queued, status.failed), (0, 1), "{status:?}");
+
+    // A language: words found in their other forms, after a rebuild.
+    assert!(matches!(
+        larder_service::admin_set_search(
+            &database,
+            &root,
+            larder_service::SearchSwitch::On,
+            "klingon"
+        )
+        .await,
+        Err(AdminError::NoLanguage)
+    ));
+    larder_service::admin_set_search(
+        &database,
+        &root,
+        larder_service::SearchSwitch::On,
+        "english",
+    )
+    .await
+    .expect("setting the language works");
+    index_all(&database, &store).await;
+    assert_eq!(found(&database, &alice, "garden").await.len(), 2);
+    assert_eq!(found(&database, &alice, "plan").await.len(), 1);
+
+    // The newest contents still come first after a rebuild: reading a
+    // text again doesn't make it new.
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/newest.txt",
+        b"gardens, the newest",
+    )
+    .await;
+    index_all(&database, &store).await;
+    let before = found(&database, &alice, "gardens").await;
+    assert_eq!(before[0].1, "/newest.txt", "{before:?}");
+    let first_indexed = || async {
+        sqlx::query_scalar::<_, Vec<String>>(
+            "SELECT array_agg(indexed_at::text ORDER BY content_hash) FROM content_text",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("the times read")
+    };
+    let times = first_indexed().await;
+    larder_service::admin_rebuild_search(&database, &root)
+        .await
+        .expect("rebuilding works");
+    index_all(&database, &store).await;
+    assert_eq!(found(&database, &alice, "gardens").await, before);
+    assert_eq!(
+        first_indexed().await,
+        times,
+        "read again, not newly indexed"
+    );
+
+    // A failure goes once its file is no longer one whose words are read.
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/broken.docx"),
+        &"broken.bin".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    index_all(&database, &store).await;
+    assert_eq!(failed(&database, &root).await, 0);
+    // And once its words are read after all.
+    write(&database, &store, &alice, id, "/late.docx", b"zebras later").await;
+    index_all(&database, &store).await;
+    assert_eq!(failed(&database, &root).await, 1);
+    larder_service::rename_path(
+        &database,
+        &alice,
+        id,
+        &path("/late.docx"),
+        &"late.txt".parse().expect("a valid name"),
+    )
+    .await
+    .expect("renaming works");
+    index_all(&database, &store).await;
+    assert_eq!(failed(&database, &root).await, 0);
+    assert_eq!(found(&database, &alice, "zebra").await.len(), 1);
+    larder_service::delete_path(&database, &alice, id, &path("/late.txt"))
+        .await
+        .expect("deleting works");
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/broken.docx",
+        b"no zip again",
+    )
+    .await;
+    index_all(&database, &store).await;
+
+    // A failure goes once its file does.
+    larder_service::delete_path(&database, &alice, id, &path("/broken.docx"))
+        .await
+        .expect("deleting works");
+    larder_service::run_maintenance(&database, store.writer.store(), Duration::ZERO)
+        .await
+        .expect("maintenance works");
+    let search = larder_service::admin_search(&database, &root)
+        .await
+        .expect("administrators see it");
+    assert_eq!(search.status.failed, 0, "{:?}", search.status);
+}
+
+/// Files the administrator's page counts as not indexed.
+async fn failed(database: &Database, admin: &UserRecord) -> i64 {
+    larder_service::admin_search(database, admin)
+        .await
+        .expect("administrators see it")
+        .status
+        .failed
 }

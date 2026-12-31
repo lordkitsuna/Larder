@@ -11,6 +11,7 @@ use larder_db::ContentHit;
 use larder_db::ContentText;
 use larder_db::Database;
 use larder_db::DatabaseError;
+use larder_db::IndexFailure;
 use larder_db::IndexOutcome;
 use larder_db::QueuedVersion;
 use larder_db::UserRecord;
@@ -67,6 +68,10 @@ pub async fn index_queued(
     database: &Database,
     store: &Arc<ChunkStore>,
 ) -> Result<IndexReport, DatabaseError> {
+    // Turned off: files wait in the queue until it is on again.
+    if !database.search_settings().await?.enabled {
+        return Ok(IndexReport::default());
+    }
     let queued = database.search_queue(INDEX_BATCH).await?;
     let mut report = IndexReport {
         taken: queued.len(),
@@ -76,6 +81,7 @@ pub async fn index_queued(
     let mut texts = Vec::new();
     let mut versions = Vec::new();
     let mut taken = HashSet::new();
+    let mut failures = Vec::new();
     for version in &queued {
         let mut ticket = version.ticket;
         // Of the names its copies have, an office one first: the bytes
@@ -99,6 +105,7 @@ pub async fn index_queued(
             match read_text(database, store, version, kind).await {
                 Ok(body) => {
                     texts.push(ContentText {
+                        file_version_id: ticket.file_version_id,
                         content_hash: version.content_hash,
                         body,
                     });
@@ -111,6 +118,10 @@ pub async fn index_queued(
                         "file version {} not indexed for search: {error}",
                         ticket.file_version_id
                     );
+                    failures.push(IndexFailure {
+                        file_version_id: ticket.file_version_id,
+                        reason: error,
+                    });
                 }
             }
         }
@@ -120,7 +131,7 @@ pub async fn index_queued(
     // file is indexed last, so it comes first in results.
     texts.reverse();
     versions.reverse();
-    let outcomes = database.index_contents(texts, &tickets).await?;
+    let outcomes = database.index_contents(texts, &tickets, &failures).await?;
     for (outcome, version) in outcomes.into_iter().zip(versions) {
         match outcome {
             IndexOutcome::Indexed => report.indexed += 1,
@@ -413,6 +424,14 @@ pub fn snippet_parts(snippet: &str) -> Vec<SnippetPart> {
         parts.push(SnippetPart { text, matched });
     }
     parts
+}
+
+/// Whether file contents are searched on this server (D-093).
+///
+/// # Errors
+/// The database failing.
+pub async fn content_search_enabled(database: &Database) -> Result<bool, DatabaseError> {
+    Ok(database.search_settings().await?.enabled)
 }
 
 #[cfg(test)]

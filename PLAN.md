@@ -570,7 +570,7 @@ Text from PDFs. Each extraction runs on its own thread, with a time limit
 and a memory cap. A PDF that fails is skipped and logged, not retried
 forever.
 
-### 15.4 Administration
+### 15.4 Administration (done, D-093)
 - Under Admin, Storage: the index's size, the files waiting to be indexed,
   and the ones that failed.
 - The language setting.

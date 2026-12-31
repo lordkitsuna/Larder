@@ -3,6 +3,7 @@
 
 use larder_core::LibraryId;
 use larder_core::UserId;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::database::Database;
@@ -90,6 +91,9 @@ struct SearchScope {
 /// The text of a content to index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentText {
+    /// The version read for it: a failure recorded for it goes once it
+    /// is indexed.
+    pub file_version_id: i64,
     /// The content it is the text of.
     pub content_hash: [u8; 32],
     /// The text, at most 1 MiB.
@@ -126,7 +130,8 @@ impl Database {
                             LIMIT 100) AS "names!",
                       EXISTS (SELECT 1 FROM content_text t, search_settings s
                               WHERE t.content_hash = v.content_hash
-                                AND t.language = s.language) AS "indexed!"
+                                AND t.language = s.language
+                                AND t.read_at >= s.rebuilt_at) AS "indexed!"
                FROM search_queue q
                JOIN file_versions v ON v.id = q.file_version_id
                ORDER BY q.seq DESC
@@ -170,6 +175,7 @@ impl Database {
         &self,
         texts: Vec<ContentText>,
         tickets: &[QueueTicket],
+        failures: &[IndexFailure],
     ) -> Result<Vec<IndexOutcome>, DatabaseError> {
         use sqlx::Acquire;
 
@@ -181,6 +187,8 @@ impl Database {
             .execute(&mut *transaction)
             .await?;
         let mut outcomes = Vec::with_capacity(texts.len());
+        let mut indexed = Vec::new();
+        let versions: Vec<i64> = texts.iter().map(|text| text.file_version_id).collect();
         for mut text in texts {
             let mut outcome = IndexOutcome::TooLong;
             for _ in 0..=SHORTER_TRIES {
@@ -191,7 +199,7 @@ impl Database {
                      SELECT $1, $2, s.language, to_tsvector(s.language, $2) FROM search_settings s
                      ON CONFLICT (content_hash) DO UPDATE
                      SET body = excluded.body, language = excluded.language,
-                         document = excluded.document, indexed_at = clock_timestamp()",
+                         document = excluded.document, read_at = clock_timestamp()",
                     text.content_hash.as_slice(),
                     text.body,
                 )
@@ -201,6 +209,7 @@ impl Database {
                     Ok(_) => {
                         savepoint.commit().await?;
                         outcome = IndexOutcome::Indexed;
+                        indexed.push(text.file_version_id);
                         break;
                     }
                     Err(error) if is_too_long_for_search(&error) => {
@@ -238,6 +247,44 @@ impl Database {
             })
             .map(|ticket| (ticket.file_version_id, ticket.seq))
             .unzip();
+        // What was recorded for a version taken off goes: it was read
+        // again, or needn't be (indexed, or no longer a text format).
+        let mut taken: Vec<i64> = tickets
+            .iter()
+            .map(|ticket| ticket.file_version_id)
+            .collect();
+        taken.extend(indexed);
+        sqlx::query!(
+            "DELETE FROM search_failures WHERE file_version_id = ANY($1)",
+            &taken,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        let mut failed: Vec<i64> = Vec::new();
+        let mut reasons: Vec<String> = Vec::new();
+        for failure in failures {
+            failed.push(failure.file_version_id);
+            reasons.push(failure.reason.clone());
+        }
+        for (outcome, text) in outcomes.iter().zip(&versions) {
+            let reason = match outcome {
+                IndexOutcome::Indexed => continue,
+                IndexOutcome::TooLong => "too many words for the index, even shortened".to_owned(),
+                IndexOutcome::Refused(why) => why.clone(),
+            };
+            failed.push(*text);
+            reasons.push(reason);
+        }
+        sqlx::query!(
+            "INSERT INTO search_failures (file_version_id, reason)
+             SELECT * FROM unnest($1::bigint[], $2::text[])
+             ON CONFLICT (file_version_id) DO UPDATE
+             SET reason = excluded.reason, failed_at = clock_timestamp()",
+            &failed,
+            &reasons,
+        )
+        .execute(&mut *transaction)
+        .await?;
         sqlx::query!(
             "DELETE FROM search_queue q
              USING unnest($1::bigint[], $2::bigint[]) AS d (id, seq)
@@ -252,7 +299,8 @@ impl Database {
     }
 
     /// Deletes the text of contents no live file of a library that isn't
-    /// encrypted or deleted has, and queue rows whose version is gone.
+    /// encrypted or deleted has, failures of versions no such file has,
+    /// and queue rows whose version is gone.
     /// Holds off new queue rows meanwhile: a file made live again while
     /// this runs is queued after it, so its text is indexed again.
     pub async fn delete_unused_content_text(&self) -> Result<u64, DatabaseError> {
@@ -273,6 +321,16 @@ impl Database {
         .await?
         .rows_affected();
         sqlx::query!(
+            "DELETE FROM search_failures f
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM entries e
+                 JOIN libraries l ON l.id = e.library_id
+                      AND NOT l.encrypted AND l.deleted_at IS NULL
+                 WHERE e.file_version_id = f.file_version_id)"
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
             "DELETE FROM search_queue q
              WHERE NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.id = q.file_version_id)"
         )
@@ -285,7 +343,7 @@ impl Database {
     /// The libraries and folder shares `user` searches through, as name
     /// search finds them ([`Database::search_names`]).
     async fn content_scopes(
-        transaction: &mut sqlx::PgConnection,
+        transaction: &mut PgConnection,
         user: UserId,
     ) -> Result<Vec<SearchScope>, DatabaseError> {
         let rows = sqlx::query!(
@@ -353,14 +411,15 @@ impl Database {
         // words it gives. A query with no word to look up (only `-word`s,
         // or no words) would read every text: it finds nothing.
         let search = sqlx::query!(
-            r#"SELECT language::text AS "language!",
+            r#"SELECT language::text AS "language!", enabled,
                       querytree(websearch_to_tsquery(language, $1)) AS "tree!"
                FROM search_settings"#,
             query,
         )
         .fetch_one(&mut *transaction)
         .await?;
-        if search.tree == "T" {
+        // Content search turned off: nothing is found by contents.
+        if !search.enabled || search.tree == "T" {
             return Ok(Vec::new());
         }
         let language = search.language;
@@ -478,6 +537,209 @@ impl Database {
                 size: row.size,
                 changed_at: row.changed_at,
                 snippet: row.snippet,
+            })
+            .collect())
+    }
+}
+
+/// A version whose words couldn't be indexed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexFailure {
+    /// The version read.
+    pub file_version_id: i64,
+    /// Why, for administrators.
+    pub reason: String,
+}
+
+/// Whether content search is on (D-093).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSwitch {
+    /// File contents are indexed and searched.
+    On,
+    /// Only names are searched; changes wait in the queue.
+    Off,
+}
+
+/// How content search is set up (D-093).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchSettings {
+    /// Content search is on.
+    pub enabled: bool,
+    /// The text search configuration words are read with.
+    pub language: String,
+}
+
+/// What the index holds and waits for (D-093).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchStatus {
+    /// Contents indexed in the current language since the last rebuild.
+    pub texts: i64,
+    /// Bytes the index takes on disk, texts and word index together.
+    pub bytes: i64,
+    /// Versions waiting to be indexed.
+    pub queued: i64,
+    /// Versions that couldn't be indexed.
+    pub failed: i64,
+}
+
+/// A failure as administrators see it: where, not which file, as
+/// administrators see no file names (D-047).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedFile {
+    /// The library of a live file with the version.
+    pub library: String,
+    /// Why its words couldn't be indexed.
+    pub reason: String,
+    /// Seconds since 1970.
+    pub failed_at: i64,
+}
+
+impl Database {
+    /// How content search is set up.
+    pub async fn search_settings(&self) -> Result<SearchSettings, DatabaseError> {
+        let row = sqlx::query!(
+            r#"SELECT s.enabled, c.cfgname::text AS "language!"
+               FROM search_settings s JOIN pg_ts_config c ON c.oid = s.language"#
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(SearchSettings {
+            enabled: row.enabled,
+            language: row.language,
+        })
+    }
+
+    /// Turns content search on or off and reads words in `language`, in
+    /// one transaction; a new language rebuilds the index in it. `false`
+    /// if PostgreSQL has no such built-in configuration: nothing changes.
+    pub async fn set_search(
+        &self,
+        switch: SearchSwitch,
+        language: &str,
+    ) -> Result<bool, DatabaseError> {
+        let mut transaction = self.pool().begin().await?;
+        let current = sqlx::query_scalar!(
+            r#"SELECT c.cfgname::text AS "name!" FROM search_settings s
+               JOIN pg_ts_config c ON c.oid = s.language FOR UPDATE OF s"#
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        if current != language {
+            let changed = sqlx::query!(
+                "UPDATE search_settings SET language = c.oid::regconfig
+                 FROM pg_ts_config c
+                 WHERE c.cfgname = $1 AND c.cfgnamespace = 'pg_catalog'::regnamespace",
+                language,
+            )
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected()
+                > 0;
+            if !changed {
+                return Ok(false);
+            }
+            Self::queue_everything(&mut transaction).await?;
+        }
+        sqlx::query!(
+            "UPDATE search_settings SET enabled = $1",
+            switch == SearchSwitch::On
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    /// The text search configurations PostgreSQL has built in, by name.
+    pub async fn search_languages(&self) -> Result<Vec<String>, DatabaseError> {
+        Ok(sqlx::query_scalar!(
+            "SELECT cfgname::text AS \"name!\" FROM pg_ts_config
+             WHERE cfgnamespace = 'pg_catalog'::regnamespace ORDER BY cfgname"
+        )
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// Reads every live file again: texts indexed until now count as not
+    /// indexed, but are searched until their file's turn comes.
+    pub async fn rebuild_search_index(&self) -> Result<(), DatabaseError> {
+        let mut transaction = self.pool().begin().await?;
+        Self::queue_everything(&mut transaction).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Queues every live file of a library that isn't encrypted or
+    /// deleted, counts what was indexed before as stale, and forgets
+    /// failures: they are tried again.
+    async fn queue_everything(transaction: &mut PgConnection) -> Result<(), DatabaseError> {
+        sqlx::query!("UPDATE search_settings SET rebuilt_at = clock_timestamp()")
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query!("DELETE FROM search_failures")
+            .execute(&mut *transaction)
+            .await?;
+        // In version order: rows are locked in one order (no deadlock with
+        // the triggers), and newer versions get later numbers, so they are
+        // read first.
+        sqlx::query!(
+            "INSERT INTO search_queue (file_version_id)
+             SELECT DISTINCT e.file_version_id FROM entries e
+             JOIN libraries l ON l.id = e.library_id AND NOT l.encrypted AND l.deleted_at IS NULL
+             WHERE e.file_version_id IS NOT NULL
+             ORDER BY e.file_version_id
+             ON CONFLICT (file_version_id) DO UPDATE SET seq = nextval('search_queue_seq')"
+        )
+        .execute(&mut *transaction)
+        .await?;
+        Ok(())
+    }
+
+    /// What the index holds and waits for.
+    pub async fn search_status(&self) -> Result<SearchStatus, DatabaseError> {
+        let row = sqlx::query!(
+            r#"SELECT (SELECT count(*) FROM content_text t, search_settings s
+                       WHERE t.language = s.language AND t.read_at >= s.rebuilt_at) AS "texts!",
+                      pg_total_relation_size('content_text') AS "bytes!",
+                      (SELECT count(*) FROM search_queue) AS "queued!",
+                      (SELECT count(*) FROM search_failures) AS "failed!""#
+        )
+        .fetch_one(self.pool())
+        .await?;
+        Ok(SearchStatus {
+            texts: row.texts,
+            bytes: row.bytes,
+            queued: row.queued,
+            failed: row.failed,
+        })
+    }
+
+    /// The `limit` latest failures of versions a live file still has,
+    /// with the library of one such file.
+    pub async fn failed_files(&self, limit: i64) -> Result<Vec<FailedFile>, DatabaseError> {
+        let rows = sqlx::query!(
+            r#"SELECT n.library AS "library!", f.reason,
+                      extract(epoch FROM f.failed_at)::bigint AS "failed_at!"
+               FROM search_failures f
+               JOIN LATERAL (
+                   SELECT l.name AS library FROM entries e
+                   JOIN libraries l ON l.id = e.library_id
+                        AND NOT l.encrypted AND l.deleted_at IS NULL
+                   WHERE e.file_version_id = f.file_version_id
+                   ORDER BY l.name LIMIT 1
+               ) n ON true
+               ORDER BY f.failed_at DESC, f.file_version_id
+               LIMIT $1"#,
+            limit,
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| FailedFile {
+                library: row.library,
+                reason: row.reason,
+                failed_at: row.failed_at,
             })
             .collect())
     }

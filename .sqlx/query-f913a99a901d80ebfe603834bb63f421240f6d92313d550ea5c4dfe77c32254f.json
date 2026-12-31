@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO search_queue (file_version_id)\n             SELECT DISTINCT e.file_version_id FROM entries e\n             JOIN libraries l ON l.id = e.library_id AND NOT l.encrypted AND l.deleted_at IS NULL\n             WHERE e.file_version_id IS NOT NULL\n             ORDER BY e.file_version_id\n             ON CONFLICT (file_version_id) DO UPDATE SET seq = nextval('search_queue_seq')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "f913a99a901d80ebfe603834bb63f421240f6d92313d550ea5c4dfe77c32254f"
+}

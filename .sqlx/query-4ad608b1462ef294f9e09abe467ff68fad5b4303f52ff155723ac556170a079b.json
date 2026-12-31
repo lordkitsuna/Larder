@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cfgname::text AS \"name!\" FROM pg_ts_config\n             WHERE cfgnamespace = 'pg_catalog'::regnamespace ORDER BY cfgname",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4ad608b1462ef294f9e09abe467ff68fad5b4303f52ff155723ac556170a079b"
+}

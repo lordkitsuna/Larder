@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM search_failures WHERE file_version_id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "24cab2d650dfdc4051d2c1d2582f7eccc62a9f13fdd93ff65e449e5735a3a597"
+}

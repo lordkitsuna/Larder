@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO search_failures (file_version_id, reason)\n             SELECT * FROM unnest($1::bigint[], $2::text[])\n             ON CONFLICT (file_version_id) DO UPDATE\n             SET reason = excluded.reason, failed_at = clock_timestamp()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9b8c5fa513256a65ff5a0eea87ba4144b1e71c5a88f9ec21f5d851b304a2c97c"
+}

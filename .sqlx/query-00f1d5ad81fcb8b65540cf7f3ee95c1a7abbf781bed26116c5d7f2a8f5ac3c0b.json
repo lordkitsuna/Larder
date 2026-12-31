@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.cfgname::text AS \"name!\" FROM search_settings s\n               JOIN pg_ts_config c ON c.oid = s.language FOR UPDATE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "00f1d5ad81fcb8b65540cf7f3ee95c1a7abbf781bed26116c5d7f2a8f5ac3c0b"
+}

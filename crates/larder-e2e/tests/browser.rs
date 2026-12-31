@@ -5522,6 +5522,129 @@ async fn search_file_contents() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn administer_content_search() {
+    let harness = Harness::start("search_admin").await;
+    create_user_with(
+        &harness.work_dir,
+        &harness.database.url,
+        "root",
+        "Root",
+        "root password",
+        true,
+    )
+    .await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Garden").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Garden").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    page.evaluate(
+        "pick('.upload-menu input[multiple]', [ \
+           new File(['Our plans for the gardens'], 'plans.txt'), \
+           new File(['not a zip'], 'broken.docx')])",
+    )
+    .await
+    .expect("the files are picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.upload-list .upload-done').length === 2",
+    )
+    .await;
+    log_out(page).await;
+
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    fill_login(page, "root", "root password").await;
+    wait_until(page, "location.pathname === '/'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click_text(page, ".side-nav-item", "Storage").await;
+    wait_until(page, "location.pathname === '/admin/storage'").await;
+    // The indexer runs in the background: the page is loaded again until
+    // both files were read.
+    wait_until(
+        page,
+        "(() => { \
+           const rows = document.querySelectorAll('.search-failures tbody tr').length; \
+           const figures = [...document.querySelectorAll('.search-admin .storage-figure')] \
+             .map(figure => figure.innerText); \
+           if (rows === 1 && figures.some(text => text.includes('1 content indexed'))) return true; \
+           if (Date.now() - Number(sessionStorage.lastLoad || 0) > 1000) { \
+             sessionStorage.lastLoad = Date.now(); location.reload(); } \
+           return false; })()",
+    )
+    .await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    // Where, not which file: administrators see no file names.
+    assert_eq!(
+        texts(page, ".search-failures tbody td:first-child").await,
+        ["Garden"]
+    );
+    let table = page
+        .evaluate("document.querySelector('.search-failures').innerText")
+        .await
+        .expect("the table is read")
+        .into_value::<String>()
+        .expect("text");
+    assert!(!table.contains("broken.docx"), "{table:?}");
+    screenshot(page, "search-admin").await;
+
+    // Off, in English: saved, and the search page says names only.
+    page.evaluate(
+        "document.querySelector('.search-settings input[name=enabled]').checked = false; \
+         document.querySelector('.search-settings select').value = 'english';",
+    )
+    .await
+    .expect("the settings are changed");
+    click(page, ".search-settings button[type=submit]").await;
+    wait_until(
+        page,
+        "[...document.querySelectorAll('.search-admin .storage-figure')] \
+           .some(figure => figure.innerText.includes('once search is on'))",
+    )
+    .await;
+    page.reload().await.expect("the page loads again");
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    let settings = page
+        .evaluate(
+            "[document.querySelector('.search-settings input[name=enabled]').checked, \
+              document.querySelector('.search-settings select').value]",
+        )
+        .await
+        .expect("the settings are read")
+        .into_value::<(bool, String)>()
+        .expect("values");
+    assert_eq!(settings, (false, "english".to_owned()));
+    type_into(page, ".top-search input", "gardens").await;
+    page.evaluate("document.querySelector('.top-search').requestSubmit()")
+        .await
+        .expect("the search is submitted");
+    wait_for_text(
+        page,
+        ".empty-state p.muted",
+        "Only names are searched here: an administrator turned content search off.",
+    )
+    .await;
+
+    // Rebuilding queues every file again.
+    click_text(page, ".side-nav-item", "Storage").await;
+    wait_until(page, "location.pathname === '/admin/storage'").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click(page, ".search-rebuild button[type=submit]").await;
+    wait_for_text(
+        page,
+        ".search-rebuild .notice",
+        "Every file is queued to be read again.",
+    )
+    .await;
+    harness.finish().await;
+}
+
 /// The picture inside the picture test document: a 40 × 20 PNG.
 fn fixture_picture(document: &[u8]) -> Vec<u8> {
     use std::io::Read;

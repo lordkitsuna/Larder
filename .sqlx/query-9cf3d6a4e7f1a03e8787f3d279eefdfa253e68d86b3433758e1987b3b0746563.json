@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE search_settings SET enabled = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9cf3d6a4e7f1a03e8787f3d279eefdfa253e68d86b3433758e1987b3b0746563"
+}

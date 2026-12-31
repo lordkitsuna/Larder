@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT count(*) FROM content_text t, search_settings s\n                       WHERE t.language = s.language AND t.read_at >= s.rebuilt_at) AS \"texts!\",\n                      pg_total_relation_size('content_text') AS \"bytes!\",\n                      (SELECT count(*) FROM search_queue) AS \"queued!\",\n                      (SELECT count(*) FROM search_failures) AS \"failed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "texts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "55b80afcdb977799c2d736acf8278701538c440006584caa41c020e430843b58"
+}

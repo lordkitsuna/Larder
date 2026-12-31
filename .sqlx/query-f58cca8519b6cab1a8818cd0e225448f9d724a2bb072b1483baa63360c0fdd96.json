@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE search_settings SET language = c.oid::regconfig\n                 FROM pg_ts_config c\n                 WHERE c.cfgname = $1 AND c.cfgnamespace = 'pg_catalog'::regnamespace",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Name"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f58cca8519b6cab1a8818cd0e225448f9d724a2bb072b1483baa63360c0fdd96"
+}
