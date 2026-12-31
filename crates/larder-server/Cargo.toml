@@ -18,12 +18,15 @@ httpdate.workspace = true
 larder-app = { workspace = true, features = ["ssr"] }
 larder-core.workspace = true
 larder-db.workspace = true
+larder-pdf.workspace = true
 larder-service.workspace = true
 larder-store.workspace = true
 leptos = { workspace = true, features = ["ssr"] }
 leptos_axum.workspace = true
 rpassword.workspace = true
 rust-embed.workspace = true
+# The PDF reader's own memory and CPU limits (D-094).
+rustix = { version = "1.1.6", features = ["process"] }
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -38,6 +41,7 @@ mimalloc = "0.1.52"
 
 [dev-dependencies]
 blake3.workspace = true
+flate2 = { workspace = true, features = ["rust_backend"] }
 futures.workspace = true
 image.workspace = true
 larder-chunk.workspace = true

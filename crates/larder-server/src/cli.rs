@@ -29,6 +29,14 @@ pub enum Command {
         #[command(subcommand)]
         command: AdminCommand,
     },
+    /// Reads a PDF file on standard input and writes its text to standard
+    /// output: the search indexer's PDF reader (D-094), not for people.
+    #[command(name = "read-pdf-text", hide = true)]
+    ReadPdfText {
+        /// The memory the reader may map, in bytes.
+        #[arg(long, default_value_t = larder_service::ChildPdfReader::MEMORY_LIMIT)]
+        memory_limit: u64,
+    },
 }
 
 /// `larder admin ...` subcommands.

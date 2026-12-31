@@ -565,7 +565,7 @@ Text from `.odt`, `.ods`, `.odp`, `.docx`, `.xlsx` and `.pptx`, with limits
 on how much is unpacked, so a small zip that expands to gigabytes is
 refused.
 
-### 15.3 PDF text (after the owner approves the chosen crate)
+### 15.3 PDF text (done, D-094)
 Text from PDFs. Each extraction runs on its own thread, with a time limit
 and a memory cap. A PDF that fails is skipped and logged, not retried
 forever.

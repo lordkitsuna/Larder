@@ -2,9 +2,11 @@
 //! Run with `--features db-tests` and `DATABASE_URL` (AGENTS.md).
 #![cfg(feature = "db-tests")]
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use larder_core::EntryPath;
 use larder_core::LibraryId;
 use larder_core::Permission;
@@ -15,6 +17,8 @@ use larder_db::MATCH_START;
 use larder_db::UserRecord;
 use larder_service::ChunkWriter;
 use larder_service::FolderRecipient;
+use larder_service::PdfFailure;
+use larder_service::ReadPdf;
 use larder_store::ChunkStore;
 use larder_store::StoreOptions;
 use sqlx::PgPool;
@@ -44,6 +48,33 @@ impl Drop for TempStore {
         // A folder left behind only takes room in the temp folder.
         let _ = std::fs::remove_dir_all(&self.root);
     }
+}
+
+/// Reads PDFs in this process: the server runs a child (tested in
+/// larder-server), which these tests have no executable for.
+struct InProcessPdf;
+
+impl ReadPdf for InProcessPdf {
+    fn read(&self, bytes: Vec<u8>) -> BoxFuture<'_, Result<String, PdfFailure>> {
+        Box::pin(async move {
+            larder_pdf::pdf_text(bytes, &larder_pdf::PdfLimits::default())
+                .map_err(|error| PdfFailure::File(error.to_string()))
+        })
+    }
+}
+
+/// A PDF reader that can't run.
+struct BrokenPdf;
+
+impl ReadPdf for BrokenPdf {
+    fn read(&self, _: Vec<u8>) -> BoxFuture<'_, Result<String, PdfFailure>> {
+        Box::pin(async { Err(PdfFailure::Unavailable("no processes left".to_owned())) })
+    }
+}
+
+/// The PDF reader the indexer is given.
+fn pdf() -> Option<&'static dyn ReadPdf> {
+    Some(&InProcessPdf)
 }
 
 async fn user(database: &Database, name: &str) -> UserRecord {
@@ -81,7 +112,7 @@ async fn write(
 /// Indexes everything queued.
 async fn index_all(database: &Database, store: &TempStore) {
     loop {
-        let report = larder_service::index_queued(database, store.writer.store())
+        let report = larder_service::index_queued(database, store.writer.store(), pdf())
             .await
             .expect("indexing works");
         if report.taken == 0 {
@@ -302,7 +333,7 @@ async fn texts_with_too_many_words_are_shortened(pool: PgPool) {
         b"firstword too",
     )
     .await;
-    let report = larder_service::index_queued(&database, store.writer.store())
+    let report = larder_service::index_queued(&database, store.writer.store(), pdf())
         .await
         .expect("indexing works");
     assert_eq!((report.indexed, report.failed), (2, 0), "{report:?}");
@@ -347,7 +378,7 @@ async fn the_queue_takes_what_changes_once(pool: PgPool) {
     .await
     .expect("renaming works");
     assert_eq!(queued().await, 1);
-    let report = larder_service::index_queued(&database, store.writer.store())
+    let report = larder_service::index_queued(&database, store.writer.store(), pdf())
         .await
         .expect("indexing works");
     assert_eq!((report.taken, report.indexed), (1, 0), "{report:?}");
@@ -870,7 +901,7 @@ async fn office_files_are_found_by_their_words(pool: PgPool) {
     .await;
     let mut failed = 0;
     loop {
-        let report = larder_service::index_queued(&database, store.writer.store())
+        let report = larder_service::index_queued(&database, store.writer.store(), pdf())
             .await
             .expect("indexing works");
         failed += report.failed;
@@ -916,6 +947,130 @@ async fn office_files_are_found_by_their_words(pool: PgPool) {
             .collect();
         assert!(words.contains("Ship the editor"), "{words:?}");
     }
+}
+
+/// A one-page PDF file showing `text` in Helvetica.
+fn pdf_file(text: &str) -> Vec<u8> {
+    let content = format!("BT /F1 12 Tf 72 700 Td ({text}) Tj ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+         /BaseFont /Helvetica >> >> >> >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    let mut file = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (at, object) in objects.iter().enumerate() {
+        offsets.push(file.len());
+        writeln!(file, "{} 0 obj\n{object}\nendobj", at + 1).expect("writes to memory work");
+    }
+    let xref = file.len();
+    writeln!(file, "xref\n0 5\n0000000000 65535 f ").expect("writes to memory work");
+    for offset in offsets {
+        writeln!(file, "{offset:010} 00000 n ").expect("writes to memory work");
+    }
+    writeln!(
+        file,
+        "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+    )
+    .expect("writes to memory work");
+    file
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn pdfs_are_found_by_their_words(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let store = TempStore::new("pdf");
+    let root = admin(&database, "root").await;
+    let alice = user(&database, "alice").await;
+    let id = larder_service::create_library(&database, &alice, "Work")
+        .await
+        .expect("the library can be created")
+        .id;
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/report.pdf",
+        &pdf_file("Orchard harvest figures"),
+    )
+    .await;
+    // Not what its name says: logged as failed, not found.
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/scan.pdf",
+        b"orchard, no PDF",
+    )
+    .await;
+    let mut failed = 0;
+    loop {
+        let report = larder_service::index_queued(&database, store.writer.store(), pdf())
+            .await
+            .expect("indexing works");
+        failed += report.failed;
+        if report.taken == 0 {
+            break;
+        }
+    }
+    assert_eq!(failed, 1, "the broken file");
+    assert_eq!(
+        found(&database, &alice, "harvest").await,
+        hits(&[("Work", "/report.pdf", false)])
+    );
+    let failures = larder_service::admin_search(&database, &root)
+        .await
+        .expect("administrators see it")
+        .failures;
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].reason.contains("not a PDF"),
+        "{:?}",
+        failures[0].reason
+    );
+
+    // A reader that can't run leaves the file queued, not failed.
+    write(
+        &database,
+        &store,
+        &alice,
+        id,
+        "/later.pdf",
+        &pdf_file("Plum blossoms"),
+    )
+    .await;
+    let broken: &dyn ReadPdf = &BrokenPdf;
+    let report = larder_service::index_queued(&database, store.writer.store(), Some(broken))
+        .await
+        .expect("indexing works");
+    assert_eq!(
+        (report.taken, report.deferred, report.failed),
+        (1, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(queued(&pool).await, 1);
+
+    // Without a reader PDFs aren't text: taken off, neither read nor
+    // failed.
+    let report = larder_service::index_queued(&database, store.writer.store(), None)
+        .await
+        .expect("indexing works");
+    assert_eq!(
+        (report.taken, report.indexed, report.failed),
+        (1, 0, 0),
+        "{report:?}"
+    );
+    assert!(found(&database, &alice, "plum").await.is_empty());
+    assert_eq!(queued(&pool).await, 0);
 }
 
 /// An administrator.
@@ -1011,7 +1166,7 @@ async fn administrators_switch_rebuild_and_change_the_language(pool: PgPool) {
     .expect("turning it off works");
     assert!(found(&database, &alice, "gardens").await.is_empty());
     write(&database, &store, &alice, id, "/more.txt", b"more gardens").await;
-    let report = larder_service::index_queued(&database, store.writer.store())
+    let report = larder_service::index_queued(&database, store.writer.store(), pdf())
         .await
         .expect("indexing works");
     assert_eq!(report.taken, 0, "{report:?}");

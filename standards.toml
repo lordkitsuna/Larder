@@ -18,6 +18,8 @@ approved = [
     "flate2",
     "futures",
     "getrandom",
+    "hayro-cmap",
+    "hayro-syntax",
     "http",
     "hmac",
     "httpdate",

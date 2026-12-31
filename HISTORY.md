@@ -1054,3 +1054,9 @@ Admin, Storage now shows the content search index: its size, the files
 waiting and the files whose words couldn't be read, with a switch to
 turn content search off, the language words are read in, and a button
 to rebuild the index (D-093).
+
+## 15.3 PDF text in content search (2026-12-30)
+PDF files are now found by the words on their pages, with snippets
+(D-094). Each PDF is read by a separate process with its own memory and
+time limits, so a damaged or hostile file fails on its own and is listed
+under Admin, Storage. Scans without a text layer aren't searchable.

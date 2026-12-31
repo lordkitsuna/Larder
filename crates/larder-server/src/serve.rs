@@ -70,9 +70,12 @@ pub async fn serve(config: Config) -> Result<(), ServeError> {
         std::sync::Arc::clone(services.chunks.store()),
         services.thumbnails.clone(),
     );
+    // PDFs are read by this same executable in a process of its own
+    // (D-094); /proc/self/exe is it even once an upgrade replaced its file.
     crate::jobs::spawn_indexer(
         services.database.clone(),
         std::sync::Arc::clone(services.chunks.store()),
+        larder_service::ChildPdfReader::new("/proc/self/exe".into()),
     );
 
     let listener = TcpListener::bind(config.listen)

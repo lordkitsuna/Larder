@@ -16,6 +16,7 @@ larder-core = { path = "crates/larder-core" }
 larder-crypto = { path = "crates/larder-crypto" }
 larder-db = { path = "crates/larder-db" }
 larder-odf = { path = "crates/larder-odf" }
+larder-pdf = { path = "crates/larder-pdf" }
 larder-service = { path = "crates/larder-service" }
 larder-store = { path = "crates/larder-store" }
 
@@ -30,6 +31,10 @@ crc32fast = "1.5.6"
 data-encoding = "2.11.1"
 flate2 = { version = "1.1.11", default-features = false }
 futures = "0.3.34"
+# PDF text (D-094): no image decoders, no `unsafe` feature, no embedded
+# CMaps.
+hayro-cmap = { version = "0.1.2", default-features = false, features = ["std"] }
+hayro-syntax = { version = "0.10.0", default-features = false, features = ["std"] }
 getrandom = "0.4.4"
 hmac = "0.13.0"
 httpdate = "1.0.4"

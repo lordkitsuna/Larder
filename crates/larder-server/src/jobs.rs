@@ -7,6 +7,7 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use larder_db::Database;
+use larder_service::ChildPdfReader;
 use larder_service::Thumbnails;
 use larder_store::ChunkStore;
 
@@ -41,12 +42,14 @@ const INDEX_RETRY: Duration = Duration::from_secs(60);
 
 /// Starts the search indexer on the current runtime (D-091): it indexes
 /// queued file versions a batch at a time, and looks at the queue again
-/// every [`INDEX_IDLE`] once it is empty.
-pub fn spawn_indexer(database: Database, store: Arc<ChunkStore>) {
+/// every [`INDEX_IDLE`] once it is empty. PDFs are read by `pdf` (D-094).
+pub fn spawn_indexer(database: Database, store: Arc<ChunkStore>, pdf: ChildPdfReader) {
     tokio::spawn(async move {
         loop {
-            match larder_service::index_queued(&database, &store).await {
+            match larder_service::index_queued(&database, &store, Some(&pdf)).await {
                 Ok(report) if report.taken == 0 => tokio::time::sleep(INDEX_IDLE).await,
+                // The PDF reader couldn't run: those files wait.
+                Ok(report) if report.deferred > 0 => tokio::time::sleep(INDEX_RETRY).await,
                 Ok(report) => {
                     if report.failed > 0 {
                         tracing::info!(

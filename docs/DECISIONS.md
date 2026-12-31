@@ -3049,3 +3049,95 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   with its file; a browser test of the section, the failure list
   without file names, saving the switch and language, the search
   page's note when off, and the rebuild.
+
+## D-094 Content search: PDF text (2026-12-30)
+- Context: 15.3 of the plan: PDFs found by their words, each read on its
+  own with a time limit and a memory cap, a failure skipped and logged.
+  The owner approved hayro-syntax and hayro-cmap (2026-12-30) after a
+  comparison read from the crates' sources: pdf_oxide, even without its
+  default features, brings 115 crates and about 7,900 uses of `unsafe`;
+  hayro-interpret 48 crates and about 2,800, as it turns on image
+  decoders and hayro-syntax's `unsafe` feature. hayro-syntax without its
+  default features, with hayro-cmap without embedded CMaps, adds three
+  crates (hayro-syntax, hayro-cmap, hayro-postscript; ~31,000 lines); the
+  rest (miniz_oxide, adler2, rustc-hash, smallvec) Larder already had.
+- Decision:
+  - **larder-pdf** (new crate, pure, server-only) reads a file's text.
+    hayro-syntax parses the file; larder-pdf reads each page's content
+    streams and the forms they draw for the text operators (`Tj`, `TJ`,
+    `'`, `"`, with `Tf`, `Td`, `TD`, `Tm`, `T*`, `Tc`, `Tw`, `Tz`, `TL`,
+    `q`/`Q`, `cm`, forms' `/Matrix`), and turns codes into text through the font's `ToUnicode`
+    map, else a simple font's encoding (Standard, WinAnsi, MacRoman and
+    `Differences`, glyph names read by the Adobe Glyph List's rules for
+    `uniXXXX`, `uXXXX`, ligatures and suffixes). Composite fonts split
+    codes by their CMap's code ranges (Identity-H/V two bytes). Symbol
+    fonts without a map give no text; a composite font without
+    `ToUnicode` gives none (its CIDs aren't letters).
+  - **Gaps by position**: the pen is followed with the fonts' widths
+    (`Widths`, `W`/`DW`, `MissingWidth`; 500 when none), and a space is
+    left where it jumps forward by more than 0.15 of the font size or
+    back, a line end where it moves across the line, a blank line
+    between pages, measured on the page (the text matrix through the
+    current transformation matrix) along the text's own direction, so
+    text placed by `cm` and rotated text read the same. Invisible text (render mode 3, the text layer
+    of scans read by OCR) is read like any other.
+  - **Limits in the reader** (`PdfLimits`): 1 MiB of text, 256 MiB of
+    content streams, font maps and forms decoded in total (FlateDecode
+    inflated by Larder up to what is left; other filters, rare in
+    content, through hayro), 20 million operators and characters, forms
+    16 deep, a form never inside itself, 256 levels of `q`, 64 code
+    ranges a CMap. Past a limit the text read so far is kept. A file
+    that isn't a PDF, needs a password or is encrypted in a way hayro
+    doesn't support fails, each with its own reason.
+  - **A process of its own**: hayro decodes the streams it needs to open
+    a file (object and cross-reference streams) without a size limit,
+    so a limit in Larder's code can't cover it. The indexer runs
+    `larder read-pdf-text` (hidden from `--help`) as a child of the same
+    executable (`/proc/self/exe`, which still works after an upgrade
+    replaced the file), with an empty environment, in `/`. `main`
+    handles that command before it starts the tokio runtime, so the
+    child is one thread. It lowers its own limits before reading
+    anything: 1 GiB of data (`RLIMIT_DATA`: writable memory mapped,
+    which counts what is used, not the address space glibc's arenas and
+    mimalloc reserve in large pieces; `RLIMIT_AS` would make the limit
+    depend on the allocator and the number of cores), 20 s of CPU, no
+    files written (so run by hand, its output must go to a pipe), no
+    core dumps; a hard limit already lower stays, and if setting one
+    fails it reads nothing. It
+    reads at most `MAX_PDF_BYTES` (64 MiB; larger PDFs fail) from
+    standard input and writes the text to standard output; exit 1 with
+    the reason on standard error for a file it can't read, 2 for
+    anything else. The indexer kills it after 20 s of wall time (it
+    reads one file at a time, so a slow file holds up the rest). A
+    crash, a limit reached or a kill fails that file only, recorded as
+    a failure (D-093) and not tried again. A reader that can't run
+    (the child not starting, its pipes failing, exit 2) is not the
+    file's fault: the version stays queued (`IndexReport::deferred`)
+    and the indexer waits a minute before its next batch.
+  - `index_queued` takes the reader as a `ReadPdf` (none: PDFs aren't
+    text). Of a version's names, an office one comes first, then a PDF,
+    then markup and text.
+- Consequences: a user can still slow indexing down with PDFs that
+  each take the full 20 s, about ten minutes a batch of 32; the
+  failures list shows them. PDFs with text are found, with snippets; scans without
+  a text layer are not. Text order is the order a file draws it, which
+  is reading order for most writers but not all (columns drawn across,
+  for one). One child process per PDF costs a few milliseconds each.
+  hayro gives a dictionary inside another object that object's number,
+  so fonts are told apart by their dictionaries' bytes, not by
+  `obj_id`.
+- Checked: unit tests of the encodings, glyph names, bounded inflating
+  and text matrices; tests on PDFs written by hand of lines and pages,
+  gaps from kerning, placed letters and words, rotated text, invisible
+  text, compressed content, encodings with `Differences`, symbol fonts,
+  composite fonts through `ToUnicode` with widths, `ToUnicode` before
+  the encoding, forms drawing themselves, each limit, a 16 MiB content
+  bomb stopped at 1 MiB, damaged content, files not PDFs and a file
+  locked with a password, text placed by `cm`, widths at the last CID;
+  tests running the built `larder` as the child: text, a reason, a
+  2 GiB decompression bomb stopped by the standard limit, a 56 MiB file
+  with a page of 100 MiB inflated read within it, the time limit, a
+  reader that can't start deferred, not failed; a database test of PDFs found,
+  a broken one recorded as failed, a PDF left queued when the reader
+  can't run, and PDFs left alone without a reader; the browser test of content search finding a PDF through the
+  release binary.

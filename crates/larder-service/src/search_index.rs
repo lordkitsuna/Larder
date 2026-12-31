@@ -23,6 +23,9 @@ use larder_store::ChunkStore;
 
 use crate::documents::DOCUMENT_PREVIEW_BYTES;
 use crate::libraries::FilesError;
+use crate::pdf_reader::MAX_PDF_BYTES;
+use crate::pdf_reader::PdfFailure;
+use crate::pdf_reader::ReadPdf;
 use crate::search::MIN_SEARCH_LENGTH;
 
 /// Versions taken from the queue at a time: their texts, up to 1 MiB
@@ -46,12 +49,16 @@ pub const CONTENT_SEARCH_LIMIT: usize = 50;
 /// What one batch did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IndexReport {
-    /// Versions taken off the queue.
+    /// Versions read from the queue; all but the deferred ones are taken
+    /// off it.
     pub taken: usize,
     /// Contents whose text was indexed.
     pub indexed: usize,
     /// Contents that couldn't be read or indexed, left out.
     pub failed: usize,
+    /// Versions left queued as their reader couldn't run: tried again
+    /// later.
+    pub deferred: usize,
 }
 
 /// Indexes the next batch of queued versions, the newest first, in one
@@ -60,13 +67,14 @@ pub struct IndexReport {
 /// queue unread; files that can't be read, whose text has too many words
 /// even when shortened, or that the database refuses are left out and
 /// logged, not tried again. A version queued again while the batch ran
-/// stays queued.
+/// stays queued. PDFs are read by `pdf`; without one they aren't text.
 ///
 /// # Errors
 /// The database failing; the batch is tried again later.
 pub async fn index_queued(
     database: &Database,
     store: &Arc<ChunkStore>,
+    pdf: Option<&dyn ReadPdf>,
 ) -> Result<IndexReport, DatabaseError> {
     // Turned off: files wait in the queue until it is on again.
     if !database.search_settings().await?.enabled {
@@ -84,16 +92,18 @@ pub async fn index_queued(
     let mut failures = Vec::new();
     for version in &queued {
         let mut ticket = version.ticket;
-        // Of the names its copies have, an office one first: the bytes
-        // are a zip, whatever another name says.
+        // Of the names its copies have, an office one first, then a PDF:
+        // the bytes are a zip or a PDF, whatever another name says.
         let kind = version
             .names
             .iter()
             .filter_map(|name| larder_core::indexed_text(name))
+            .filter(|kind| *kind != IndexedText::Pdf || pdf.is_some())
             .min_by_key(|kind| match kind {
                 IndexedText::Office(_) => 0,
-                IndexedText::Markup => 1,
-                IndexedText::Plain => 2,
+                IndexedText::Pdf => 1,
+                IndexedText::Markup => 2,
+                IndexedText::Plain => 3,
             });
         if version.indexed {
             // Taken off only if its text is still there when the batch
@@ -102,7 +112,7 @@ pub async fn index_queued(
         } else if let Some(kind) = kind
             && taken.insert(version.content_hash)
         {
-            match read_text(database, store, version, kind).await {
+            match read_text(database, store, pdf, version, kind).await {
                 Ok(body) => {
                     texts.push(ContentText {
                         file_version_id: ticket.file_version_id,
@@ -112,6 +122,15 @@ pub async fn index_queued(
                     versions.push(ticket.file_version_id);
                 }
                 Err(IndexError::Database(error)) => return Err(error),
+                Err(IndexError::Unavailable(error)) => {
+                    // Not the file's fault: it stays queued.
+                    report.deferred += 1;
+                    tracing::warn!(
+                        "file version {} not indexed for search yet: {error}",
+                        ticket.file_version_id
+                    );
+                    continue;
+                }
                 Err(IndexError::Read(error)) => {
                     report.failed += 1;
                     tracing::warn!(
@@ -155,12 +174,15 @@ enum IndexError {
     Database(#[from] DatabaseError),
     #[error("reading it failed: {0}")]
     Read(String),
+    #[error("{0}")]
+    Unavailable(String),
 }
 
-/// The text to index of `version`, of `kind`.
+/// The text to index of `version`, of `kind`, PDFs read by `pdf`.
 async fn read_text(
     database: &Database,
     store: &Arc<ChunkStore>,
+    pdf: Option<&dyn ReadPdf>,
     version: &QueuedVersion,
     kind: IndexedText,
 ) -> Result<String, IndexError> {
@@ -175,6 +197,12 @@ async fn read_text(
             )));
         }
         IndexedText::Office(_) => size,
+        IndexedText::Pdf if size > MAX_PDF_BYTES => {
+            return Err(IndexError::Read(format!(
+                "{size} bytes, more than PDF files indexed ({MAX_PDF_BYTES})"
+            )));
+        }
+        IndexedText::Pdf => size,
     };
     let bytes = crate::downloads::read_version(
         database,
@@ -188,10 +216,20 @@ async fn read_text(
         FilesError::Database(error) => IndexError::Database(error),
         other => IndexError::Read(other.to_string()),
     })?;
+    if kind == IndexedText::Pdf {
+        let Some(pdf) = pdf else {
+            return Err(IndexError::Read("PDFs aren't read here".to_owned()));
+        };
+        let text = pdf.read(bytes).await.map_err(|failure| match failure {
+            PdfFailure::File(why) => IndexError::Read(why),
+            PdfFailure::Unavailable(why) => IndexError::Unavailable(why),
+        })?;
+        return Ok(clean_text(&text));
+    }
     tokio::task::spawn_blocking(move || indexed_body(&bytes, kind))
         .await
         .map_err(|error| IndexError::Read(error.to_string()))?
-        .map_err(|error| IndexError::Read(error.to_string()))
+        .map_err(IndexError::Read)
 }
 
 /// What an office file may unpack to while its words are read: less
@@ -208,12 +246,13 @@ fn office_limits() -> Limits {
 /// The text indexed for `bytes`, of `kind`: UTF-8 (other bytes replaced),
 /// tags left out of markup, the words of office files unpacked, control
 /// characters but tabs and line ends left out, at most
-/// [`MAX_INDEXED_TEXT`].
+/// [`MAX_INDEXED_TEXT`]. PDFs are read in a process of their own
+/// ([`ReadPdf`]), not here.
 ///
 /// # Errors
 /// An office file that can't be read: not of its format, protected with
-/// a password, or unpacking past the limits.
-pub fn indexed_body(bytes: &[u8], kind: IndexedText) -> Result<String, OdfError> {
+/// a password, or unpacking past the limits; a PDF.
+pub fn indexed_body(bytes: &[u8], kind: IndexedText) -> Result<String, String> {
     let text = match kind {
         IndexedText::Plain => String::from_utf8_lossy(bytes).into_owned(),
         IndexedText::Markup => markup_text(&String::from_utf8_lossy(bytes)),
@@ -224,15 +263,23 @@ pub fn indexed_body(bytes: &[u8], kind: IndexedText) -> Result<String, OdfError>
                 OfficeText::Excel => OfficeFormat::Excel,
                 OfficeText::PowerPoint => OfficeFormat::PowerPoint,
             };
-            office_text(bytes, format, MAX_INDEXED_TEXT, &office_limits())?
+            office_text(bytes, format, MAX_INDEXED_TEXT, &office_limits())
+                .map_err(|error: OdfError| error.to_string())?
         }
+        IndexedText::Pdf => return Err("PDFs are read by a PDF reader".to_owned()),
     };
+    Ok(clean_text(&text))
+}
+
+/// `text` without control characters but tabs and line ends, at most
+/// [`MAX_INDEXED_TEXT`].
+fn clean_text(text: &str) -> String {
     let mut body: String = text
         .chars()
         .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
         .collect();
     cut(&mut body, MAX_INDEXED_TEXT);
-    Ok(body)
+    body
 }
 
 /// Cuts `text` to at most `bytes`, at a character's start.

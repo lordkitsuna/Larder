@@ -124,6 +124,7 @@ Licence: GPL-3.0-only (`LICENSE`). Repository: `lordkitsuna/Larder`.
 | `crates/larder-core` | Domain types and rules, no I/O: ids, names, roles, permissions. |
 | `crates/larder-chunk` | FastCDC chunking, BLAKE3 `ChunkId`. Builds for the server **and** WASM. |
 | `crates/larder-odf` | OpenDocument (D-072): zip packages and lossless XML trees, the base of the editors. Pure; server **and** WASM. |
+| `crates/larder-pdf` | PDF text for content search (D-094), on hayro-syntax. Pure; server-only, run by `larder read-pdf-text` in a child process with limits. |
 | `crates/larder-crypto` | Encrypted libraries (D-039): Argon2id keys, wrapped library keys, sealed chunks and names. Pure; server **and** WASM; known-answer tests pin the format. |
 | `crates/larder-store` | Chunk store on disk: durable batched writes, zstd per chunk (D-026). Synchronous: call from `spawn_blocking`. |
 | `crates/larder-db` | sqlx queries and embedded migrations (`migrations/`). |
@@ -196,5 +197,5 @@ Builds and other tools:
   `scripts/clean-builds.sh` (Larder's own build output and incremental
   caches; compiled dependencies stay). `cargo clean` only after dependency
   changes. Leave no builds, temp folders or test databases behind.
-- Test counts: 359 in `cargo test --workspace` (and 1 ignored benchmark); the database command runs 163
-  (93 of them database tests, and 1 ignored benchmark); e2e 41. Update when they change.
+- Test counts: 386 in `cargo test --workspace` (and 1 ignored benchmark); the database command runs 170
+  (94 of them database tests, and 1 ignored benchmark); e2e 41. Update when they change.

@@ -30,12 +30,13 @@ qrcode.workspace = true
 ring.workspace = true
 sha1.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["io-util", "process", "sync"] }
 tracing.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
 image.workspace = true
+larder-pdf.workspace = true
 sqlx.workspace = true
 
 [features]

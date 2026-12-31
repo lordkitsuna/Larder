@@ -178,6 +178,8 @@ pub enum IndexedText {
     Markup,
     /// Office files: their words unpacked (D-092).
     Office(OfficeText),
+    /// PDF files: the text their pages show (D-094).
+    Pdf,
 }
 
 /// The kind of office file whose words are indexed (D-092).
@@ -198,11 +200,14 @@ pub enum OfficeText {
 const MARKUP: &[&str] = &["html", "htm", "xml", "svg", "vue"];
 
 /// How the text of a file called `name` is indexed, if it is: the
-/// formats shown as text and Markdown (D-091), and the office files
-/// shown as documents, spreadsheets and slides (D-092).
+/// formats shown as text and Markdown (D-091), the office files shown as
+/// documents, spreadsheets and slides (D-092), and PDFs (D-094).
 #[must_use]
 pub fn indexed_text(name: &str) -> Option<IndexedText> {
     let extension = extension(name);
+    if extension == "pdf" {
+        return Some(IndexedText::Pdf);
+    }
     if MARKUP.contains(&extension.as_str()) {
         return Some(IndexedText::Markup);
     }
@@ -251,7 +256,7 @@ mod tests {
         assert_eq!(indexed_text("page.html"), Some(IndexedText::Markup));
         assert_eq!(indexed_text("Logo.svg"), Some(IndexedText::Markup));
         assert_eq!(indexed_text("photo.jpg"), None);
-        assert_eq!(indexed_text("report.pdf"), None);
+        assert_eq!(indexed_text("report.PDF"), Some(IndexedText::Pdf));
         for (name, kind) in [
             ("report.odt", OfficeText::OpenDocument),
             ("Sums.OTS", OfficeText::OpenDocument),

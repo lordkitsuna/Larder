@@ -1,0 +1,18 @@
+[package]
+name = "larder-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The text of PDF files for content search (D-094). Pure; run by the
+# server in a process of its own with a memory limit.
+[dependencies]
+flate2 = { workspace = true, features = ["rust_backend"] }
+hayro-cmap.workspace = true
+hayro-syntax.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -5434,6 +5434,38 @@ async fn search_and_filter_names() {
     harness.finish().await;
 }
 
+/// A one-page PDF file showing `text`, ASCII only.
+fn pdf_with_text(text: &str) -> String {
+    let content = format!("BT /F1 12 Tf 72 700 Td ({text}) Tj ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+         /BaseFont /Helvetica >> >> >> >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    let mut file = "%PDF-1.7\n".to_owned();
+    let mut offsets = Vec::new();
+    for (at, object) in objects.iter().enumerate() {
+        offsets.push(file.len());
+        file.push_str(&format!("{} 0 obj\n{object}\nendobj\n", at + 1));
+    }
+    let xref = file.len();
+    file.push_str("xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        file.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    file.push_str(&format!(
+        "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ));
+    file
+}
+
 #[tokio::test]
 async fn search_file_contents() {
     let harness = Harness::start("contents").await;
@@ -5448,17 +5480,21 @@ async fn search_file_contents() {
     page.evaluate(UPLOAD_HELPERS)
         .await
         .expect("the helpers load");
-    page.evaluate(
+    // The PDF is read by the server's PDF reader, a child process of
+    // the release binary (D-094).
+    let pdf = pdf_with_text("Zeppelin hangar plans");
+    page.evaluate(format!(
         "pick('.upload-menu input[multiple]', [ \
            new File(['The committee approved the zeppelin budget.'], 'june.txt'), \
            new File(['<p>No <b>zeppelin</b> this time.</p>'], 'july.html'), \
-           new File(['zeppelin'], 'zeppelin.jpg')])",
-    )
+           new File(['zeppelin'], 'zeppelin.jpg'), \
+           new File([{pdf:?}], 'hangar.pdf')])",
+    ))
     .await
     .expect("the files are picked");
     wait_until(
         page,
-        "document.querySelectorAll('.upload-list .upload-done').length === 3",
+        "document.querySelectorAll('.upload-list .upload-done').length === 4",
     )
     .await;
 
@@ -5496,7 +5532,8 @@ async fn search_file_contents() {
     );
     screenshot(page, "content-search").await;
 
-    // One word finds the web page too, its tags left out.
+    // One word finds the web page and the PDF too, the page's tags left
+    // out.
     page.evaluate("document.querySelector('.top-search input').value = ''")
         .await
         .expect("the field is cleared");
@@ -5507,7 +5544,7 @@ async fn search_file_contents() {
     wait_until(
         page,
         "(() => { \
-           if (document.querySelectorAll('.content-result').length === 2) return true; \
+           if (document.querySelectorAll('.content-result').length === 3) return true; \
            if (Date.now() - Number(sessionStorage.lastLoad || 0) > 1000) { \
              sessionStorage.lastLoad = Date.now(); location.reload(); } \
            return false; })()",
@@ -5517,6 +5554,9 @@ async fn search_file_contents() {
         texts(page, ".search-table a.item-name").await,
         ["zeppelin.jpg"]
     );
+    let mut found = texts(page, ".content-result a.item-name").await;
+    found.sort();
+    assert_eq!(found, ["hangar.pdf", "july.html", "june.txt"]);
     click_text(page, ".content-result a.item-name", "july.html").await;
     wait_for_text(page, ".crumb.current", "july.html").await;
     harness.finish().await;
