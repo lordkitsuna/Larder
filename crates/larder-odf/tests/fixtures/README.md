@@ -33,5 +33,12 @@ or printer), by converting files in this folder:
   LibreOffice wrote the text each value shows
   (`soffice --headless --convert-to ods`).
 
+- `libreoffice-formulas.ods` from `libreoffice-formulas.fods`: a sheet
+  of data and a sheet of 134 formulas without results (every function
+  Larder knows, the operators, errors, a dependency below its user, a
+  cycle and its user, and BESSELJ, which Larder doesn't know), with
+  LibreOffice's calculation settings: LibreOffice worked them out
+  (`soffice --headless --convert-to ods`).
+
 The same files are read for their words by `tests/search_text.rs` and by
 larder-service's content search tests (D-092).

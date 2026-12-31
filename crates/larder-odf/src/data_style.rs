@@ -511,6 +511,11 @@ impl DataStyles {
         self.formats.insert(name.to_owned(), format);
     }
 
+    /// The day serial dates count from.
+    pub(crate) fn null_date(&self) -> CivilDate {
+        self.null_date
+    }
+
     /// `value` as the data style `name` shows it, or `None` if there is
     /// no such style or it can't show such a value.
     pub fn show(&self, name: &str, value: &CellValue) -> Option<String> {
@@ -876,6 +881,63 @@ struct Moment {
     seconds: f64,
     /// Whether it is a duration (hours may pass 24).
     duration: bool,
+}
+
+/// The date or date and time `text` (`2024-03-01T14:30:00`) as a serial
+/// date from `null_date`.
+pub(crate) fn date_serial(text: &str, null_date: CivilDate) -> Option<f64> {
+    let moment = Moment::of_date(text)?;
+    let date = moment.date?;
+    let days = numbers::days_from_civil(date.year, date.month, date.day)
+        - numbers::days_from_civil(null_date.year, null_date.month, null_date.day);
+    let days = i32::try_from(days).ok()?;
+    Some(f64::from(days) + moment.seconds / 86_400.0)
+}
+
+/// The duration `text` (`PT14H30M00S`) in days.
+pub(crate) fn duration_days(text: &str) -> Option<f64> {
+    Some(Moment::of_duration(text)?.seconds / 86_400.0)
+}
+
+/// The serial date `serial` from `null_date` as a cell writes it:
+/// `2024-03-01`, or `2024-03-01T14:30:00` with a time, to the second.
+pub(crate) fn serial_text(serial: f64, null_date: CivilDate) -> Option<String> {
+    let moment = Moment::of_serial(serial, null_date)?;
+    let date = moment.date?;
+    let mut seconds = numbers::whole(moment.seconds.round())?;
+    let mut date = date;
+    if seconds >= 86_400 {
+        date = numbers::civil(numbers::days_from_civil(date.year, date.month, date.day) + 1);
+        seconds -= 86_400;
+    }
+    let day = format!("{:04}-{:02}-{:02}", date.year, date.month, date.day);
+    Some(if seconds == 0 {
+        day
+    } else {
+        format!(
+            "{day}T{:02}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    })
+}
+
+/// `days` as a duration a cell writes: `PT36H15M00S`, `-PT1H00M00S`.
+pub(crate) fn duration_text(days: f64) -> Option<String> {
+    let moment = Moment::of_days(days)?;
+    let seconds = numbers::whole(moment.seconds.abs().round())?;
+    let sign = if moment.seconds < 0.0 && seconds > 0 {
+        "-"
+    } else {
+        ""
+    };
+    Some(format!(
+        "{sign}PT{:02}H{:02}M{:02}S",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    ))
 }
 
 impl Moment {

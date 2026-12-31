@@ -5,11 +5,14 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::CalcSettings;
+use crate::Case;
 use crate::CellFormat;
 use crate::CellRange;
 use crate::CellValue;
 use crate::DataStyles;
 use crate::Element;
+use crate::FormatKind;
 use crate::Frozen;
 use crate::Limits;
 use crate::MANIFEST;
@@ -19,10 +22,14 @@ use crate::Node;
 use crate::NumberFormat;
 use crate::OdfError;
 use crate::Package;
+use crate::Patterns;
+use crate::Recalculated;
 use crate::RowHeight;
 use crate::SheetError;
 use crate::StyleSheet;
 use crate::TextProperties;
+use crate::Value;
+use crate::WholeCell;
 use crate::XmlDocument;
 use crate::automatic_styles;
 use crate::data_style;
@@ -30,8 +37,10 @@ use crate::data_style::DataPrefixes;
 use crate::element;
 use crate::is_xml_char;
 use crate::namespace;
+use crate::recalc;
 use crate::settings;
 use crate::sheet::Bands;
+use crate::sheet::CellWrite;
 use crate::sheet::Sheet;
 use crate::sheet::SheetPrefixes;
 use crate::style_writer;
@@ -405,6 +414,136 @@ impl Spreadsheet {
             formula,
             shown.as_deref(),
         )
+    }
+
+    /// Works out every formula again, each after those it refers to
+    /// (D-098), and writes the results that changed, shown in their
+    /// cells' formats. `now` is now as a serial date, for `NOW` and
+    /// `TODAY`. Formulas in a cycle, or waiting on one, give `Err:522`;
+    /// those this doesn't read or work out keep their saved results.
+    ///
+    /// # Errors
+    /// [`SheetError::TooLarge`]: more than [`crate::MAX_FORMULA_CELLS`]
+    /// formulas or [`crate::MAX_DEPENDENCIES`] references between them;
+    /// nothing changes.
+    pub fn recalculate(&mut self, now: f64) -> Result<Recalculated, SheetError> {
+        let null_date = self.data_styles.null_date();
+        let settings = self.calculation_settings();
+        let sheets: Vec<&Sheet> = self.sheets().collect();
+        let (outcomes, done) = recalc::recalculate(&sheets, null_date, settings, now)
+            .map_err(|_| SheetError::TooLarge)?;
+        let mut writes: Vec<Vec<CellWrite>> = self.sheets().map(|_| Vec::new()).collect();
+        for outcome in outcomes {
+            let format = self
+                .style_sheet
+                .cell_format(outcome.style.as_deref())
+                .cell
+                .data_style;
+            let value = self.cell_value(&outcome, format.as_deref());
+            // Text is shown as it is; other values as their format shows
+            // them, or plainly.
+            let shown = match &value {
+                CellValue::Text(_) | CellValue::Error(_) => None,
+                _ => format
+                    .as_deref()
+                    .and_then(|name| self.data_styles.show(name, &value)),
+            };
+            // An error is written as its text (D-095), so reads back as
+            // text: the same error.
+            let unchanged = value == outcome.saved
+                || matches!((&value, &outcome.saved),
+                    (CellValue::Error(error), CellValue::Text(text)) if error == text);
+            if unchanged && shown.as_ref().is_none_or(|shown| *shown == outcome.text) {
+                continue;
+            }
+            if let Some(sheet) = writes.get_mut(outcome.sheet) {
+                sheet.push(CellWrite {
+                    row: outcome.row,
+                    column: outcome.column,
+                    value,
+                    formula: outcome.formula,
+                    shown,
+                });
+            }
+        }
+        let mut sheets = self.body.iter_mut().filter_map(|node| match node {
+            BodyNode::Sheet(sheet) => Some(sheet),
+            BodyNode::Other(_) => None,
+        });
+        for mut sheet_writes in writes {
+            if let Some(sheet) = sheets.next()
+                && !sheet_writes.is_empty()
+            {
+                sheet.write_cells(&mut sheet_writes);
+            }
+        }
+        Ok(done)
+    }
+
+    /// How formulas compare text: `table:calculation-settings`, with
+    /// OpenDocument's defaults.
+    pub fn calculation_settings(&self) -> CalcSettings {
+        let mut settings = CalcSettings::default();
+        let Some(element) = self.body.iter().find_map(|node| match node {
+            BodyNode::Other(Node::Element(element))
+                if element.is(namespace::TABLE, "calculation-settings") =>
+            {
+                Some(element)
+            }
+            _ => None,
+        }) else {
+            return settings;
+        };
+        let flag = |local| {
+            element
+                .attribute(namespace::TABLE, local)
+                .map(|value| value.trim() == "true")
+        };
+        if flag("case-sensitive") == Some(false) {
+            settings.case = Case::Ignored;
+        }
+        // Wildcards win when a file asks for both, as in LibreOffice.
+        settings.patterns = match (flag("use-wildcards"), flag("use-regular-expressions")) {
+            (Some(true), _) => Patterns::Wildcards,
+            (_, Some(false)) => Patterns::Plain,
+            _ => Patterns::RegularExpressions,
+        };
+        if flag("search-criteria-must-apply-to-whole-cell") == Some(false) {
+            settings.whole_cell = WholeCell::Part;
+        }
+        settings
+    }
+
+    /// A formula's result as its cell holds it: numbers as the cell's
+    /// number format takes them (a date, a duration, a percentage, an
+    /// amount), errors as their text.
+    fn cell_value(&self, outcome: &recalc::Outcome, format: Option<&str>) -> CellValue {
+        let kind = format
+            .and_then(|name| self.data_styles.get(name))
+            .map(|format| format.kind);
+        let null_date = self.data_styles.null_date();
+        match &outcome.value {
+            Value::Empty => CellValue::Number(0.0),
+            Value::Number(n) => match kind {
+                Some(FormatKind::Date) => data_style::serial_text(*n, null_date)
+                    .map_or(CellValue::Number(*n), CellValue::Date),
+                Some(FormatKind::Time) => {
+                    data_style::duration_text(*n).map_or(CellValue::Number(*n), CellValue::Time)
+                }
+                Some(FormatKind::Percentage) => CellValue::Percentage(*n),
+                Some(FormatKind::Currency) => CellValue::Currency {
+                    amount: *n,
+                    currency: match &outcome.saved {
+                        CellValue::Currency { currency, .. } => currency.clone(),
+                        _ => String::new(),
+                    },
+                },
+                _ => CellValue::Number(*n),
+            },
+            Value::Text(text) => CellValue::Text(text.clone()),
+            Value::Boolean(yes) => CellValue::Boolean(*yes),
+            Value::Error(error) => CellValue::Error(error.text().to_owned()),
+        }
     }
 
     /// The name of a data style showing `format`: an equal one the file

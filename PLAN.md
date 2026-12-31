@@ -602,7 +602,7 @@ Phase 14's rule that nothing is lost.
   - round trips;
   - hostile files: billions of repeated rows, deep nesting.
 
-### 16.2 Formulas
+### 16.2 Formulas (done, D-098)
 - A formula engine in Rust for OpenFormula (ISO 26300's formula language):
   - references, ranges and references to other sheets;
   - arithmetic, comparison and text operators;

@@ -1083,3 +1083,11 @@ scientific notation, fractions, dates, times and conditional sections)
 exactly as LibreOffice shows them, and writes new formats LibreOffice
 shows the same way. Setting a value writes the text its format shows.
 The sheet model of 16.1 is done (D-097).
+
+## 16.2 Formulas (2026-12-30)
+`larder-odf` reads and works out spreadsheet formulas: references to
+cells, ranges and other sheets, the operators, and fifty functions from
+SUM to VLOOKUP, with LibreOffice's error values. A recalculation works
+every formula out in dependency order, gives cycles `Err:522`, and keeps
+the saved result of any function it doesn't know yet. Checked against
+134 formulas LibreOffice worked out (D-098).

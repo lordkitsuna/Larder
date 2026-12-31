@@ -3381,3 +3381,87 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   shared, a 1904 null date, and midnight rounding; the fixture gained
   two-digit and capped fractions, a non-zero condition on a negative,
   German seconds, weeks and quarters, all checked against LibreOffice.
+
+## D-098 Spreadsheets: formulas (2026-12-30)
+- Context: 16.2. A spreadsheet's formulas (OpenFormula, ISO 26300
+  part 2, as `table:formula="of:=…"`) must be worked out in Larder, in
+  the browser as well as on the server, so the editor (16.3) shows what
+  LibreOffice would.
+- Decision:
+  - **Reading** (`Formula::parse`): numbers, text, error literals,
+    references in brackets (`[.A1]`, `[Sheet2.A1]`,
+    `[$'My sheet'.$A$1]`, ranges, whole columns `[.A:.A]` and rows
+    `[.1:.3]`, `[.#REF!]`), the operators with OpenFormula's
+    precedence (signs above `^`, so `-2^2` is 4; `^` from the left, so
+    `2^3^2` is 64), `%`, calls with `;` and arguments left out. Another
+    namespace (`msoxl:`), another file, unions and intersections are
+    refused; so is a formula past 64 KiB, with brackets, calls and
+    signs nested past 64, or a tree deeper than 256 (each link of a
+    chain like `1+1+…` counting one), so working it out fits a 1 MiB
+    stack, about WebAssembly's.
+  - **Working out** (`evaluate`, against a `CellSource`): the plan's
+    functions, and IFERROR, IFNA, PRODUCT, INT, SQRT, MOD, POWER, PI,
+    NA, ROUNDUP, ROUNDDOWN and the IS functions. Each was checked
+    against LibreOffice 26.8, which settled: booleans are the numbers
+    1 and 0 everywhere (they count in ranges, `TRUE()>1` is false,
+    `TRUE()&""` is `1`); text given straight to SUM is `#VALUE!`, while
+    COUNT reads it; a reference, even to one cell, is a range whose
+    text SUM skips; `0^0` is 1; a lookup column past its table is
+    `Err:502`; two-digit years run from 1930 to 2029; a range where one
+    value is wanted is the cell in the formula's row or column; a
+    result past what a number holds is `#NUM!` at once, so no infinity
+    or NaN goes on; ROUND and its kin take the number to 15 significant
+    digits first (`ROUNDDOWN(0.9999999999;0)` is 0); numbers joined to
+    text have 15 digits, written `1E-015` or `9.99999E+015` below
+    10^-14 and from 10^15 on (10^15 itself written out). Ranges are
+    read only as far as their sheet is used, 4 Mi cells at most; text
+    results stop at 1 MiB (`#VALUE!`).
+  - **Text comparison** follows the file's `table:calculation-settings`
+    with OpenDocument's defaults, as LibreOffice does: `=` tells
+    capitals apart unless `table:case-sensitive="false"`, and `<` then
+    orders text ignoring case first, lower case first on a tie
+    (`"apple"<"Banana"`, `"a"<"A"`); criteria
+    (SUMIF, COUNTIF) and exact lookups never do, and read their text
+    as wildcards (`*`, `?`, `~`), regular expressions or plain text,
+    whole cells or any part. A regular expression that isn't plain
+    text isn't worked out: the formula keeps its saved result. New
+    spreadsheets ask for LibreOffice's own settings (wildcards, case
+    ignored).
+  - **Recalculation** (`Spreadsheet::recalculate(now)`): every formula
+    once, each after the formula cells its references name (Kahn's
+    algorithm), SUMIF's sum range stretched to its tested range's
+    size. Formulas on a cycle (Tarjan's algorithm) give
+    `Err:522`; those using them are worked out and read the error, so
+    `IF(1;2;A1)` is still 2, as in LibreOffice. A formula Larder
+    doesn't read, or whose function it doesn't know, keeps the result
+    the file saved, and formulas using it take that. Results are
+    written in their cells' formats: a number in a date cell is a date,
+    and so on for times, percentages and currencies; the text shown is
+    the format's. Only changed cells are written, sorted and in one
+    pass, each found from the last through row groups and along the
+    row, so 20,000 chained formulas, or 60,000 in a group, take a
+    second or two. Past 256 Ki formula cells, 16 Mi references between
+    them (each column a range is looked through counted), or 128 Mi
+    steps of work by the formulas together (cells read, bytes of text
+    copied, steps matching patterns: repeated cells make a small file's
+    ranges huge), nothing is recalculated or changed
+    (`SheetError::TooLarge`). `now` is passed in: the crate reads no
+    clock.
+  - Errors stay written as their text (D-095); reading one back as text
+    is taken as the same error, so a recalculation doesn't rewrite it.
+- Consequences: a fixture of 134 formulas over a data sheet, which
+  LibreOffice 26.8 worked out, is matched cell for cell after Larder
+  wipes and recalculates them, the cycle, its user and an unknown
+  function (BESSELJ, kept) among them. Tests also cover files without
+  calculation settings, new spreadsheets, a 20,000-cell chain, whole
+  columns and rows over a million-row sheet, cycles, the formula
+  limit, hostile formulas (deep nesting, long sums, megabytes of text,
+  a pattern of 400 stars), references as written, column letters,
+  NOW and TODAY, and results written through row groups and repeated
+  rows; and, from the review: 21 edge cases LibreOffice answered
+  (case order, rounding, infinities, numbers as text), SUMIF waiting
+  for its whole sum range, repeated cells and long patterns stopped
+  by the work budget, 30,000-link chains refused and the deepest
+  allowed formulas worked out on a 1 MiB stack, and 76,000 results
+  written in a row group and along one row. Not done yet: array formulas, named ranges, the many other
+  functions (each keeps its saved result until added).

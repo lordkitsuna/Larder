@@ -161,10 +161,13 @@ pub(crate) fn whole(value: f64) -> Option<i64> {
 
 /// A day of the proleptic Gregorian calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CivilDate {
-    pub(crate) year: i64,
-    pub(crate) month: i64,
-    pub(crate) day: i64,
+pub struct CivilDate {
+    /// The year: 2024.
+    pub year: i64,
+    /// The month, from 1.
+    pub month: i64,
+    /// The day of the month, from 1.
+    pub day: i64,
 }
 
 /// The days from 1970-01-01 to `year`-`month`-`day`.

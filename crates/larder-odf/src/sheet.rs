@@ -8,6 +8,7 @@
 //! merge changes whole runs, so a sheet declaring a million empty rows
 //! costs one element, and an edit a few more.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::Attribute;
@@ -287,25 +288,47 @@ struct Found {
 /// Where the place `target` of `axis` is among `children`, or how many
 /// the axis has there in all.
 fn locate(children: &[Node], axis: &Axis, target: u64) -> Result<Found, u64> {
-    let mut start: u64 = 0;
-    for (at, node) in children.iter().enumerate() {
+    locate_hinted(children, axis, target, &[]).map(|(found, _)| found)
+}
+
+/// Where a run of `axis` is found: each level's child and the place it
+/// starts at (counted within its group), from the table down.
+type Trail = Vec<(usize, u64)>;
+
+/// As [`locate`], looking from `hint` (the trail of a place at most
+/// `target`) rather than the first child, and giving the trail too.
+fn locate_hinted(
+    children: &[Node],
+    axis: &Axis,
+    target: u64,
+    hint: &[(usize, u64)],
+) -> Result<(Found, Trail), u64> {
+    let (from, mut start, inner) = match hint.split_first() {
+        Some((&(from, start), inner)) if start <= target => (from, start, inner),
+        _ => (0, 0, &[][..]),
+    };
+    for (at, node) in children.iter().enumerate().skip(from) {
         let Node::Element(element) = node else {
             continue;
         };
         if axis.is_item(element) {
             let repeat = axis.repeat(element);
             if target < start.saturating_add(repeat) {
-                return Ok(Found {
+                let found = Found {
                     path: vec![at],
                     offset: target - start,
-                });
+                };
+                return Ok((found, vec![(at, start)]));
             }
             start = start.saturating_add(repeat);
         } else if axis.is_group(element) {
-            match locate(&element.children, axis, target - start) {
-                Ok(mut found) => {
+            // The hint goes on inside only the group it was in.
+            let inner = if at == from { inner } else { &[] };
+            match locate_hinted(&element.children, axis, target - start, inner) {
+                Ok((mut found, mut trail)) => {
                     found.path.insert(0, at);
-                    return Ok(found);
+                    trail.insert(0, (at, start));
+                    return Ok((found, trail));
                 }
                 Err(inside) => start = start.saturating_add(inside),
             }
@@ -315,6 +338,17 @@ fn locate(children: &[Node], axis: &Axis, target: u64) -> Result<Found, u64> {
         }
     }
     Err(start)
+}
+
+/// `trail` once [`split`] has cut the run it ends at so one starts at
+/// `found`: that run is one further on, `found.offset` later.
+fn split_trail(mut trail: Trail, found: &Found) -> Trail {
+    if let Some(last) = trail.last_mut()
+        && found.offset > 0
+    {
+        *last = (last.0 + 1, last.1 + found.offset);
+    }
+    trail
 }
 
 /// The children of the group at `path` among `children`.
@@ -649,6 +683,116 @@ impl Sheet {
         }
     }
 
+    /// Calls `visit` with each run of cells holding something, row by
+    /// row: the rows and columns the run covers (within [`MAX_ROWS`] and
+    /// [`MAX_COLUMNS`]), the cell, and its row's default cell style. One
+    /// pass over the sheet.
+    pub(crate) fn for_each_cell_run(&self, visit: &mut CellRunVisitor<'_>) {
+        let mut start: u64 = 0;
+        for_each_row(&self.element.children, &mut |row: &Element, repeat: u64| {
+            let rows = clamp(start, MAX_ROWS)..clamp(start.saturating_add(repeat), MAX_ROWS);
+            let mut column: u64 = 0;
+            for cell in row_cells(row) {
+                let across = CELLS.repeat(cell);
+                let columns =
+                    clamp(column, MAX_COLUMNS)..clamp(column.saturating_add(across), MAX_COLUMNS);
+                if !rows.is_empty() && !columns.is_empty() && holds_something(cell) {
+                    let row_style = row.attribute(namespace::TABLE, "default-cell-style-name");
+                    visit(rows.clone(), columns, read_cell(cell), row_style);
+                }
+                column = column.saturating_add(across);
+            }
+            start = start.saturating_add(repeat);
+        });
+    }
+
+    /// The columns' default cell styles, run by run, within
+    /// [`MAX_COLUMNS`]: one pass over the columns.
+    pub(crate) fn column_cell_styles(&self) -> Vec<(Range<u32>, Option<String>)> {
+        let mut styles = Vec::new();
+        let mut start = 0;
+        for_each_band(
+            &self.element.children,
+            &COLUMNS,
+            &mut start,
+            &mut |from, repeat, column| {
+                let columns =
+                    clamp(from, MAX_COLUMNS)..clamp(from.saturating_add(repeat), MAX_COLUMNS);
+                if !columns.is_empty() {
+                    styles.push((columns, band(column).cell_style));
+                }
+            },
+        );
+        styles
+    }
+
+    /// Writes `writes`, each as [`Sheet::set_cell_shown`] would, in one
+    /// pass for cells in order: each found from where the last one was,
+    /// not from the first row. Those it can't write are left as they
+    /// were.
+    pub(crate) fn write_cells(&mut self, writes: &mut [CellWrite]) {
+        writes.sort_by_key(|write| (write.row, write.column));
+        let prefixes = Arc::clone(&self.prefixes);
+        // Where the last row written is, and its last cell written.
+        let mut rows: Trail = Vec::new();
+        let mut cells_hint: Trail = Vec::new();
+        let mut last_row = None;
+        for write in writes.iter() {
+            if !write_allowed(&write.value, Some(&write.formula), write.shown.as_deref()) {
+                continue;
+            }
+            if last_row != Some(write.row) {
+                cells_hint.clear();
+                last_row = Some(write.row);
+            }
+            let children = &mut self.element.children;
+            let target = u64::from(write.row);
+            let written = match locate_hinted(children, &ROWS, target, &rows) {
+                Ok((found, trail)) => {
+                    rows = split_trail(trail, &found);
+                    split(children, &ROWS, &found, &prefixes).is_some_and(|row| {
+                        let cells = &mut row.children;
+                        let column = u64::from(write.column);
+                        match locate_hinted(cells, &CELLS, column, &cells_hint) {
+                            Ok((found, trail)) => {
+                                cells_hint = split_trail(trail, &found);
+                                match split(cells, &CELLS, &found, &prefixes) {
+                                    Some(cell) => {
+                                        write_value(
+                                            cell,
+                                            &write.value,
+                                            Some(&write.formula),
+                                            write.shown.as_deref(),
+                                            &prefixes,
+                                        );
+                                        true
+                                    }
+                                    None => false,
+                                }
+                            }
+                            Err(_) => false,
+                        }
+                    })
+                }
+                Err(_) => false,
+            };
+            if !written {
+                // Past the rows or cells written so far: the slow way,
+                // which adds them. It can't fail here: the value was
+                // checked.
+                let _ = self.set_cell_shown(
+                    write.row,
+                    write.column,
+                    &write.value,
+                    Some(&write.formula),
+                    write.shown.as_deref(),
+                );
+                rows.clear();
+                cells_hint.clear();
+            }
+        }
+    }
+
     /// The merges, each cell spanning more than itself, at most
     /// [`MAX_MERGES_LISTED`]; within [`MAX_ROWS`] and [`MAX_COLUMNS`].
     pub fn merges(&self) -> Vec<CellRange> {
@@ -725,22 +869,11 @@ impl Sheet {
         formula: Option<&str>,
         shown: Option<&str>,
     ) -> Result<(), SheetError> {
-        if !shown.is_none_or(writable) {
-            return Err(SheetError::BadText);
-        }
-        let (number, text) = match value {
-            CellValue::Number(n) | CellValue::Percentage(n) => (Some(*n), ""),
-            CellValue::Currency { amount, currency } => (Some(*amount), currency.as_str()),
-            CellValue::Date(text)
-            | CellValue::Time(text)
-            | CellValue::Text(text)
-            | CellValue::Error(text) => (None, text.as_str()),
-            CellValue::Empty | CellValue::Boolean(_) => (None, ""),
-        };
+        let (number, _) = value_parts(value);
         if number.is_some_and(|n| !n.is_finite()) {
             return Err(SheetError::NotFinite);
         }
-        if !writable(text) || !formula.is_none_or(writable) {
+        if !write_allowed(value, formula, shown) {
             return Err(SheetError::BadText);
         }
         let prefixes = Arc::clone(&self.prefixes);
@@ -748,7 +881,51 @@ impl Sheet {
         write_value(cell, value, formula, shown, &prefixes);
         Ok(())
     }
+}
 
+/// What [`Sheet::for_each_cell_run`] calls: the rows and columns of a
+/// run, its cell, and its row's default cell style.
+pub(crate) type CellRunVisitor<'v> = dyn FnMut(Range<u32>, Range<u32>, Cell, Option<&str>) + 'v;
+
+/// A cell's value and formula to write, and the text it shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CellWrite {
+    /// Its row.
+    pub(crate) row: u32,
+    /// Its column.
+    pub(crate) column: u32,
+    /// Its value.
+    pub(crate) value: CellValue,
+    /// Its formula.
+    pub(crate) formula: String,
+    /// The text it shows, if its format shows it.
+    pub(crate) shown: Option<String>,
+}
+
+/// A value's number, if it has one, and its text.
+fn value_parts(value: &CellValue) -> (Option<f64>, &str) {
+    match value {
+        CellValue::Number(n) | CellValue::Percentage(n) => (Some(*n), ""),
+        CellValue::Currency { amount, currency } => (Some(*amount), currency.as_str()),
+        CellValue::Date(text)
+        | CellValue::Time(text)
+        | CellValue::Text(text)
+        | CellValue::Error(text) => (None, text.as_str()),
+        CellValue::Empty | CellValue::Boolean(_) => (None, ""),
+    }
+}
+
+/// Whether a file can hold `value`, `formula` and `shown`: numbers
+/// finite, text XML can hold.
+fn write_allowed(value: &CellValue, formula: Option<&str>, shown: Option<&str>) -> bool {
+    let (number, text) = value_parts(value);
+    number.is_none_or(f64::is_finite)
+        && writable(text)
+        && formula.is_none_or(writable)
+        && shown.is_none_or(writable)
+}
+
+impl Sheet {
     /// Sets the style of the cell at `row` and `column`; `None` for the
     /// column's default.
     ///
