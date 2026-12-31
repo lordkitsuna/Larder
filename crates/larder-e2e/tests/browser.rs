@@ -1897,7 +1897,7 @@ async fn spreadsheets_are_edited_and_saved() {
     )
     .await;
     assert_eq!(
-        texts(page, ".sheet-tabs .sheet-tab").await,
+        texts(page, ".sheet-tabs button.sheet-tab:not(.add-sheet)").await,
         ["Budget", "Notes"]
     );
     let cell =
@@ -2032,6 +2032,172 @@ async fn spreadsheets_are_edited_and_saved() {
         "browser reported problems: {unexpected:#?}"
     );
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn spreadsheet_rows_columns_and_sheets_change() {
+    let harness = Harness::start("sheetlayout").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Books").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Books").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'budget.ods')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "budget.ods").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    mark_page(page).await;
+    let cell =
+        |row: u32, column: u32| format!(".sheet-edit tr[data-r=\"{row}\"] td[data-c=\"{column}\"]");
+    let tool = |label: &str| format!(".sheet-tools button[title^=\"{label}\"]");
+    // The total's digits, separators left out.
+    let total_is = |row: u32, digits: &str| {
+        format!(
+            "document.querySelector('{}')?.textContent.replace(/[^0-9]/g, '').startsWith('{digits}') === true",
+            cell(row, 2).replace('\'', "\\'")
+        )
+    };
+    wait_until(page, &total_is(3, "1247")).await;
+
+    // A row inserted above "Ink": the total moves down, its formula
+    // pointing at Ink's new place, not at the new row.
+    click(page, &cell(2, 0)).await;
+    click(page, &tool("Insert rows")).await;
+    wait_for_text(page, &cell(3, 0), "Ink").await;
+    wait_until(page, &total_is(4, "1247")).await;
+    click(page, &cell(2, 1)).await;
+    let grid = page
+        .find_element(".sheet-edit")
+        .await
+        .expect("the grid is there");
+    grid.type_str("100").await.expect("typing works");
+    let input = page
+        .find_element(".formula-input")
+        .await
+        .expect("the formula bar is there");
+    input.press_key("Enter").await.expect("Enter works");
+    click(page, &cell(4, 2)).await;
+    wait_until(
+        page,
+        "document.querySelector('.formula-input').value === '=B2+B4'",
+    )
+    .await;
+    wait_until(page, &total_is(4, "1247")).await;
+
+    // Deleting it takes the row away again.
+    click(page, &cell(2, 0)).await;
+    click(page, &tool("Delete the selected rows")).await;
+    wait_for_text(page, &cell(2, 0), "Ink").await;
+    wait_until(page, &total_is(3, "1247")).await;
+    click(page, &cell(3, 2)).await;
+    wait_until(
+        page,
+        "document.querySelector('.formula-input').value === '=B2+B3'",
+    )
+    .await;
+
+    // A column inserted at A, then deleted.
+    click(page, &cell(0, 0)).await;
+    click(page, &tool("Insert columns")).await;
+    wait_for_text(page, &cell(0, 1), "Item").await;
+    click(page, &tool("Delete the selected columns")).await;
+    wait_for_text(page, &cell(0, 0), "Item").await;
+
+    // Sorting the two items by name, both ways: rows move whole.
+    click(page, &cell(2, 3)).await;
+    page.evaluate(
+        "(() => {
+            const cell = document.querySelector('.sheet-edit tr[data-r=\"1\"] td[data-c=\"0\"]');
+            const box = cell.getBoundingClientRect();
+            cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true,
+                clientX: box.x + 2, clientY: box.y + 2 }));
+            window.dispatchEvent(new MouseEvent('mouseup'));
+        })()",
+    )
+    .await
+    .expect("shift-clicked");
+    wait_for_text(page, ".cell-name", "A2:D3").await;
+    click(page, &tool("Sort by the selected column, smallest")).await;
+    wait_for_text(page, &cell(1, 0), "Ink").await;
+    wait_for_text(page, &cell(1, 1), "1,234.50").await;
+    wait_for_text(page, &cell(2, 0), "Paper").await;
+    click(page, &tool("Sort by the selected column, largest")).await;
+    wait_for_text(page, &cell(1, 0), "Paper").await;
+    wait_until(page, &total_is(3, "1247")).await;
+
+    // A sheet added, renamed by double-click, moved first; deleted, and
+    // back with undo.
+    let tabs = || "[...document.querySelectorAll('.sheet-tabs button.sheet-tab:not(.add-sheet)')].map(tab => tab.textContent).join('|')";
+    let before: String = page
+        .evaluate(tabs())
+        .await
+        .expect("read")
+        .into_value()
+        .expect("text");
+    click(page, ".sheet-tabs .add-sheet").await;
+    wait_until(
+        page,
+        &format!(
+            "{}.split('|').length === {}",
+            tabs(),
+            before.split('|').count() + 1
+        ),
+    )
+    .await;
+    page.evaluate(
+        "document.querySelector('.sheet-tab.shown').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))",
+    )
+    .await
+    .expect("double-clicked");
+    let field = page
+        .find_element("input.sheet-tab.renaming")
+        .await
+        .expect("the name can be typed");
+    page.evaluate("document.querySelector('input.sheet-tab.renaming').value = ''")
+        .await
+        .expect("emptied");
+    field.type_str("Plans").await.expect("typing works");
+    field.press_key("Enter").await.expect("Enter works");
+    wait_for_text(page, ".sheet-tab.shown", "Plans").await;
+    click(page, ".sheet-menu summary").await;
+    screenshot(page, "spreadsheet-sheets").await;
+    // Left until it is first.
+    for _ in 0..before.split('|').count() {
+        click_text(page, ".sheet-menu-items button", "Move left").await;
+        click(page, ".sheet-menu summary").await;
+    }
+    wait_until(page, &format!("{}.startsWith('Plans|')", tabs())).await;
+    click_text(page, ".sheet-menu-items button", "Delete").await;
+    wait_until(page, &format!("{} === {before:?}", tabs())).await;
+    click(page, ".sheet-tools button[aria-label=\"Undo\"]").await;
+    wait_until(page, &format!("{}.startsWith('Plans|')", tabs())).await;
+    assert_not_reloaded(page, "Changing rows, columns and sheets").await;
+
+    // Saved; the reloaded page has it.
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    wait_until(page, &format!("{}.startsWith('Plans|')", tabs())).await;
+    click_text(page, ".sheet-tabs button.sheet-tab", "Budget").await;
+    wait_for_text(page, &cell(1, 0), "Paper").await;
+    wait_until(page, &total_is(3, "1247")).await;
 }
 
 #[tokio::test]

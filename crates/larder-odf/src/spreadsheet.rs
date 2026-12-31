@@ -38,6 +38,8 @@ use crate::element;
 use crate::is_xml_char;
 use crate::namespace;
 use crate::recalc;
+use crate::reference_edit;
+use crate::reference_edit::ReferenceEdit;
 use crate::settings;
 use crate::sheet::Bands;
 use crate::sheet::CellWrite;
@@ -289,7 +291,8 @@ impl Spreadsheet {
         Ok(index)
     }
 
-    /// Renames the sheet at `index`, its view settings too.
+    /// Renames the sheet at `index`, its view settings and the
+    /// references to it too (D-102).
     ///
     /// # Errors
     /// No such sheet; a name another sheet has or that can't be one.
@@ -297,6 +300,11 @@ impl Spreadsheet {
         self.check_name(name, Some(index))?;
         let sheet = self.sheet_mut(index).ok_or(SheetError::NoSuchSheet)?;
         let old = sheet.name().to_owned();
+        self.edit_references(&ReferenceEdit::Rename {
+            old: &old,
+            new: name,
+        });
+        let sheet = self.sheet_mut(index).ok_or(SheetError::NoSuchSheet)?;
         sheet.set_name(name);
         if let Some(settings) = &mut self.settings {
             settings::rename_sheet(settings, &old, name);
@@ -832,18 +840,40 @@ impl Spreadsheet {
     }
 
     /// Removes the sheet at `index`, unless it is the only one: a
-    /// spreadsheet has at least one. Whether one was removed.
+    /// spreadsheet has at least one. References to it become `#REF!`
+    /// (D-102); [`Spreadsheet::recalculate`] works their formulas out
+    /// again. Whether one was removed.
     #[must_use]
     pub fn remove_sheet(&mut self, index: usize) -> bool {
         if self.sheets().count() <= 1 {
             return false;
         }
-        match self.body_index(index) {
-            Some(at) => {
-                self.body.remove(at);
-                true
+        let Some(at) = self.body_index(index) else {
+            return false;
+        };
+        let name = self
+            .sheets()
+            .nth(index)
+            .map(|sheet| sheet.name().to_owned())
+            .unwrap_or_default();
+        self.body.remove(at);
+        self.edit_references(&ReferenceEdit::Remove { sheet: &name });
+        true
+    }
+
+    /// Changes every reference in the spreadsheet for `edit`: in cells'
+    /// formulas, named ranges and expressions, database ranges and print
+    /// ranges.
+    pub(crate) fn edit_references(&mut self, edit: &ReferenceEdit) {
+        for node in &mut self.body {
+            match node {
+                BodyNode::Sheet(sheet) => {
+                    let name = sheet.name().to_owned();
+                    edit_element(sheet.element_mut(), Some(&name), edit);
+                }
+                BodyNode::Other(Node::Element(element)) => edit_element(element, None, edit),
+                BodyNode::Other(_) => {}
             }
-            None => false,
         }
     }
 
@@ -1156,4 +1186,51 @@ fn rebound_prefixes(element: &Element) -> HashSet<String> {
         stack.extend(element.elements());
     }
     prefixes
+}
+
+/// Changes the references in `element` and what is inside it, on the
+/// sheet `home` (for references naming none), for `edit`.
+fn edit_element(element: &mut Element, home: Option<&str>, edit: &ReferenceEdit) {
+    // A named range's or expression's references without a sheet are on
+    // its base cell's.
+    let based = element
+        .attribute(namespace::TABLE, "base-cell-address")
+        .and_then(reference_edit::address_sheet);
+    let home = based.as_deref().or(home);
+    let mut print_ranges_gone = false;
+    for attribute in &mut element.attributes {
+        if attribute.namespace.as_deref() != Some(namespace::TABLE) {
+            continue;
+        }
+        match element::local_part(&attribute.name) {
+            // A validation's condition, as its base cell, moves.
+            "formula" | "expression" | "condition" => {
+                attribute.value = reference_edit::edited_formula(&attribute.value, home, edit);
+            }
+            local @ ("cell-range-address"
+            | "base-cell-address"
+            | "target-range-address"
+            | "print-ranges") => {
+                match reference_edit::edited_address(&attribute.value, home, edit) {
+                    Some(address) => attribute.value = address,
+                    // None left to print: the whole sheet prints.
+                    None if local == "print-ranges" => print_ranges_gone = true,
+                    // A named or database range all gone is left as it
+                    // was (D-102).
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    if print_ranges_gone {
+        element
+            .attributes
+            .retain(|attribute| !attribute.is(namespace::TABLE, "print-ranges"));
+    }
+    for child in &mut element.children {
+        if let Node::Element(child) = child {
+            edit_element(child, home, edit);
+        }
+    }
 }

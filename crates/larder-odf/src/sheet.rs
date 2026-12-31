@@ -18,6 +18,10 @@ use crate::element;
 use crate::is_xml_char;
 use crate::namespace;
 
+mod layout;
+
+pub use layout::MAX_MERGES_CHANGED;
+
 /// The rows a sheet addresses: LibreOffice's largest sheet. Rows past it
 /// are kept as written but can't be read or changed.
 pub const MAX_ROWS: u32 = 1 << 20;
@@ -215,6 +219,13 @@ pub enum SheetError {
     /// A sheet name another sheet has, or that can't be one.
     #[error("not a name a sheet can have here")]
     BadName,
+    /// Rows or columns inserted would push cells holding something off
+    /// the sheet.
+    #[error("no room: cells would be pushed off the sheet")]
+    NoRoom,
+    /// A merge is in the way of a change, as of a sort.
+    #[error("merged cells are in the way")]
+    Merged,
 }
 
 /// A row or a column, as its run declares it.
@@ -230,8 +241,10 @@ pub struct Band {
 
 /// Which bands a change is to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Bands {
+pub enum Bands {
+    /// Rows.
     Rows,
+    /// Columns.
     Columns,
 }
 
@@ -609,6 +622,11 @@ impl Sheet {
     /// The `table:table` element.
     pub fn element(&self) -> &Element {
         &self.element
+    }
+
+    /// The `table:table` element, to change.
+    pub(crate) fn element_mut(&mut self) -> &mut Element {
+        &mut self.element
     }
 
     /// The element, to write back.

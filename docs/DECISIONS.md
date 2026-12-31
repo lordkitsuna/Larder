@@ -3636,3 +3636,69 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
 - Consequences: e2e tests mark the page before "Done", each "Save my
   copy" and the key sign-in, and fail if it was loaded again. New pages
   and buttons are checked the same way.
+
+## D-102 Rows, columns and sheets change; sorting (2026-12-30)
+- Context: step 16.3c of the spreadsheet editor. Inserting or deleting
+  rows and columns, and renaming or deleting sheets, must keep every
+  formula pointing at the same cells, as LibreOffice does.
+- Decision:
+  - The table tree changes in place (`sheet/layout.rs`): runs are cut
+    where the change starts and ends, so repeated rows and cells stay
+    repeated, and one run of the new rows or columns is inserted. New
+    rows take the height and default cell style of the row above, new
+    columns the width and cell style of the column to the left; their
+    cells are empty. Rows and columns pushed past the sheet's end
+    (1,048,576 by 16,384) are dropped; if a cell holding something
+    would be, the insertion is refused (`SheetError::NoRoom`). A table
+    keeps at least one row, one column and a cell in each row.
+  - Merges: one the insertion goes through grows (its new cells
+    covered); one the deletion goes through shrinks; one whose first
+    cell is deleted starts at its first cell left, keeping its style.
+    At most `MAX_MERGES_CHANGED` (4,096) merges change in one go, as
+    each is a walk through the sheet's runs (`TooLarge` otherwise).
+  - References (`reference_edit.rs`) change on the stored text, in
+    every sheet: cells' formulas, named ranges and expressions (their
+    own references are on their base cell's sheet), database ranges,
+    print ranges, and validations' base cells with their conditions.
+    `$` doesn't stop a reference moving. A deleted cell's reference
+    becomes `#REF!`; a range through deleted bands shrinks, one wholly
+    deleted is `#REF!`; a range grows when bands are inserted inside it.
+    Print ranges deleted are left out. Renaming a sheet names it again
+    in references (quoted as needed); deleting one makes references to
+    it `#REF!`.
+  - Each change is one step: on any error the spreadsheet is as it
+    was. `Spreadsheet::delete_sheet` deletes and recalculates in one.
+  - Sorting (`sort_range`) moves whole rows of the range, stable, by
+    one column: numbers (dates and times as numbers) before text
+    (ignoring case) before errors, empty cells last either way.
+    Formulas move with their rows as when pasted. A merge inside or
+    across the range refuses it (`SheetError::Merged`). With one cell
+    selected, the editor sorts the sheet's used rows from the first,
+    leaving a first row of headings (text only, over a row with
+    something else in some column) where it is.
+  - The editor: a toolbar (Insert rows, Delete rows, Insert columns,
+    Delete columns, Sort A–Z, Sort Z–A) acts on the selection; the
+    sheet tabs have "+" to add a sheet (named SheetN as LibreOffice
+    does), double-click to rename in place, and a "Sheet" menu to
+    rename, move left or right and delete (undo brings it back). All
+    of it changes the page in place (D-101).
+- Gaps, recorded: conditional formats (`calcext:` addresses and
+  conditions), chart and shape ranges (`table:end-cell-address`, charts'
+  own ranges), filters' source ranges and tracked changes are not
+  changed. A 3-D reference across sheets (`[Sheet1.A1:Sheet3.B2]`)
+  isn't moved, and removing either end sheet makes it `#REF!`, where
+  LibreOffice shrinks it. A formula of another namespace than `of:` is
+  kept as it is. A named or database range wholly deleted, or on a
+  sheet deleted, is left as it was (LibreOffice makes it `#REF!`).
+  After undoing a sheet's move or deletion, the editor shows the sheet
+  at the index it was showing. The Sheet menu closes when an item is
+  chosen, not on a click elsewhere.
+- Consequences: tests cover references moved, shrunk and ended,
+  renamed and removed sheets, addresses, merges grown, shrunk and
+  started again, runs kept and the sheet's size kept, no room, named,
+  print and validation ranges, too many merges, sorting both ways and
+  its refusals. A file changed this way reads the same in LibreOffice
+  26.8 (checked by converting to CSV). The e2e test inserts and deletes
+  a row and a column, checks the total's formula, sorts both ways,
+  adds, renames, moves, deletes and undoes a sheet, without a page
+  load, and reloads to find it saved.

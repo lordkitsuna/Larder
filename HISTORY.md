@@ -1112,3 +1112,9 @@ last 50 changes can be undone and redone (D-100).
 "Done" after editing a text file, "Save my copy" in the editors and
 signing in with a security key now move to the next page without
 loading it again, as the rest of the interface already did (D-101).
+
+## 16.3c Rows, columns, sheets, sorting (2026-12-30)
+In the spreadsheet editor, rows and columns are inserted and deleted
+from the toolbar, sheets are added, renamed, moved and deleted from
+their tabs, and ranges are sorted; formulas, named and print ranges
+follow the cells they point at, and merges grow and shrink (D-102).

@@ -275,7 +275,7 @@ fn place(word: &str) -> Option<Place> {
 
 /// Where the sheet name ends in `word`: its last `.` or `!` outside
 /// quotes.
-fn last_separator(word: &str) -> Option<usize> {
+pub(crate) fn last_separator(word: &str) -> Option<usize> {
     let mut quoted = false;
     let mut found = None;
     for (at, c) in word.char_indices() {
@@ -290,7 +290,7 @@ fn last_separator(word: &str) -> Option<usize> {
 
 /// A sheet's name as typed (`$`, quotes) as a file writes it: quoted
 /// unless it is letters, digits and `_` not starting with a digit.
-fn sheet_for_file(typed: &str) -> Option<String> {
+pub(crate) fn sheet_for_file(typed: &str) -> Option<String> {
     let (anchor, name) = match typed.strip_prefix('$') {
         Some(name) => ("$", name),
         None => ("", typed),
@@ -318,7 +318,7 @@ fn sheet_for_file(typed: &str) -> Option<String> {
 
 /// How long the quoted text at the start of `text` is, closing quote
 /// included (doubled quotes inside).
-fn quoted_end(text: &str, quote: char) -> Option<usize> {
+pub(crate) fn quoted_end(text: &str, quote: char) -> Option<usize> {
     let mut chars = text.char_indices().skip(1).peekable();
     while let Some((at, c)) = chars.next() {
         if c == quote {
@@ -333,7 +333,7 @@ fn quoted_end(text: &str, quote: char) -> Option<usize> {
 }
 
 /// Where the `]` closing the reference at the start of `text` is.
-fn closing_bracket(text: &str) -> Option<usize> {
+pub(crate) fn closing_bracket(text: &str) -> Option<usize> {
     let mut quoted = false;
     for (at, c) in text.char_indices().skip(1) {
         match c {
@@ -346,7 +346,7 @@ fn closing_bracket(text: &str) -> Option<usize> {
 }
 
 /// `text` split at `separator` outside quotes.
-fn split_outside_quotes(text: &str, separator: char) -> Vec<&str> {
+pub(crate) fn split_outside_quotes(text: &str, separator: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut quoted = false;
     let mut start = 0;

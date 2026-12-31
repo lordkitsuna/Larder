@@ -619,9 +619,9 @@ Phase 14's rule that nothing is lost.
 Done so far: 16.3a (D-099), the grid drawn a window at a time in the
 browser (the server's preview shows first), selection, typing and the
 formula bar, autosave and the conflict check; 16.3b (D-100), ranges,
-fill, copy and paste, undo. Next: 16.3c rows, columns, sheets and
-sorting; 16.3d the
-formatting toolbar; 16.3e New Spreadsheet, downloads, `.xlsx` copies
+fill, copy and paste, undo; 16.3c (D-102), rows and columns inserted
+and deleted, sheets added, renamed, moved and deleted, sorting. Next:
+16.3d the formatting toolbar; 16.3e New Spreadsheet, downloads, `.xlsx` copies
 and encrypted libraries.
 - A grid that draws only the rows and columns on screen, so large sheets
   stay quick, and rendered on the server at first.

@@ -1,7 +1,11 @@
 //! Changing ranges of a spreadsheet's cells (16.3b, D-100): copying and
-//! pasting, from Larder and from other programs, filling, and clearing.
+//! pasting, from Larder and from other programs, filling, and clearing;
+//! inserting and deleting rows and columns, and sorting (16.3c, D-102).
 //! Each is one change: on any error the spreadsheet is as it was.
 
+use std::cmp::Ordering;
+
+use crate::Bands;
 use crate::Cell;
 use crate::CellRange;
 use crate::CellValue;
@@ -11,8 +15,12 @@ use crate::Recalculated;
 use crate::SheetError;
 use crate::Span;
 use crate::Spreadsheet;
+use crate::data_style;
 use crate::formula_text;
 use crate::html;
+use crate::numbers::CivilDate;
+use crate::reference_edit::ReferenceEdit;
+use crate::reference_edit::Shift;
 use crate::sheet::CellWrite;
 use crate::sheet::Cut;
 use crate::sheet_grid;
@@ -46,6 +54,15 @@ pub struct RangeChange {
     pub range: CellRange,
     /// How many cells it wrote: none means nothing changed.
     pub cells: u64,
+}
+
+/// Which way a sort goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    /// Smallest first: numbers, then text from A, then errors.
+    Ascending,
+    /// Largest first. Empty cells are last either way.
+    Descending,
 }
 
 /// Which way a fill goes.
@@ -448,6 +465,198 @@ impl Spreadsheet {
         self.write_range(sheet, writes, Retype::Kept, range, now)
     }
 
+    /// Inserts `count` empty rows or columns before `at` in the sheet
+    /// `sheet`, moving the references to the cells after them, in every
+    /// sheet (D-102); merges they go through grow. Works the formulas out
+    /// again; `now` as for [`Spreadsheet::recalculate`].
+    ///
+    /// # Errors
+    /// [`SheetError::NoSuchSheet`]; [`SheetError::BadRange`] past the
+    /// sheet; [`SheetError::NoRoom`] if cells holding something would be
+    /// pushed off it; [`SheetError::TooLarge`] for too many merges or
+    /// formulas.
+    pub fn insert_bands(
+        &mut self,
+        sheet: usize,
+        bands: Bands,
+        at: u32,
+        count: u32,
+        now: f64,
+    ) -> Result<Recalculated, SheetError> {
+        self.change_bands(sheet, bands, at, count, Shift::Insert, now)
+    }
+
+    /// Deletes `count` rows or columns from `at` in the sheet `sheet`:
+    /// references to their cells become `#REF!`, ranges through them
+    /// shrink, references after them move back (D-102). Works the
+    /// formulas out again.
+    ///
+    /// # Errors
+    /// As [`Spreadsheet::insert_bands`], [`SheetError::NoRoom`] aside.
+    pub fn delete_bands(
+        &mut self,
+        sheet: usize,
+        bands: Bands,
+        at: u32,
+        count: u32,
+        now: f64,
+    ) -> Result<Recalculated, SheetError> {
+        self.change_bands(sheet, bands, at, count, Shift::Delete, now)
+    }
+
+    /// Deletes the sheet at `index`, unless it is the only one:
+    /// references to it become `#REF!`, and the formulas are worked out
+    /// again. One change: on error the spreadsheet is as it was.
+    ///
+    /// # Errors
+    /// [`SheetError::NoSuchSheet`] for no such sheet or the only one;
+    /// [`SheetError::TooLarge`] as for [`Spreadsheet::recalculate`].
+    pub fn delete_sheet(&mut self, index: usize, now: f64) -> Result<Recalculated, SheetError> {
+        let before = self.clone();
+        if !self.remove_sheet(index) {
+            return Err(SheetError::NoSuchSheet);
+        }
+        let result = self.recalculate(now);
+        if result.is_err() {
+            *self = before;
+        }
+        result
+    }
+
+    /// Inserts or deletes bands, as one change.
+    fn change_bands(
+        &mut self,
+        sheet: usize,
+        bands: Bands,
+        at: u32,
+        count: u32,
+        change: Shift,
+        now: f64,
+    ) -> Result<Recalculated, SheetError> {
+        let name = self
+            .sheets()
+            .nth(sheet)
+            .ok_or(SheetError::NoSuchSheet)?
+            .name()
+            .to_owned();
+        let before = self.clone();
+        let result = (|| {
+            let target = self.sheet_mut(sheet).ok_or(SheetError::NoSuchSheet)?;
+            let edit = match change {
+                Shift::Insert => {
+                    target.insert_bands(bands, at, count)?;
+                    ReferenceEdit::Insert {
+                        sheet: &name,
+                        bands,
+                        at,
+                        count,
+                    }
+                }
+                Shift::Delete => {
+                    target.delete_bands(bands, at, count)?;
+                    ReferenceEdit::Delete {
+                        sheet: &name,
+                        bands,
+                        at,
+                        count,
+                    }
+                }
+            };
+            self.edit_references(&edit);
+            self.recalculate(now)
+        })();
+        if result.is_err() {
+            *self = before;
+        }
+        result
+    }
+
+    /// Sorts the rows of `range` in the sheet `sheet` by their cells in
+    /// the column `key`, keeping rows whose keys are equal in their
+    /// order. Each row moves whole: values, formulas (their references
+    /// moved with the row, as when pasted) and styles. Works the formulas
+    /// out again; the range sorted.
+    ///
+    /// # Errors
+    /// [`SheetError::BadRange`] for a key outside the range;
+    /// [`SheetError::Merged`] if a merge is inside it or across its edge;
+    /// otherwise as [`Spreadsheet::copy_range`] and
+    /// [`Spreadsheet::paste`].
+    pub fn sort_range(
+        &mut self,
+        sheet: usize,
+        range: CellRange,
+        key: u32,
+        order: SortOrder,
+        now: f64,
+    ) -> Result<RangeChange, SheetError> {
+        let range = on_sheet(range);
+        let Some(key) = key
+            .checked_sub(range.column)
+            .filter(|key| *key < range.span.columns)
+            .and_then(|key| usize::try_from(key).ok())
+        else {
+            return Err(SheetError::BadRange);
+        };
+        let target = self.sheets().nth(sheet).ok_or(SheetError::NoSuchSheet)?;
+        let rows = u64::from(range.row)..u64::from(range.row) + u64::from(range.span.rows);
+        let columns =
+            u64::from(range.column)..u64::from(range.column) + u64::from(range.span.columns);
+        let merges = target.merges();
+        if merges.len() >= crate::MAX_MERGES_LISTED {
+            // Some may not be listed: one could be in the way.
+            return Err(SheetError::TooLarge);
+        }
+        let merged = merges.iter().any(|merge| {
+            let merge_rows =
+                u64::from(merge.row)..u64::from(merge.row) + u64::from(merge.span.rows);
+            let merge_columns =
+                u64::from(merge.column)..u64::from(merge.column) + u64::from(merge.span.columns);
+            merge_rows.start < rows.end
+                && rows.start < merge_rows.end
+                && merge_columns.start < columns.end
+                && columns.start < merge_columns.end
+        });
+        if merged {
+            return Err(SheetError::Merged);
+        }
+        let clip = self.copy_range(sheet, range)?;
+        let null_date = self.data_styles().null_date();
+        let mut lines: Vec<(usize, SortKey, Vec<Cell>)> = clip
+            .cells
+            .into_iter()
+            .enumerate()
+            .map(|(from, line)| {
+                let key = line
+                    .get(key)
+                    .map_or(SortKey::Empty, |cell| sort_key(&cell.value, null_date));
+                (from, key, line)
+            })
+            .collect();
+        lines.sort_by(|a, b| compare(&a.1, &b.1, order));
+        let cells = lines
+            .into_iter()
+            .enumerate()
+            .map(|(to, (from, _, line))| {
+                let down = i64::try_from(to).unwrap_or(0) - i64::try_from(from).unwrap_or(0);
+                line.into_iter()
+                    .map(|mut cell| {
+                        cell.formula = cell
+                            .formula
+                            .map(|formula| formula_text::moved_formula(&formula, down, 0));
+                        cell
+                    })
+                    .collect()
+            })
+            .collect();
+        let sorted = Clip {
+            row: range.row,
+            column: range.column,
+            cells,
+        };
+        self.paste(sheet, range.row, range.column, &sorted, now)
+    }
+
     /// Writes `writes` into the sheet `sheet` in one pass and works the
     /// formulas out again; on any error, nothing changes. With nothing
     /// to write, nothing is done.
@@ -507,5 +716,60 @@ fn written_range(row: u32, column: u32, writes: &[CellWrite]) -> CellRange {
         row,
         column,
         span: Span { rows, columns },
+    }
+}
+
+/// What a sort compares a cell by.
+#[derive(Debug, Clone, PartialEq)]
+enum SortKey {
+    /// Numbers, dates and times as numbers, `TRUE` as 1.
+    Number(f64),
+    /// Text, as compared ignoring case.
+    Text(String),
+    /// A formula's error.
+    Error(String),
+    /// Nothing.
+    Empty,
+}
+
+/// What `value` sorts by; dates count from `null_date`.
+fn sort_key(value: &CellValue, null_date: CivilDate) -> SortKey {
+    match value {
+        CellValue::Empty => SortKey::Empty,
+        CellValue::Number(n) | CellValue::Percentage(n) => SortKey::Number(*n),
+        CellValue::Currency { amount, .. } => SortKey::Number(*amount),
+        CellValue::Boolean(b) => SortKey::Number(if *b { 1.0 } else { 0.0 }),
+        CellValue::Date(text) => data_style::date_serial(text, null_date)
+            .map_or_else(|| SortKey::Text(text.to_lowercase()), SortKey::Number),
+        CellValue::Time(text) => data_style::duration_days(text)
+            .map_or_else(|| SortKey::Text(text.to_lowercase()), SortKey::Number),
+        CellValue::Text(text) if text.is_empty() => SortKey::Empty,
+        CellValue::Text(text) => SortKey::Text(text.to_lowercase()),
+        CellValue::Error(text) => SortKey::Error(text.clone()),
+    }
+}
+
+/// How `a` and `b` sort in `order`: empty cells last either way.
+fn compare(a: &SortKey, b: &SortKey, order: SortOrder) -> Ordering {
+    /// Numbers before text before errors.
+    fn rank(key: &SortKey) -> u8 {
+        match key {
+            SortKey::Number(_) => 0,
+            SortKey::Text(_) => 1,
+            SortKey::Error(_) => 2,
+            SortKey::Empty => 3,
+        }
+    }
+    let ascending = match (a, b) {
+        (SortKey::Empty, SortKey::Empty) => return Ordering::Equal,
+        (SortKey::Empty, _) => return Ordering::Greater,
+        (_, SortKey::Empty) => return Ordering::Less,
+        (SortKey::Number(x), SortKey::Number(y)) => x.total_cmp(y),
+        (SortKey::Text(x), SortKey::Text(y)) | (SortKey::Error(x), SortKey::Error(y)) => x.cmp(y),
+        _ => rank(a).cmp(&rank(b)),
+    };
+    match order {
+        SortOrder::Ascending => ascending,
+        SortOrder::Descending => ascending.reverse(),
     }
 }

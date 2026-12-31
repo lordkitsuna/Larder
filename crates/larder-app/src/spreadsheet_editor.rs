@@ -7,6 +7,8 @@
 //! are worked out again here. Saves go a few seconds after the last
 //! change, over the version read (D-075), as the other editors' do.
 
+use larder_odf::Bands;
+use larder_odf::SortOrder;
 use leptos::prelude::*;
 
 use crate::document_editor::SaveState;
@@ -28,6 +30,27 @@ pub fn SpreadsheetEditor(
     let shown_sheet = RwSignal::new(0_usize);
     let can_undo = RwSignal::new(false);
     let can_redo = RwSignal::new(false);
+    // The sheet whose tab is being renamed.
+    let renaming = RwSignal::new(None::<usize>);
+    let rename_input = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(field) = rename_input.get() {
+            // Focusing a field just drawn can't fail.
+            let _ = field.focus();
+            field.select();
+        }
+    });
+    let sheet_menu = NodeRef::<leptos::html::Details>::new();
+    let close_menu = move || {
+        if let Some(menu) = sheet_menu.get_untracked() {
+            menu.set_open(false);
+        }
+    };
+    let finish_rename = move |at: usize, name: String| {
+        if client::rename_sheet(at, &name) {
+            renaming.set(None);
+        }
+    };
     let grid = NodeRef::<leptos::html::Div>::new();
     let input = NodeRef::<leptos::html::Textarea>::new();
     let place = StoredValue::new((library_id, path));
@@ -112,6 +135,26 @@ pub fn SpreadsheetEditor(
                 <button type="button" class="button subtle" title="Fill right (Ctrl+R)" aria-label="Fill right"
                     disabled=locked on:mousedown=keep_focus
                     on:click=move |_| client::fill(larder_odf::Fill::Right)>"Fill right"</button>
+                <span class="tool-gap" aria-hidden="true"></span>
+                <button type="button" class="button subtle" title="Insert rows above the selection"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::change_bands(Bands::Rows, client::BandChange::Insert)>"Insert rows"</button>
+                <button type="button" class="button subtle" title="Delete the selected rows"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::change_bands(Bands::Rows, client::BandChange::Delete)>"Delete rows"</button>
+                <button type="button" class="button subtle" title="Insert columns left of the selection"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::change_bands(Bands::Columns, client::BandChange::Insert)>"Insert columns"</button>
+                <button type="button" class="button subtle" title="Delete the selected columns"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::change_bands(Bands::Columns, client::BandChange::Delete)>"Delete columns"</button>
+                <span class="tool-gap" aria-hidden="true"></span>
+                <button type="button" class="button subtle" title="Sort by the selected column, smallest first"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::sort(SortOrder::Ascending)>"Sort A–Z"</button>
+                <button type="button" class="button subtle" title="Sort by the selected column, largest first"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::sort(SortOrder::Descending)>"Sort Z–A"</button>
             </div>
             <div class="formula-bar">
                 <span class="cell-name" aria-label="Selected cell">{move || cell_name.get()}</span>
@@ -132,9 +175,75 @@ pub fn SpreadsheetEditor(
             <nav class="sheet-tabs" aria-label="Sheets">
                 <For each=move || sheets.get().into_iter().enumerate() key=|(at, name)| (*at, name.clone())
                     let:((at, name))>
-                    <button type="button" class="sheet-tab" class:shown=move || shown_sheet.get() == at
-                        on:click=move |_| client::show_sheet(at)>{name}</button>
+                    {
+                        let shown_name = name.clone();
+                        move || if renaming.get() == Some(at) {
+                            view! {
+                                <input class="sheet-tab renaming" node_ref=rename_input aria-label="Sheet name"
+                                    maxlength="255" prop:value=name.clone()
+                                    on:keydown=move |event| match event.key().as_str() {
+                                        "Enter" => {
+                                            event.prevent_default();
+                                            finish_rename(at, event_target_value(&event));
+                                        }
+                                        "Escape" => renaming.set(None),
+                                        _ => {}
+                                    }
+                                    on:blur=move |event| {
+                                        // Leaving the field keeps the name if it can
+                                        // be one; if not, the page says why.
+                                        if renaming.get_untracked() == Some(at) {
+                                            client::rename_sheet(at, &event_target_value(&event));
+                                            renaming.set(None);
+                                        }
+                                    }/>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <button type="button" class="sheet-tab" class:shown=move || shown_sheet.get() == at
+                                    title="Double-click to rename"
+                                    on:click=move |_| client::show_sheet(at)
+                                    on:dblclick=move |_| {
+                                        if !locked() {
+                                            renaming.set(Some(at));
+                                        }
+                                    }>{shown_name.clone()}</button>
+                            }.into_any()
+                        }
+                    }
                 </For>
+                <button type="button" class="sheet-tab add-sheet" title="Add a sheet" aria-label="Add a sheet"
+                    disabled=locked on:click=move |_| client::add_sheet()>"+"</button>
+                <details class="sheet-menu" node_ref=sheet_menu>
+                    <summary class="sheet-tab" aria-label="Sheet actions">"Sheet ▾"</summary>
+                    <div class="sheet-menu-items" role="menu">
+                        <button type="button" role="menuitem" disabled=locked
+                            on:click=move |_| {
+                                close_menu();
+                                renaming.set(Some(shown_sheet.get_untracked()));
+                            }>"Rename"</button>
+                        <button type="button" role="menuitem"
+                            disabled=move || locked() || shown_sheet.get() == 0
+                            on:click=move |_| {
+                                close_menu();
+                                let at = shown_sheet.get_untracked();
+                                client::move_sheet(at, at.saturating_sub(1));
+                            }>"Move left"</button>
+                        <button type="button" role="menuitem"
+                            disabled=move || { locked() || shown_sheet.get() + 1 >= sheets.get().len() }
+                            on:click=move |_| {
+                                close_menu();
+                                let at = shown_sheet.get_untracked();
+                                client::move_sheet(at, at + 1);
+                            }>"Move right"</button>
+                        <button type="button" role="menuitem"
+                            disabled=move || locked() || sheets.get().len() <= 1
+                            on:click=move |_| {
+                                close_menu();
+                                client::delete_sheet(shown_sheet.get_untracked());
+                            }>"Delete"</button>
+                    </div>
+                </details>
             </nav>
         </div>
     }
@@ -146,7 +255,9 @@ mod client {
     use std::rc::Rc;
     use std::time::Duration;
 
+    use larder_odf::Bands;
     use larder_odf::CellRange;
+    use larder_odf::CellValue;
     use larder_odf::Clip;
     use larder_odf::Fill;
     use larder_odf::Limits;
@@ -156,7 +267,9 @@ mod client {
     use larder_odf::MAX_WINDOW_COLUMNS;
     use larder_odf::MAX_WINDOW_ROWS;
     use larder_odf::RangeChange;
+    use larder_odf::Sheet;
     use larder_odf::SheetError;
+    use larder_odf::SortOrder;
     use larder_odf::Span;
     use larder_odf::Spreadsheet;
     use leptos::prelude;
@@ -746,6 +859,15 @@ mod client {
             SheetError::BadFormula => {
                 "Larder can't read this formula. Check its brackets and references.".to_owned()
             }
+            SheetError::NoRoom => "There is no room: cells at the end of the sheet would be \
+                 pushed off it."
+                .to_owned(),
+            SheetError::Merged => {
+                "Merged cells are in the way: sorting can't move them.".to_owned()
+            }
+            SheetError::BadName => "A sheet can't have that name: it is empty or too long, has \
+                 one of [ ] * ? : / \\ in it, starts or ends with ', or another sheet has it."
+                .to_owned(),
             other => format!("The cells can't hold this: {other}."),
         }
     }
@@ -852,6 +974,7 @@ mod client {
             };
         }
         session.signals.sheets.set(names);
+        session.signals.shown_sheet.set(session.at.sheet);
         draw(session);
         select(session, session.at, Reach::Extend);
         changed(session);
@@ -1366,25 +1489,228 @@ mod client {
 
     /// Shows the sheet `index`.
     pub(super) fn show_sheet(index: usize) {
+        with_session(|session| show(session, index));
+    }
+
+    /// Shows the sheet at `index`, from its first cell.
+    fn show(session: &mut Session, index: usize) {
+        if !commit(session) || session.spreadsheet.sheets().nth(index).is_none() {
+            return;
+        }
+        session.top = 0;
+        session.left = 0;
+        session.at = Place {
+            sheet: index,
+            row: 0,
+            column: 0,
+        };
+        draw(session);
+        session.grid.set_scroll_top(0);
+        session.grid.set_scroll_left(0);
+        select(session, session.at, Reach::Move);
+        session.signals.shown_sheet.set(index);
+        // The grid takes keys; focusing it can't fail.
+        let _ = session.grid.focus();
+    }
+
+    /// Whether rows or columns are inserted or deleted.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum BandChange {
+        /// As many as are selected, before the selection.
+        Insert,
+        /// Those selected.
+        Delete,
+    }
+
+    /// Inserts or deletes rows or columns where the selection is.
+    pub(super) fn change_bands(bands: Bands, how: BandChange) {
         with_session(|session| {
-            if !commit(session) || session.spreadsheet.sheets().nth(index).is_none() {
-                return;
-            }
-            session.top = 0;
-            session.left = 0;
-            session.at = Place {
-                sheet: index,
-                row: 0,
-                column: 0,
+            let range = range(session);
+            let (at, count) = match bands {
+                Bands::Rows => (range.row, range.span.rows),
+                Bands::Columns => (range.column, range.span.columns),
             };
-            draw(session);
-            session.grid.set_scroll_top(0);
-            session.grid.set_scroll_left(0);
-            select(session, session.at, Reach::Move);
-            session.signals.shown_sheet.set(index);
-            // The grid takes keys; focusing it can't fail.
-            let _ = session.grid.focus();
+            let sheet = session.at.sheet;
+            reshape(session, |spreadsheet, now| match how {
+                BandChange::Insert => spreadsheet
+                    .insert_bands(sheet, bands, at, count, now)
+                    .map(|_| ()),
+                BandChange::Delete => spreadsheet
+                    .delete_bands(sheet, bands, at, count, now)
+                    .map(|_| ()),
+            });
         });
+    }
+
+    /// Sorts the selected rows by the selected cell's column; with one
+    /// cell selected, the sheet's rows holding something, a first row of
+    /// headings left where it is.
+    pub(super) fn sort(order: SortOrder) {
+        with_session(|session| {
+            let sheet = session.at.sheet;
+            let key = session.at.column;
+            let mut range = range(session);
+            if range.span.rows == 1 && range.span.columns == 1 {
+                let Some(shown) = session.spreadsheet.sheets().nth(sheet) else {
+                    return;
+                };
+                let used = shown.used();
+                if used.rows < 2 || key >= used.columns {
+                    session.signals.cell_problem.set(Some(
+                        "Select a cell in the column to sort by, or the cells to sort.".to_owned(),
+                    ));
+                    return;
+                }
+                range = CellRange {
+                    row: 0,
+                    column: 0,
+                    span: used,
+                };
+                if has_headings(shown, range) {
+                    range.row = 1;
+                    range.span.rows -= 1;
+                }
+            }
+            apply(session, Select::Kept, |spreadsheet, now| {
+                spreadsheet.sort_range(sheet, range, key, order, now)
+            });
+        });
+    }
+
+    /// Whether the first row of `range` reads as headings: text only, over
+    /// a row with something else in a column.
+    fn has_headings(sheet: &Sheet, range: CellRange) -> bool {
+        let columns = range.column..range.column + range.span.columns;
+        let text_only = columns.clone().all(|column| {
+            matches!(
+                sheet.cell(range.row, column).value,
+                CellValue::Text(_) | CellValue::Empty
+            )
+        });
+        let has_text = columns
+            .clone()
+            .any(|column| matches!(sheet.cell(range.row, column).value, CellValue::Text(_)));
+        let other_below = columns.into_iter().any(|column| {
+            !matches!(
+                sheet.cell(range.row + 1, column).value,
+                CellValue::Text(_) | CellValue::Empty
+            )
+        });
+        text_only && has_text && other_below
+    }
+
+    /// Adds a sheet after the others, named as LibreOffice names them,
+    /// and shows it.
+    pub(super) fn add_sheet() {
+        with_session(|session| {
+            let names: Vec<String> = session
+                .spreadsheet
+                .sheets()
+                .map(|sheet| sheet.name().to_lowercase())
+                .collect();
+            let count = names.len();
+            let Some(name) = (count + 1..count + 1000)
+                .map(|n| format!("Sheet{n}"))
+                .find(|name| !names.contains(&name.to_lowercase()))
+            else {
+                return;
+            };
+            if reshape(session, |spreadsheet, _| {
+                spreadsheet.add_sheet(count, &name).map(|_| ())
+            }) {
+                show(session, count);
+            }
+        });
+    }
+
+    /// Renames the sheet at `index`. False if it can't be: the page says
+    /// why.
+    pub(super) fn rename_sheet(index: usize, name: &str) -> bool {
+        let name = name.trim();
+        with_session(|session| {
+            let same = session
+                .spreadsheet
+                .sheets()
+                .nth(index)
+                .is_some_and(|sheet| sheet.name() == name);
+            same || reshape(session, |spreadsheet, _| {
+                spreadsheet.rename_sheet(index, name)
+            })
+        })
+        .unwrap_or(false)
+    }
+
+    /// Moves the sheet at `index` one place left or right.
+    pub(super) fn move_sheet(index: usize, to: usize) {
+        with_session(|session| {
+            if reshape(session, |spreadsheet, _| {
+                if spreadsheet.move_sheet(index, to) {
+                    Ok(())
+                } else {
+                    Err(SheetError::NoSuchSheet)
+                }
+            }) {
+                show(session, to);
+            }
+        });
+    }
+
+    /// Deletes the sheet at `index`, unless it is the only one; undo
+    /// brings it back.
+    pub(super) fn delete_sheet(index: usize) {
+        with_session(|session| {
+            if reshape(session, |spreadsheet, now| {
+                spreadsheet.delete_sheet(index, now).map(|_| ())
+            }) {
+                let last = session.spreadsheet.sheets().count().saturating_sub(1);
+                show(session, index.min(last));
+            }
+        });
+    }
+
+    /// Makes `change` to the spreadsheet's rows, columns or sheets, once
+    /// the formula bar's change is in, as one step to undo, and draws it
+    /// again. False if it can't be made: the page says why.
+    fn reshape(
+        session: &mut Session,
+        change: impl FnOnce(&mut Spreadsheet, f64) -> Result<(), SheetError>,
+    ) -> bool {
+        if !commit(session) || !editable(session) {
+            return false;
+        }
+        let before = session.spreadsheet.clone();
+        match change(&mut session.spreadsheet, now()) {
+            Ok(()) => {
+                kept_for_undo(session, before);
+                let names: Vec<String> = session
+                    .spreadsheet
+                    .sheets()
+                    .map(|sheet| sheet.name().to_owned())
+                    .collect();
+                if session.at.sheet >= names.len() {
+                    let place = Place {
+                        sheet: names.len().saturating_sub(1),
+                        row: 0,
+                        column: 0,
+                    };
+                    session.at = place;
+                    session.anchor = place;
+                }
+                session.signals.sheets.set(names);
+                session.signals.shown_sheet.set(session.at.sheet);
+                session.signals.cell_problem.set(None);
+                draw(session);
+                select(session, session.at, Reach::Extend);
+                changed(session);
+                true
+            }
+            Err(error) => {
+                // Whatever the change did before it failed is undone.
+                session.spreadsheet = before;
+                session.signals.cell_problem.set(Some(problem_text(&error)));
+                false
+            }
+        }
     }
 
     /// Moves the window on when scrolling nears its end, keeping what is
