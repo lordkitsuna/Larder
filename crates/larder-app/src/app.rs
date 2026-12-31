@@ -37,6 +37,7 @@ pub fn App() -> impl IntoView {
         <Stylesheet id="larder" href="/pkg/larder.css"/>
         <Title text="Larder"/>
         <Router>
+            <crate::navigation::KeepNavigator/>
             <Routes fallback=NotFoundPage>
                 <Route path=path!("/login") view=LoginPage/>
                 <Route path=path!("/d/:token") view=LinkPage/>

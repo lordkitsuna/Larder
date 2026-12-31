@@ -1326,17 +1326,22 @@ mod client {
             }
             let opened = with_session_of(started, |session| {
                 session.saved_edits = session.edits;
-                session.state.set(SaveState::Saved);
+                // The copy opens next: this page takes no more changes,
+                // which would go to the document left behind.
+                session.article.set_content_editable("false");
+                session.state.set(SaveState::Loading);
             });
             if opened.is_some() {
-                // If the browser refuses to go, the copy is saved anyway.
-                let _ = match (sealed, copy) {
-                    (None, Some(copy)) => prelude::window()
-                        .location()
-                        .assign(&format::file_href(&library, &copy)),
-                    // An encrypted library's folder lists the copy.
-                    _ => prelude::window().location().reload(),
-                };
+                match (sealed, copy) {
+                    (None, Some(copy)) => {
+                        crate::navigation::go(&format::file_href(&library, &copy));
+                    }
+                    // An encrypted library's folder lists the copy. If the
+                    // browser refuses, the copy is saved anyway.
+                    _ => {
+                        let _ = prelude::window().location().reload();
+                    }
+                }
             }
         });
     }

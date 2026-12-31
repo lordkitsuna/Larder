@@ -3608,3 +3608,31 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   pastes an empty clipboard, fills with Ctrl+D,
   undoes and redoes, deletes and cuts a range, and reloads. Not done
   yet: series fills, pasting merges, paste special.
+
+## D-101 Pages change without loading again (2026-12-30)
+- Context: the owner asked that buttons not reset the whole page when
+  only part of it needs to change. An audit of every button, link and
+  form found the common actions already in place (server functions,
+  actions and resources that refetch; sign-in and sign-out redirects
+  go through the router). The full page loads were in the editors and
+  the security-key sign-in: "Done" after editing a text file, "Save my
+  copy" in the three editors, and going home after signing in with a
+  key.
+- Decision:
+  - Buttons and forms change only what they need: a server function
+    with an action and a resource that refetches, or a signal; moving
+    to another page goes through the router. A full page load is kept
+    only where it is the point: downloads, and "Reload" after a
+    conflict, which drops the edits by request and starts the editor
+    afresh (and, in an encrypted library, the folder after "Save my
+    copy").
+  - Once "Save my copy" has saved, the editor left behind takes no more
+    changes while the copy's page loads: they would go to the file
+    left behind.
+  - Code outside components (the editors' browser sides) moves with
+    `navigation::go`: a `KeepNavigator` inside the router keeps its
+    navigate in the browser only (a server thread serves many
+    requests); without one, `go` loads the page.
+- Consequences: e2e tests mark the page before "Done", each "Save my
+  copy" and the key sign-in, and fail if it was loaded again. New pages
+  and buttons are checked the same way.

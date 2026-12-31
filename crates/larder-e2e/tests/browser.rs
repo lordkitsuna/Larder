@@ -522,8 +522,10 @@ async fn security_key_sign_in() {
     wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
     wait_for_text(page, ".key-sign-in button", "Use a security key").await;
     screenshot(page, "login-security-key").await;
+    mark_page(page).await;
     click(page, ".key-sign-in button").await;
     wait_until(page, "location.pathname === '/'").await;
+    assert_not_reloaded(page, "Signing in with a key").await;
     wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
 
     // Settings shows it used; removing it leaves the app.
@@ -1654,14 +1656,22 @@ async fn documents_are_edited_and_saved() {
         "document.querySelector('.editor-status')?.textContent.startsWith('Not saved') === true",
     )
     .await;
+    mark_page(page).await;
     click_text(page, ".editor-conflict button", "Save my copy").await;
     wait_until(
         page,
         "decodeURIComponent(location.search).includes('plan (my copy')",
     )
     .await;
+    // The copy's own page, not the one left behind.
+    wait_until(
+        page,
+        "document.querySelector('.crumb.current')?.textContent.includes('(my copy') === true",
+    )
+    .await;
     wait_until(page, editable).await;
     wait_for_text(page, "[data-p=\"1\"]", "Added line!").await;
+    assert_not_reloaded(page, "\"Save my copy\" of a document").await;
     // The refused save is the conflict itself.
     let unexpected: Vec<String> = drain(&mut harness.problems)
         .into_iter()
@@ -1994,14 +2004,22 @@ async fn spreadsheets_are_edited_and_saved() {
         "document.querySelector('.editor-conflict p')?.textContent.includes('Someone else saved') === true",
     )
     .await;
+    mark_page(page).await;
     click_text(page, ".editor-conflict button", "Save my copy").await;
     wait_until(
         page,
         "decodeURIComponent(location.search).includes('budget (my copy')",
     )
     .await;
+    // The copy's own page, not the one left behind.
+    wait_until(
+        page,
+        "document.querySelector('.crumb.current')?.textContent.includes('(my copy') === true",
+    )
+    .await;
     wait_for_text(page, ".editor-status", "All changes saved").await;
     wait_for_text(page, &cell(0, 3), "Mine").await;
+    assert_not_reloaded(page, "\"Save my copy\" of a spreadsheet").await;
     // The refused save is the conflict itself.
     let unexpected: Vec<String> = drain(&mut harness.problems)
         .into_iter()
@@ -2744,6 +2762,7 @@ async fn text_files_are_edited() {
     )
     .await
     .expect("the text is edited");
+    mark_page(page).await;
     click_text(page, ".pane-title .toolbar button", "Done").await;
     wait_until(
         page,
@@ -2755,6 +2774,7 @@ async fn text_files_are_edited() {
         "[...document.querySelectorAll('.preview-markdown li')].map(li => li.textContent).join() === 'added,quick'",
     )
     .await;
+    assert_not_reloaded(page, "\"Done\"").await;
     wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
     click_text(page, ".pane-title .toolbar a", "Edit").await;
     wait_until(
@@ -2784,6 +2804,7 @@ async fn text_files_are_edited() {
         "document.querySelector('.editor-conflict button') !== null",
     )
     .await;
+    mark_page(page).await;
     click_text(page, ".editor-conflict button", "Save my copy").await;
     wait_until(
         page,
@@ -2791,6 +2812,7 @@ async fn text_files_are_edited() {
     )
     .await;
     wait_for_text(page, ".preview-markdown li", "added").await;
+    assert_not_reloaded(page, "\"Save my copy\" of a text file").await;
 
     // The file itself holds the other save.
     click_text(page, ".breadcrumbs a.crumb", "Texts").await;
@@ -6061,6 +6083,26 @@ async fn administer_content_search() {
 }
 
 /// The picture inside the picture test document: a 40 × 20 PNG.
+/// Marks the page in the browser, to tell later whether it was loaded
+/// again (D-101).
+async fn mark_page(page: &Page) {
+    page.evaluate("window.larderStayed = true")
+        .await
+        .expect("the page is marked");
+}
+
+/// Fails if the page marked by [`mark_page`] has been loaded again since:
+/// `what` should have changed it in place.
+async fn assert_not_reloaded(page: &Page, what: &str) {
+    let stayed: bool = page
+        .evaluate("window.larderStayed === true")
+        .await
+        .expect("the page can be checked")
+        .into_value()
+        .expect("a bool");
+    assert!(stayed, "{what} loaded the whole page again");
+}
+
 fn fixture_picture(document: &[u8]) -> Vec<u8> {
     use std::io::Read;
 

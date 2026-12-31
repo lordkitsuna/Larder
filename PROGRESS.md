@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-100.
+Decisions: docs/DECISIONS.md D-001 to D-101.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the

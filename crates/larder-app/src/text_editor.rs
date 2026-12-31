@@ -440,9 +440,9 @@ mod client {
         }
     }
 
-    /// Goes to `href`. If the browser refuses, the page stays.
+    /// Goes to `href`, a page of the app, without loading the page again.
     fn go(href: &str) {
-        let _ = prelude::window().location().assign(href);
+        crate::navigation::go(href);
     }
 
     /// Saves the text over the version read, unless a save is on its way
@@ -572,7 +572,9 @@ mod client {
                 session.copying = false;
                 if saved {
                     session.saved_edits = session.edits;
-                    session.state.set(SaveState::Saved);
+                    // The copy opens next: this page takes no more
+                    // changes, which would go to the file left behind.
+                    session.state.set(SaveState::Loading);
                 } else {
                     // Still in conflict: the buttons stay, to try again.
                     session.copy_problem.set(Some(

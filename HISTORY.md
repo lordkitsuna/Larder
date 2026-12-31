@@ -1107,3 +1107,8 @@ Larder, moving their references as LibreOffice does; tables from other
 programs paste as tab-separated text or HTML, each cell read as typed.
 Ctrl+D and Ctrl+R fill down and right, Delete empties a range, and the
 last 50 changes can be undone and redone (D-100).
+
+## Pages change in place (2026-12-30)
+"Done" after editing a text file, "Save my copy" in the editors and
+signing in with a security key now move to the next page without
+loading it again, as the rest of the interface already did (D-101).

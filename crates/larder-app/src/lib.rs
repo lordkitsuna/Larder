@@ -27,6 +27,7 @@ mod links_api;
 mod login_page;
 mod markdown;
 mod modal;
+mod navigation;
 mod sealed_files;
 mod search;
 mod security_keys;

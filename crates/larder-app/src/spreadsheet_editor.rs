@@ -1580,7 +1580,9 @@ mod client {
                 session.copying = false;
                 if saved {
                     session.saved_edits = session.edits;
-                    session.signals.state.set(SaveState::Saved);
+                    // The copy opens next: this page takes no more
+                    // changes, which would go to the file left behind.
+                    session.signals.state.set(SaveState::Loading);
                 } else {
                     // Still in conflict: the buttons stay, to try again.
                     session.signals.copy_problem.set(Some(
@@ -1589,10 +1591,7 @@ mod client {
                 }
             });
             if saved {
-                // If the browser refuses, the page stays.
-                let _ = prelude::window()
-                    .location()
-                    .assign(&format::file_href(&library, &copy));
+                crate::navigation::go(&format::file_href(&library, &copy));
             }
         });
     }

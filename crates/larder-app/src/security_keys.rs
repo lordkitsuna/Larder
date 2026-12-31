@@ -381,9 +381,9 @@ pub fn KeySignIn() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match sign_in_with_key().await {
                 Ok(()) => {
-                    // The session cookie is set: if going home fails, the
-                    // user is signed in anyway and can open any page.
-                    let _ = window().location().assign("/");
+                    // The session cookie is set: home, as the other ways
+                    // of signing in go there.
+                    crate::navigation::go("/");
                 }
                 Err(message) => {
                     problem.set(Some(message));
