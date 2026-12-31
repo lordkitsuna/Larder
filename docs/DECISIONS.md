@@ -3007,8 +3007,8 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
     latest 100 listed with their library, reason and time.
   - **No file names** in that list: administrators see metadata, not
     content (D-047, D-049), and no admin page shows a file's name. The
-    library and the reason say where to look. Whether to show names is
-    for the owner to decide.
+    library and the reason say where to look. The owner kept names
+    hidden (2026-12-30).
   - **Failures** (migration 0023, `search_failures`) are recorded per
     file version when a file can't be read or the database refuses its
     text, in the batch's transaction, instead of only logged. A version
