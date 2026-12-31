@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-105.
+Decisions: docs/DECISIONS.md D-001 to D-106.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -104,5 +104,6 @@ inserted and deleted, sheets added, renamed, moved and deleted, and
 ranges sorted, references following (16.3c, D-102), and cells are
 formatted from a toolbar (16.3d, D-103); "+ New Spreadsheet" makes
 one in a folder (16.3e, D-104); spreadsheets download as Excel
-workbooks and sheets as CSV (16.3f, D-105). Next, `.xlsx` copies
-(16.3g) and encrypted libraries (16.3h).
+workbooks and sheets as CSV (16.3f, D-105); "Open in editor" on an
+Excel workbook makes an `.ods` copy (16.3g, D-106). Next, encrypted
+libraries (16.3h).

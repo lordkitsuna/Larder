@@ -622,8 +622,8 @@ formula bar, autosave and the conflict check; 16.3b (D-100), ranges,
 fill, copy and paste, undo; 16.3c (D-102), rows and columns inserted
 and deleted, sheets added, renamed, moved and deleted, sorting; 16.3d (D-103), the
 formatting toolbar; 16.3e (D-104), New Spreadsheet; 16.3f (D-105),
-downloads as `.xlsx` and `.csv`. Next: 16.3g "Open in editor" on an
-`.xlsx` making an `.ods` copy; 16.3h encrypted libraries.
+downloads as `.xlsx` and `.csv`; 16.3g (D-106), "Open in editor" on an
+`.xlsx` making an `.ods` copy. Next: 16.3h encrypted libraries.
 - A grid that draws only the rows and columns on screen, so large sheets
   stay quick, and rendered on the server at first.
 - Cell selection and ranges, typing, and a formula bar.

@@ -669,6 +669,36 @@ pub async fn open_word_file(
     })
 }
 
+/// Makes a spreadsheet of the Excel workbook at `path`, beside it, and
+/// gives where (D-106). The workbook stays as it is.
+#[server(endpoint = "open_excel_file")]
+pub async fn open_excel_file(
+    library_id: String,
+    path: String,
+) -> Result<NewDocument, ServerFnError> {
+    let (services, user) = crate::auth::signed_in()?;
+    let path = server::entry_path(&path)?;
+    let committed = larder_service::import_excel_file(
+        &services.database,
+        std::sync::Arc::clone(services.chunks.store()),
+        &services.chunks,
+        &user,
+        server::library_id(&library_id)?,
+        &path,
+    )
+    .await
+    .map_err(server::files_error)?
+    .ok_or_else(|| ServerFnError::new("Larder can't read this Excel workbook."))?;
+    let folder = path
+        .split_last()
+        .map(|(folder, _)| folder)
+        .unwrap_or_default();
+    Ok(NewDocument {
+        path: folder.join(committed.name).to_string(),
+        library_id,
+    })
+}
+
 /// What [`create_document`] makes: a text document unless the form says
 /// otherwise; a value it doesn't know is refused.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

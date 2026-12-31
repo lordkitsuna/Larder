@@ -71,7 +71,7 @@ const MAX_REPEAT: usize = 1 << 20;
 const MAX_NESTING: usize = 16;
 
 /// SpreadsheetML, as Excel writes it and as ISO 29500 Strict names it.
-const S: [&str; 2] = [
+pub(crate) const S: [&str; 2] = [
     "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
     "http://purl.oclc.org/ooxml/spreadsheetml/main",
 ];
@@ -688,7 +688,7 @@ fn cell_formats(root: &Element) -> Vec<NumberFormat> {
 }
 
 /// The number formats Excel has without writing them.
-fn built_in_format(id: u32) -> Option<&'static str> {
+pub(crate) fn built_in_format(id: u32) -> Option<&'static str> {
     Some(match id {
         1 => "0",
         2 => "0.00",

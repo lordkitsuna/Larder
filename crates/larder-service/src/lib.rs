@@ -12,7 +12,9 @@ pub use documents::create_document;
 pub use documents::document_export;
 pub use documents::document_picture;
 pub use documents::document_preview;
+pub use documents::import_excel_file;
 pub use documents::import_word_file;
+pub use documents::is_excel_file;
 pub use documents::is_word_file;
 pub use larder_db::UserRecord;
 

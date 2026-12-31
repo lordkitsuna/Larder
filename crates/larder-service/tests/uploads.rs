@@ -1577,6 +1577,100 @@ async fn new_documents_are_blank_and_never_replace_a_file(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn excel_workbooks_open_as_spreadsheet_copies(pool: PgPool) {
+    let database = Database::from_pool(pool);
+    let store = TempStore::new("excel");
+    let alice = user(&database, "alice").await;
+    let bob = user(&database, "bob").await;
+    let id = larder_service::create_library(&database, &alice, "Sums")
+        .await
+        .unwrap()
+        .id;
+    let workbook = path("/Budget.xlsx");
+    let fixture = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.xlsx");
+    larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &workbook,
+        body(fixture),
+    )
+    .await
+    .unwrap();
+    let import = |user| {
+        larder_service::import_excel_file(
+            &database,
+            std::sync::Arc::clone(store.writer.store()),
+            &store.writer,
+            user,
+            id,
+            &workbook,
+        )
+    };
+    for expected in ["Budget.ods", "Budget (1).ods"] {
+        let made = import(&alice)
+            .await
+            .expect("it is imported")
+            .expect("a copy is made");
+        assert_eq!(made.name.as_str(), expected, "the first copy is kept");
+    }
+    let content = read_back(&database, &store, &alice, id, "/Budget.ods").await;
+    let spreadsheet = larder_odf::Spreadsheet::open(&content, &larder_odf::Limits::default())
+        .expect("the copy opens");
+    let names: Vec<&str> = spreadsheet.sheets().map(larder_odf::Sheet::name).collect();
+    assert_eq!(names, ["Budget", "Notes"]);
+    let total = spreadsheet.sheets().next().expect("a sheet").cell(3, 2);
+    assert_eq!(total.formula.as_deref(), Some("of:=[.B2]+[.B3]"));
+    // The workbook is as it was.
+    assert_eq!(
+        read_back(&database, &store, &alice, id, "/Budget.xlsx").await,
+        fixture
+    );
+
+    // Not a workbook by its name, nor one by its content.
+    let notes = path("/notes.txt");
+    larder_service::upload_stream(&database, &store.writer, &alice, id, &notes, body(b"words"))
+        .await
+        .unwrap();
+    let not_excel = larder_service::import_excel_file(
+        &database,
+        std::sync::Arc::clone(store.writer.store()),
+        &store.writer,
+        &alice,
+        id,
+        &notes,
+    )
+    .await
+    .expect("asked");
+    assert!(not_excel.is_none());
+    let fake = path("/fake.xlsx");
+    larder_service::upload_stream(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &fake,
+        body(b"not a zip"),
+    )
+    .await
+    .unwrap();
+    let unreadable = larder_service::import_excel_file(
+        &database,
+        std::sync::Arc::clone(store.writer.store()),
+        &store.writer,
+        &alice,
+        id,
+        &fake,
+    )
+    .await
+    .expect("asked");
+    assert!(unreadable.is_none());
+    // Someone who may not write here makes no copy.
+    assert!(import(&bob).await.is_err(), "bob has no access");
+}
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
 async fn pictures_in_documents_are_served_by_version(pool: PgPool) {
     let database = Database::from_pool(pool);
     let store = TempStore::new("picture");

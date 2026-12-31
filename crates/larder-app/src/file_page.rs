@@ -11,6 +11,7 @@ use leptos_router::hooks::use_query_map;
 use crate::auth::error_message;
 use crate::files_api::DeleteEntry;
 use crate::files_api::FileShown;
+use crate::files_api::OpenExcelFile;
 use crate::files_api::OpenWordFile;
 use crate::files_api::RenameEntry;
 use crate::files_api::Viewer;
@@ -139,10 +140,19 @@ fn FileView(preview: FileShown) -> impl IntoView {
         .rsplit_once('.')
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("docx"));
     let open_word = ServerAction::<OpenWordFile>::new();
+    // An Excel workbook likewise, as an `.ods` copy (D-106).
+    let excel = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xlsx"));
+    let open_excel = ServerAction::<OpenExcelFile>::new();
     {
         let navigate = use_navigate();
         Effect::new(move |_| {
-            if let Some(Ok(made)) = open_word.value().get() {
+            // Both read, so both are followed.
+            let word_made = open_word.value().get();
+            let excel_made = open_excel.value().get();
+            let made = word_made.or(excel_made);
+            if let Some(Ok(made)) = made {
                 navigate(&file_href(&made.library_id, &made.path), Default::default());
             }
         });
@@ -155,6 +165,19 @@ fn FileView(preview: FileShown) -> impl IntoView {
                 <input type="hidden" name="path" value=path/>
                 <button type="submit" class="button subtle" disabled=move || open_word.pending().get()
                     title="Make an editable copy beside it: the Word file stays as it is">
+                    "Open in editor"
+                </button>
+            </ActionForm>
+        }
+    });
+    let excel_button = (excel && can_write && viewer == Viewer::Spreadsheet && html.is_some()).then(|| {
+        let (id, path) = place.get_value();
+        view! {
+            <ActionForm action=open_excel attr:class="inline-form">
+                <input type="hidden" name="library_id" value=id/>
+                <input type="hidden" name="path" value=path/>
+                <button type="submit" class="button subtle" disabled=move || open_excel.pending().get()
+                    title="Make an editable copy beside it: the workbook stays as it is">
                     "Open in editor"
                 </button>
             </ActionForm>
@@ -258,6 +281,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
             <div class="toolbar">
                 {edit_button}
                 {word_button}
+                {excel_button}
                 {sibling(previous, "‹", "Previous file")}
                 {sibling(next, "›", "Next file")}
                 <a class="button subtle" href=history_href(&library.id, &path)>"History"</a>
@@ -278,6 +302,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
             <span title=utc_date_time(changed_at)>{relative_time(now, changed_at)}</span>
         </p>
         <ActionError value=open_word.value()/>
+        <ActionError value=open_excel.value()/>
         {not_editable}
         {body}
         {more}

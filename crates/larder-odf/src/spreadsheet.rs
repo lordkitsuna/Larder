@@ -74,7 +74,7 @@ const SPREADSHEET_MEDIA_TYPES: [&str; 2] = [
 
 /// The parts of [`Spreadsheet::new`].
 const BLANK_MANIFEST: &str = include_str!("blank_sheet/manifest.xml");
-const BLANK_CONTENT: &str = include_str!("blank_sheet/content.xml");
+pub(crate) const BLANK_CONTENT: &str = include_str!("blank_sheet/content.xml");
 const BLANK_STYLES: &str = include_str!("blank_sheet/styles.xml");
 const BLANK_META: &str = include_str!("blank/meta.xml");
 

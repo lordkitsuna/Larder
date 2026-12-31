@@ -1132,3 +1132,7 @@ in the editor (D-104).
 ## 16.3f Spreadsheet downloads (2026-12-31)
 Spreadsheets download as Excel workbooks, written by Larder, and each
 sheet as CSV (D-105).
+
+## 16.3g Excel workbooks opened as copies (2026-12-31)
+"Open in editor" on an `.xlsx` makes an `.ods` copy beside it, with its
+values, formulas, styles and layout, and opens it (D-106).

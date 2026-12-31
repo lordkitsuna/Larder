@@ -1828,17 +1828,19 @@ async fn spreadsheets_show_as_tables() {
             ["Paper", "12.50", "2024-03-01", "25%"],
             "{name}: formatted values"
         );
-        // Neither edited here nor offered in other formats.
-        let offered: bool = page
+        // Not edited here, nor offered in other formats: copied as a
+        // spreadsheet to edit (D-106).
+        let offered: Vec<String> = page
             .evaluate(
                 "[...document.querySelectorAll('.pane-title .toolbar button, .pane-title .toolbar a')]
-                    .some(each => /Edit|Open in editor|Download as/.test(each.textContent + (each.title || '')))",
+                    .map(each => each.textContent)
+                    .filter(text => /Edit|Open in editor|Excel|CSV/.test(text))",
             )
             .await
             .expect("checked")
             .into_value()
-            .expect("a boolean");
-        assert!(!offered, "{name}: only the preview");
+            .expect("strings");
+        assert_eq!(offered, ["Open in editor"], "{name}: a copy to edit");
         // A sheet's link goes to it, on the same page.
         click_text(page, ".sheet-tabs a", "Notes").await;
         wait_until(page, "location.hash === '#sheet-2'").await;
@@ -1859,6 +1861,27 @@ async fn spreadsheets_show_as_tables() {
         )
         .await;
     }
+
+    // "Open in editor" makes a spreadsheet beside the workbook, opened
+    // for editing without loading the page again.
+    click_text(page, "a.item-name", "budget.xlsx").await;
+    wait_for_text(page, ".sheet-tabs a", "Budget").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    mark_page(page).await;
+    click_text(page, ".pane-title .toolbar button", "Open in editor").await;
+    wait_for_text(page, ".crumb.current", "budget (1).ods").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    assert_not_reloaded(page, "Open in editor").await;
+    wait_for_text(
+        page,
+        ".sheet-edit tr[data-r=\"3\"] td[data-c=\"2\"]",
+        "1,247.00",
+    )
+    .await;
+    assert_eq!(
+        texts(page, ".sheet-tabs button.sheet-tab:not(.add-sheet)").await,
+        ["Budget", "Notes"]
+    );
     harness.finish().await;
 }
 

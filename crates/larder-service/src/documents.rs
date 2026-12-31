@@ -362,20 +362,113 @@ pub async fn import_word_file(
     id: LibraryId,
     path: &EntryPath,
 ) -> Result<Option<CommittedFile>, FilesError> {
+    let place = Place {
+        database,
+        store,
+        writer,
+        user,
+        id,
+        path,
+    };
+    import_copy(place, is_word_file, "odt", |bytes| {
+        // Whatever is wrong with the Word file, the answer is the same:
+        // Larder can't read it.
+        let Ok(editor) = larder_odf::Editor::from_docx(bytes, &Limits::default()) else {
+            return Ok(None);
+        };
+        editor.to_bytes().map(Some)
+    })
+    .await
+}
+
+/// Whether the file at `path` is an Excel workbook, which Larder shows
+/// but edits only as a copy (D-106).
+#[must_use]
+pub fn is_excel_file(path: &EntryPath) -> bool {
+    path.split_last().is_some_and(|(_, name)| {
+        name.as_str()
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xlsx"))
+    })
+}
+
+/// Makes a spreadsheet of the Excel workbook at `path`, beside it: the
+/// same name ending in `.ods`, or "name (n).ods" if that is taken, with
+/// what Larder keeps of the workbook (D-106). The workbook is not
+/// changed. `None` if it isn't a workbook Larder reads. Not in encrypted
+/// libraries, whose content only browsers read (D-041).
+pub async fn import_excel_file(
+    database: &Database,
+    store: Arc<ChunkStore>,
+    writer: &ChunkWriter,
+    user: &UserRecord,
+    id: LibraryId,
+    path: &EntryPath,
+) -> Result<Option<CommittedFile>, FilesError> {
+    let place = Place {
+        database,
+        store,
+        writer,
+        user,
+        id,
+        path,
+    };
+    import_copy(place, is_excel_file, "ods", |bytes| {
+        // As for Word files: one answer for whatever is wrong.
+        let Ok(spreadsheet) = larder_odf::Spreadsheet::from_xlsx(bytes, &Limits::default()) else {
+            return Ok(None);
+        };
+        spreadsheet.to_bytes().map(Some)
+    })
+    .await
+}
+
+/// What makes an office file of another: `None` if it can't.
+type Convert = fn(&[u8]) -> Result<Option<Vec<u8>>, larder_odf::OdfError>;
+
+/// A file, and who asks for it.
+struct Place<'p> {
+    database: &'p Database,
+    store: Arc<ChunkStore>,
+    writer: &'p ChunkWriter,
+    user: &'p UserRecord,
+    id: LibraryId,
+    path: &'p EntryPath,
+}
+
+/// Writes what `convert` makes of the file at `place` beside it, named
+/// as it is but ending in `extension`, or "name (n).extension" if that
+/// is taken. `None` if the file isn't of the kind `is_kind` (asked
+/// after the right to write), is past the size read, or `convert`
+/// makes nothing of it.
+async fn import_copy(
+    place: Place<'_>,
+    is_kind: fn(&EntryPath) -> bool,
+    extension: &str,
+    convert: Convert,
+) -> Result<Option<CommittedFile>, FilesError> {
+    let Place {
+        database,
+        store,
+        writer,
+        user,
+        id,
+        path,
+    } = place;
     crate::libraries::writable(database, user, id)
         .await?
         .plain()?;
+    if !is_kind(path) {
+        return Ok(None);
+    }
     let Some((folder, file_name)) = path.split_last() else {
         return Ok(None);
     };
-    if !is_word_file(path) {
-        return Ok(None);
-    }
     let stem = file_name
         .as_str()
         .rsplit_once('.')
         .map_or(file_name.as_str(), |(stem, _)| stem);
-    let name: EntryName = format!("{stem}.odt")
+    let name: EntryName = format!("{stem}.{extension}")
         .parse()
         .map_err(FilesError::InvalidName)?;
     let Some((bytes, _)) = read_document(database, store, user, id, path, None).await? else {
@@ -385,22 +478,17 @@ pub async fn import_word_file(
         .acquire()
         .await
         .map_err(|error| FilesError::Storage(error.to_string()))?;
-    let document = tokio::task::spawn_blocking(move || {
+    let converted = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        // Whatever is wrong with the Word file, the answer is the same:
-        // Larder can't read it.
-        let Ok(editor) = larder_odf::Editor::from_docx(&bytes, &Limits::default()) else {
-            return Ok(None);
-        };
-        editor.to_bytes().map(Some)
+        convert(&bytes)
     })
     .await
     .map_err(|error| FilesError::Storage(error.to_string()))?
     .map_err(|error| FilesError::Storage(error.to_string()))?;
-    let Some(document) = document else {
+    let Some(converted) = converted else {
         return Ok(None);
     };
-    let body = futures::stream::iter([Ok::<_, Infallible>(document)]);
+    let body = futures::stream::iter([Ok::<_, Infallible>(converted)]);
     crate::uploads::upload_stream_as(
         database,
         writer,

@@ -3832,3 +3832,82 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   An API test fetches both formats, and the e2e test downloads them from
   the page. LibreOffice reading the fixtures' workbooks gives the same
   values as reading the `.ods` files, apart from the gaps above.
+
+## D-106 Excel workbooks opened as spreadsheet copies (2026-12-31)
+- Context: step 16.3g. Larder shows `.xlsx` files (D-089) but edits only
+  OpenDocument spreadsheets (D-099). Word files are opened as `.odt`
+  copies (D-088), and workbooks should be opened the same way.
+- Decision: "Open in editor" on an `.xlsx` file page, for writers, makes
+  a spreadsheet beside it: the same name ending in `.ods`, or
+  "name (n).ods" if that is taken. The new copy opens in the editor
+  without a page load. The workbook is not changed. Encrypted libraries
+  are refused, as for Word files. The service shares one path with the
+  Word import, `import_copy`.
+
+  `Spreadsheet::from_xlsx` (`xlsx_import.rs`) generates the
+  `content.xml` skeleton from the blank spreadsheet. The skeleton holds
+  automatic cell styles (through `style_writer`), data styles (through
+  `data_style_element`), and the columns and rows with widths, heights,
+  visibility and default styles. The spreadsheet is then opened, and each
+  sheet's cells are written in one pass (`write_cells_typed`), with merges
+  and frozen panes set through the model.
+
+  What is kept:
+  - values with their kinds; a number is a date, time or percentage by
+    its format;
+  - the shown text, from the data styles;
+  - shared strings, cut at a cell's 1 MiB;
+  - formulas in OpenFormula. Shared formulas are spread to their cells,
+    their relative references moved. `_xlfn.` becomes `COM.MICROSOFT.`,
+    except for functions OpenFormula has by name (`IFNA`, `XOR`, `DAYS`
+    and the like), and `TRUE`/`FALSE` become functions;
+  - the last results;
+  - fonts (where they differ from the workbook's first), solid fills,
+    borders, alignment and wrapping;
+  - merges, column widths (Excel's characters times 5.25pt, the
+    inverse of D-105), row heights, hidden rows and columns, and frozen
+    panes.
+
+  Excel's format codes are read by `excel_format.rs` into Larder's
+  number formats, the reverse of D-105. It reads the first section,
+  colours, currencies (`[$€-407]` or a quoted symbol), elapsed time,
+  fractions, scientific notation, dates and times, and booleans
+  (`"TRUE";"TRUE";"FALSE"`, in any language). A code with conditions
+  shows as General.
+
+  Formulas that keep only their values: structured and external
+  references, references across sheets, dynamic arrays (`@`,
+  `_xlws.`, `_xlfn.SINGLE`, `_xlfn.ANCHORARRAY`), `LAMBDA` and `LET`
+  with their `_xlpm.` parameters, arrays over many cells, data tables,
+  and references moved off the sheet.
+
+  Limits:
+  - at most 1,000,000 cells (`MAX_IMPORT_CELLS`);
+  - at most 256 MiB of text and formulas in all (`MAX_IMPORT_TEXT`). A
+    shared string or formula counts for each cell holding it, so a
+    small file can't ask for a huge one;
+  - 256 sheets, formulas of 8,192 characters (longer shared masters are
+    not spread), and 4,096 merges a sheet;
+  - within the caller's `Limits`.
+
+  A cell whose reference doesn't read is left out, and a `t="d"` value
+  that isn't an ISO date is kept as text. The file read is at most the preview's size
+  (`DOCUMENT_PREVIEW_BYTES`).
+- Gaps:
+  - Formats lose their other sections, such as `(42)` for negative
+    numbers.
+  - Theme and indexed colours are not read.
+  - Hidden sheets are shown.
+  - Not imported: charts, pictures, comments, validations, conditional
+    formatting and named ranges.
+  - Single-cell array formulas become plain formulas.
+  - Larder's calculator may not know the `COM.MICROSOFT.` functions:
+    they show their saved results until worked out again.
+  - Locale-specific separators are not kept.
+- Consequences: unit tests cover formats, formulas, shared formulas,
+  durations and sheet names. Integration tests check the LibreOffice
+  fixture, a round trip of formats, merges, sizes and panes through
+  D-105, shared formulas, and refusals. A database test makes two
+  copies and leaves the workbook as it was. The e2e test opens a copy
+  without a page load. LibreOffice 26.8 opens the copies and shows the
+  same values.
