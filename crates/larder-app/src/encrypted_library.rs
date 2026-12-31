@@ -462,9 +462,10 @@ fn SealedRow(
     let previewable = !entry.is_folder
         && size <= crate::sealed_files::PREVIEW_LIMIT
         && crate::sealed_files::preview_kind(&name).is_some();
-    // Text documents open in the editor, decrypted here (D-086).
+    // Text documents (D-086) and spreadsheets (D-107) open in their
+    // editors, decrypted here.
     let document = !entry.is_folder
-        && is_text_document(&name)
+        && office_kind(&name).is_some()
         && u64::try_from(size).is_ok_and(|size| {
             size <= u64::try_from(larder_odf::MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX)
         });
@@ -613,20 +614,34 @@ fn SealedPreview(
     }
 }
 
-/// Whether `name` is an OpenDocument text, which Larder edits: as
-/// `larder_core::preview_kind` says for plain libraries (that crate is the
-/// server's).
-fn is_text_document(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, extension)| {
-        ["odt", "ott"]
-            .iter()
-            .any(|known| extension.eq_ignore_ascii_case(known))
-    })
+/// An OpenDocument file Larder edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OfficeKind {
+    /// A text document.
+    Text,
+    /// A spreadsheet.
+    Spreadsheet,
 }
 
-/// A text document of the encrypted library, over the folder: in the
-/// editor for those who may change it, drawn to read for the others,
-/// with its downloads (D-086). All of it is decrypted and converted here.
+/// The kind of OpenDocument file `name` is, if Larder edits it: texts as
+/// `larder_core::preview_kind` says for plain libraries (that crate is
+/// the server's), spreadsheets as the file page opens them.
+fn office_kind(name: &str) -> Option<OfficeKind> {
+    let (_, extension) = name.rsplit_once('.')?;
+    let is = |known: &str| extension.eq_ignore_ascii_case(known);
+    if is("odt") || is("ott") {
+        Some(OfficeKind::Text)
+    } else if is("ods") {
+        Some(OfficeKind::Spreadsheet)
+    } else {
+        None
+    }
+}
+
+/// A text document (D-086) or spreadsheet (D-107) of the encrypted
+/// library, over the folder: in its editor for those who may change it,
+/// drawn to read for the others, with its downloads. All of it is
+/// decrypted and converted here.
 #[component]
 fn SealedDocument(
     id: String,
@@ -658,26 +673,37 @@ fn SealedDocument(
     let folder = path
         .rsplit_once('/')
         .map_or(String::new(), |(folder, _)| folder.to_owned());
-    let body = if writable {
-        let sealed = crate::document_editor::SealedPlace {
-            folder,
-            name: name.clone(),
-        };
-        view! {
+    let kind = office_kind(&name).unwrap_or(OfficeKind::Text);
+    let sealed = crate::document_editor::SealedPlace {
+        folder,
+        name: name.clone(),
+    };
+    let body = match (kind, writable) {
+        (OfficeKind::Text, true) => view! {
             <crate::document_editor::DocumentEditor library_id=id path html=String::new() version=0 sealed/>
         }
-        .into_any()
-    } else {
-        view! { <SealedReader id path/> }.into_any()
+        .into_any(),
+        (OfficeKind::Text, false) => view! { <SealedReader id path/> }.into_any(),
+        (OfficeKind::Spreadsheet, true) => view! {
+            <crate::spreadsheet_editor::SpreadsheetEditor library_id=id path html=String::new() version=0 sealed/>
+        }
+        .into_any(),
+        (OfficeKind::Spreadsheet, false) => view! { <SealedSheets id path/> }.into_any(),
+    };
+    let exports = match kind {
+        OfficeKind::Text => vec![
+            SealedExport::Markdown,
+            SealedExport::WebPage,
+            SealedExport::Word,
+        ],
+        OfficeKind::Spreadsheet => vec![SealedExport::Excel],
     };
     view! {
         <div class="sealed-document" role="dialog" aria-label=label>
             <div class="pane-title">
                 <h2 class="file-title">{name}</h2>
                 <div class="toolbar">
-                    {export(SealedExport::Markdown)}
-                    {export(SealedExport::WebPage)}
-                    {export(SealedExport::Word)}
+                    {exports.into_iter().map(export).collect_view()}
                     <button type="button" class="button subtle" on:click=move |_| {
                         let (_, path, name) = target.get_value();
                         download(path, name, Some(size));
@@ -688,6 +714,23 @@ fn SealedDocument(
             {move || problem.get().map(|message| view! { <p class="form-error">{message}</p> })}
             {body}
         </div>
+    }
+}
+
+/// A spreadsheet of an encrypted library, decrypted and drawn here as
+/// tables to read.
+#[component]
+fn SealedSheets(id: String, path: String) -> impl IntoView {
+    let shown = RwSignal::new(None::<Result<String, String>>);
+    leptos::task::spawn_local(async move {
+        let result = crate::document_editor::read_sealed_sheets(&id, &path).await;
+        // Nothing to show if closed.
+        let _ = shown.try_set(Some(result));
+    });
+    move || match shown.get() {
+        None => view! { <p class="muted">"Decrypting…"</p> }.into_any(),
+        Some(Err(message)) => view! { <p class="form-error">{message}</p> }.into_any(),
+        Some(Ok(html)) => view! { <div class="sheet-view" inner_html=html></div> }.into_any(),
     }
 }
 

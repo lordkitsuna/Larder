@@ -3911,3 +3911,35 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   copies and leaves the workbook as it was. The e2e test opens a copy
   without a page load. LibreOffice 26.8 opens the copies and shows the
   same values.
+
+## D-107 Spreadsheets in encrypted libraries (2026-12-31)
+- Context: step 16.3h. PLAN 16.3 says spreadsheets save "as in Phase
+  14 … and encrypted libraries". The server holds an encrypted
+  library's files sealed (D-039), so, as for text documents (D-086), the
+  browser has to do the reading, editing and converting.
+- Decision:
+  - In an encrypted folder, an `.ods` file (up to `MAX_DOCUMENT_BYTES`)
+    opens over the folder like a text document. Who may change the
+    library gets the spreadsheet editor (`SpreadsheetEditor` with
+    `sealed`); the others get its sheets drawn as tables, as the server
+    draws them for plain libraries (`spreadsheet_html`, D-089).
+  - The editor opens the file with `sealed_files::open_bytes`, after any
+    save under way. It saves through the same `put` and `copy_path` as
+    the document editor. That gives the same chunking, sealing, version
+    check, locked-library check and sealed names for conflict copies.
+    A saved copy reloads the folder to list it.
+  - The last save of a closed editor now names where it goes (`Target`:
+    over a version, a new file, or a copy), so the copy's sealed name is
+    made when it is saved.
+  - "Excel" in the toolbar and "Download as CSV" in the sheet menu
+    convert the saved file in the browser (`download_sealed`), with the
+    same code, limits and file names as the server (D-105).
+- Gaps:
+  - "Open in editor" on an `.xlsx` (D-106) is not offered in encrypted
+    libraries. Excel files there are only downloaded.
+  - The read-only tables were reviewed, not tested in a browser.
+- Consequences: nothing of a sealed spreadsheet reaches the server in
+  the clear. A browser test makes an encrypted library, uploads the
+  LibreOffice budget, edits a cell, sees the total follow, saves, closes,
+  reopens with the edit, and downloads the sheet as CSV and the
+  spreadsheet as Excel, both converted in the browser.

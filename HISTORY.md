@@ -1136,3 +1136,8 @@ sheet as CSV (D-105).
 ## 16.3g Excel workbooks opened as copies (2026-12-31)
 "Open in editor" on an `.xlsx` makes an `.ods` copy beside it, with its
 values, formulas, styles and layout, and opens it (D-106).
+
+## 16.3h Spreadsheets in encrypted libraries (2026-12-31)
+`.ods` files of encrypted libraries open in the spreadsheet editor (or
+as tables to read), decrypted, saved sealed and converted to Excel and
+CSV in the browser (D-107). Phase 16 is done.

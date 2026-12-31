@@ -286,3 +286,15 @@ fn merges_end_within_excel_sheets() {
         "{sheet}"
     );
 }
+
+#[test]
+fn csvs_are_named_for_their_sheet_when_there_are_several() {
+    let mut book = Spreadsheet::new();
+    assert_eq!(book.csv_name("Sums", 0).as_deref(), Some("Sums.csv"));
+    assert_eq!(book.csv_name("Sums", 1), None);
+    book.add_sheet(1, "Notes").expect("a sheet is added");
+    assert_eq!(
+        book.csv_name("Sums", 1).as_deref(),
+        Some("Sums - Notes.csv")
+    );
+}

@@ -328,17 +328,7 @@ pub async fn document_export(
             ExportFormat::Excel => spreadsheet()?.to_xlsx(),
             ExportFormat::Csv(sheet) => {
                 let spreadsheet = spreadsheet()?;
-                // One sheet of several is named in the file's name.
-                if spreadsheet.sheets().nth(1).is_some() {
-                    let sheet_name: String = spreadsheet
-                        .sheets()
-                        .nth(sheet)?
-                        .name()
-                        .chars()
-                        .filter(|c| !matches!(c, '/' | '\\') && !c.is_control())
-                        .collect();
-                    name = format!("{stem} - {sheet_name}.csv");
-                }
+                name = spreadsheet.csv_name(&stem, sheet)?;
                 spreadsheet.to_csv(sheet).map(String::into_bytes)
             }
         }?;

@@ -448,6 +448,10 @@ pub enum SealedExport {
     WebPage,
     /// A Word file, `.docx`.
     Word,
+    /// A spreadsheet as an Excel workbook, `.xlsx`.
+    Excel,
+    /// A spreadsheet's sheet, from 0, as CSV.
+    Csv(usize),
 }
 
 impl SealedExport {
@@ -458,6 +462,8 @@ impl SealedExport {
             Self::Markdown => "Markdown",
             Self::WebPage => "Web page",
             Self::Word => "Word",
+            Self::Excel => "Excel",
+            Self::Csv(_) => "CSV",
         }
     }
 
@@ -468,6 +474,8 @@ impl SealedExport {
             Self::Markdown => "Download as Markdown",
             Self::WebPage => "Download as a web page",
             Self::Word => "Download as a Word file",
+            Self::Excel => "Download as an Excel workbook",
+            Self::Csv(_) => "Download the sheet as CSV",
         }
     }
 }
@@ -485,25 +493,43 @@ pub async fn download_sealed(
     let file =
         crate::sealed_files::open_bytes(library, path, &keys, larder_odf::MAX_DOCUMENT_BYTES)
             .await?;
-    let editor = larder_odf::Editor::open(&file.bytes, &larder_odf::Limits::default())
-        .map_err(|_| "This document can't be converted.".to_owned())?;
+    let limits = larder_odf::Limits::default();
+    let unconverted = || "This document can't be converted.".to_owned();
+    let text = || larder_odf::Editor::open(&file.bytes, &limits).map_err(|_| unconverted());
+    let spreadsheet =
+        || larder_odf::Spreadsheet::open(&file.bytes, &limits).map_err(|_| unconverted());
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let mut download_name = None;
     let (bytes, media_type, extension) = match format {
         SealedExport::Markdown => (
-            editor.to_markdown().map(String::into_bytes),
+            text()?.to_markdown().map(String::into_bytes),
             "text/markdown",
             "md",
         ),
         SealedExport::WebPage => (
-            editor.to_web_page(stem).map(String::into_bytes),
+            text()?.to_web_page(stem).map(String::into_bytes),
             "text/html",
             "html",
         ),
         SealedExport::Word => (
-            editor.to_docx(),
+            text()?.to_docx(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "docx",
         ),
+        SealedExport::Excel => (
+            spreadsheet()?.to_xlsx(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "xlsx",
+        ),
+        SealedExport::Csv(sheet) => {
+            let spreadsheet = spreadsheet()?;
+            download_name = spreadsheet.csv_name(stem, sheet);
+            (
+                spreadsheet.to_csv(sheet).map(String::into_bytes),
+                "text/csv;charset=utf-8",
+                "csv",
+            )
+        }
     };
     let bytes = bytes.ok_or_else(|| "This document is too large to convert.".to_owned())?;
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
@@ -511,7 +537,26 @@ pub async fn download_sealed(
     options.set_type(media_type);
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
         .map_err(|_| "The download could not be made.".to_owned())?;
-    crate::sealed_files::hand_over(&blob, &format!("{stem}.{extension}"))
+    let download_name = download_name.unwrap_or_else(|| format!("{stem}.{extension}"));
+    crate::sealed_files::hand_over(&blob, &download_name)
+}
+
+/// Decrypts the spreadsheet at `path` of encrypted library `library`
+/// and draws it as tables to read, as the server draws others (D-089).
+pub async fn read_sealed_sheets(library: &str, path: &str) -> Result<String, String> {
+    let keys = crate::encryption::library_keys(library)
+        .ok_or_else(|| "The library is locked.".to_owned())?;
+    let file =
+        crate::sealed_files::open_bytes(library, path, &keys, larder_odf::MAX_DOCUMENT_BYTES)
+            .await?;
+    larder_odf::spreadsheet_html(
+        &file.bytes,
+        larder_odf::SheetFormat::OpenDocument,
+        &larder_odf::Limits::default(),
+    )
+    .map_err(|_| {
+        "This spreadsheet can't be shown here. Download it to open it elsewhere.".to_owned()
+    })
 }
 
 /// A document of an encrypted library, drawn here to read: its page's
@@ -545,9 +590,14 @@ pub async fn read_sealed(library: &str, path: &str) -> Result<SealedReading, Str
 }
 
 pub(crate) use client::Put;
+pub(crate) use client::Saving;
+pub(crate) use client::Sealed;
 pub(crate) use client::copy_name;
+pub(crate) use client::copy_path;
 pub(crate) use client::fetch_version;
+pub(crate) use client::put;
 pub(crate) use client::put_file;
+pub(crate) use client::saves_under_way;
 pub(crate) use client::stamp;
 
 /// Gives back `blob:` URLs no longer shown.
@@ -598,11 +648,12 @@ mod client {
         static SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
 
-    /// Counts a save while it lasts.
-    struct Saving;
+    /// Counts a save while it lasts: a document opening waits for it.
+    pub(crate) struct Saving;
 
     impl Saving {
-        fn start() -> Self {
+        /// Counts a save from now until this is dropped.
+        pub(crate) fn start() -> Self {
             SAVES.with(|saves| saves.set(saves.get().saturating_add(1)));
             Self
         }
@@ -676,9 +727,28 @@ mod client {
 
     /// How a document of an encrypted library is sealed (D-086).
     #[derive(Clone)]
-    struct Sealed {
-        keys: Rc<larder_crypto::LibraryKeys>,
-        place: super::SealedPlace,
+    pub(crate) struct Sealed {
+        /// The library's keys.
+        pub(crate) keys: Rc<larder_crypto::LibraryKeys>,
+        /// Where the document is, for naming copies.
+        pub(crate) place: super::SealedPlace,
+    }
+
+    impl Sealed {
+        /// The sealing of a document at `place` of `library`; `None` if
+        /// the library is locked in this browser.
+        pub(crate) fn of(library: &str, place: super::SealedPlace) -> Option<Self> {
+            crate::encryption::library_keys(library).map(|keys| Self {
+                keys: Rc::new(keys),
+                place,
+            })
+        }
+    }
+
+    /// Whether a save of any document is under way: one opening waits,
+    /// so it opens what is being saved.
+    pub(crate) fn saves_under_way() -> bool {
+        SAVES.with(std::cell::Cell::get) > 0
     }
 
     /// Shows the document's pictures from `blob:` URLs of their bytes,
@@ -778,7 +848,7 @@ mod client {
         leptos::task::spawn_local(async move {
             // The page closed a moment ago may still be saving this
             // document.
-            while SAVES.with(std::cell::Cell::get) > 0 {
+            while saves_under_way() {
                 crate::encryption::yield_to_browser().await;
                 if generation() != started {
                     return;
@@ -790,11 +860,8 @@ mod client {
                 "This document can be read here, but not edited."
             };
             let sealed = match sealed {
-                Some(place) => match crate::encryption::library_keys(&library) {
-                    Some(keys) => Some(Sealed {
-                        keys: Rc::new(keys),
-                        place,
-                    }),
+                Some(place) => match Sealed::of(&library, place) {
+                    Some(sealed) => Some(sealed),
                     None => {
                         state.set(SaveState::Unavailable("The library is locked.".to_owned()));
                         return;
@@ -1233,6 +1300,9 @@ mod client {
             return;
         };
         leptos::task::spawn_local(async move {
+            // Counted throughout, retries and copies after the page went
+            // included.
+            let _saving = Saving::start();
             let sealed = sealed.as_ref();
             let outcome = put(&library, &path, sealed, &bytes, Some(base)).await;
             if generation() != started {
@@ -1306,6 +1376,8 @@ mod client {
             return;
         };
         leptos::task::spawn_local(async move {
+            // Counted while the copy is named and saved.
+            let _saving = Saving::start();
             let sealed = sealed.as_ref();
             let copy = copy_path(&library, &path, sealed).await;
             let saved = match &copy {
@@ -2289,7 +2361,11 @@ mod client {
     /// Where a copy of the document at `path` goes: beside it, named with
     /// " (my copy <date and time>)" before its extension. In an encrypted
     /// library the name is sealed and kept first. `None` if it can't be.
-    async fn copy_path(library: &str, path: &str, sealed: Option<&Sealed>) -> Option<String> {
+    pub(crate) async fn copy_path(
+        library: &str,
+        path: &str,
+        sealed: Option<&Sealed>,
+    ) -> Option<String> {
         let stamp = stamp(&js_sys::Date::new_0());
         let Some(sealed) = sealed else {
             return Some(copy_name(path, &stamp));
@@ -2367,7 +2443,7 @@ mod client {
 
     /// Saves `bytes` as the file at `path`, over `base` if given, sealed
     /// here for an encrypted library; the new version.
-    async fn put(
+    pub(crate) async fn put(
         library: &str,
         path: &str,
         sealed: Option<&Sealed>,

@@ -14,16 +14,21 @@ use larder_odf::VerticalAlign;
 use leptos::prelude::*;
 
 use crate::document_editor::SaveState;
+use crate::document_editor::SealedExport;
+use crate::document_editor::SealedPlace;
 use crate::format::export_href;
 
 /// The spreadsheet at `path` of library `library_id`, editable: `html`
 /// is the server's preview of `version`, shown until the file is open.
+/// A `sealed` one, of an encrypted library, is read and saved here
+/// instead (D-107): `html` and `version` aren't used.
 #[component]
 pub fn SpreadsheetEditor(
     library_id: String,
     path: String,
     html: String,
     version: i64,
+    #[prop(optional)] sealed: Option<SealedPlace>,
 ) -> impl IntoView {
     let state = RwSignal::new(SaveState::Loading);
     let copy_problem = RwSignal::new(None::<String>);
@@ -58,16 +63,17 @@ pub fn SpreadsheetEditor(
     };
     let grid = NodeRef::<leptos::html::Div>::new();
     let input = NodeRef::<leptos::html::Textarea>::new();
-    let place = StoredValue::new((library_id, path));
+    let place = StoredValue::new((library_id, path, sealed));
     Effect::new(move |_| {
         if let (Some(grid), Some(input)) = (grid.get(), input.get()) {
-            let (library, path) = place.get_value();
+            let (library, path, sealed) = place.get_value();
             client::start(client::Start {
                 grid,
                 input,
                 library,
                 path,
                 version,
+                sealed,
                 signals: client::Signals {
                     state,
                     copy_problem,
@@ -384,19 +390,50 @@ pub fn SpreadsheetEditor(
                             }>"Delete"</button>
                         // The sheet as last saved, as CSV (D-105): offered
                         // only while that is what is shown, so the sheet's
-                        // place is the saved one.
-                        <a role="menuitem" download rel="external"
-                            aria-disabled=move || (!saved_shown()).then_some("true")
-                            title=move || (!saved_shown()).then_some("Once the last edits are saved")
-                            href=move || saved_shown().then(|| {
-                                let (library, path) = place.get_value();
-                                format!(
-                                    "{}&format=csv&sheet={}",
-                                    export_href(&library, &path),
-                                    shown_sheet.get()
-                                )
-                            })
-                            on:click=move |_| close_menu()>"Download as CSV"</a>
+                        // place is the saved one. An encrypted library's is
+                        // converted here (D-107).
+                        {move || if place.with_value(|(_, _, sealed)| sealed.is_some()) {
+                            view! {
+                                <button type="button" role="menuitem"
+                                    disabled=move || !saved_shown()
+                                    title=move || (!saved_shown()).then_some("Once the last edits are saved")
+                                    on:click=move |_| {
+                                        close_menu();
+                                        let (library, path, sealed) = place.get_value();
+                                        let name = sealed.map(|sealed| sealed.name).unwrap_or_default();
+                                        let sheet = shown_sheet.get_untracked();
+                                        cell_problem.set(None);
+                                        leptos::task::spawn_local(async move {
+                                            let outcome = crate::document_editor::download_sealed(
+                                                &library,
+                                                &path,
+                                                &name,
+                                                SealedExport::Csv(sheet),
+                                            )
+                                            .await;
+                                            // Nothing to tell if the editor closed.
+                                            let _ = cell_problem.try_set(outcome.err());
+                                        });
+                                    }>"Download as CSV"</button>
+                            }
+                            .into_any()
+                        } else {
+                            view! {
+                                <a role="menuitem" download rel="external"
+                                    aria-disabled=move || (!saved_shown()).then_some("true")
+                                    title=move || (!saved_shown()).then_some("Once the last edits are saved")
+                                    href=move || saved_shown().then(|| {
+                                        let (library, path, _) = place.get_value();
+                                        format!(
+                                            "{}&format=csv&sheet={}",
+                                            export_href(&library, &path),
+                                            shown_sheet.get()
+                                        )
+                                    })
+                                    on:click=move |_| close_menu()>"Download as CSV"</a>
+                            }
+                            .into_any()
+                        }}
                     </div>
                 </details>
             </nav>
@@ -460,6 +497,8 @@ mod client {
     use crate::document_editor::RETRY_DELAY;
     use crate::document_editor::SAVE_DELAY;
     use crate::document_editor::SaveState;
+    use crate::document_editor::Sealed;
+    use crate::document_editor::SealedPlace;
     use crate::format;
 
     /// The rows a window draws.
@@ -520,6 +559,8 @@ mod client {
         pub(super) library: String,
         pub(super) path: String,
         pub(super) version: i64,
+        /// For a spreadsheet of an encrypted library: where it is.
+        pub(super) sealed: Option<SealedPlace>,
         pub(super) signals: Signals,
     }
 
@@ -563,6 +604,8 @@ mod client {
         input: web_sys::HtmlTextAreaElement,
         library: String,
         path: String,
+        /// For a spreadsheet of an encrypted library: how it is sealed.
+        sealed: Option<Sealed>,
         /// The selected cell, where typing goes.
         at: Place,
         /// The selection's other corner: the cell it started from.
@@ -605,6 +648,7 @@ mod client {
         bytes: Vec<u8>,
         library: String,
         path: String,
+        sealed: Option<Sealed>,
         base: i64,
         /// The changes it holds.
         edits: u64,
@@ -616,8 +660,18 @@ mod client {
         bytes: Vec<u8>,
         library: String,
         path: String,
-        /// The version it goes over; `None` for a new file.
-        base: Option<i64>,
+        sealed: Option<Sealed>,
+        target: Target,
+    }
+
+    /// Where a last save goes.
+    enum Target {
+        /// Over this version of the file at its path.
+        Over(i64),
+        /// A new file at its path.
+        New,
+        /// A copy beside the file at its path.
+        Copy,
     }
 
     fn with_session<T>(each: impl FnOnce(&mut Session) -> T) -> Option<T> {
@@ -643,11 +697,6 @@ mod client {
         }
     }
 
-    /// Where a copy of the file at `path` goes, named for now.
-    fn copy_of(path: &str) -> String {
-        document_editor::copy_name(path, &document_editor::stamp(&js_sys::Date::new_0()))
-    }
-
     /// Now, as a spreadsheet counts days: from 1899-12-30, in the
     /// browser's time zone.
     fn now() -> f64 {
@@ -665,11 +714,45 @@ mod client {
             library,
             path,
             version,
+            sealed,
             signals,
         } = start;
         leptos::task::spawn_local(async move {
-            let bytes = match document_editor::fetch_version(&library, &path, version).await {
-                Ok(bytes) => bytes,
+            let sealed = match sealed {
+                Some(place) => {
+                    // The editor closed a moment ago may still be saving
+                    // this file.
+                    while document_editor::saves_under_way() {
+                        crate::encryption::yield_to_browser().await;
+                        if generation() != started {
+                            return;
+                        }
+                    }
+                    let Some(sealed) = Sealed::of(&library, place) else {
+                        signals
+                            .state
+                            .set(SaveState::Unavailable("The library is locked.".to_owned()));
+                        return;
+                    };
+                    Some(sealed)
+                }
+                None => None,
+            };
+            let opened = match &sealed {
+                Some(sealed) => crate::sealed_files::open_bytes(
+                    &library,
+                    &path,
+                    &sealed.keys,
+                    larder_odf::MAX_DOCUMENT_BYTES,
+                )
+                .await
+                .map(|file| (file.bytes, file.version)),
+                None => document_editor::fetch_version(&library, &path, version)
+                    .await
+                    .map(|bytes| (bytes, version)),
+            };
+            let (bytes, version) = match opened {
+                Ok(opened) => opened,
                 Err(message) => {
                     signals.state.set(SaveState::Unavailable(message));
                     return;
@@ -697,6 +780,7 @@ mod client {
                     input,
                     library,
                     path,
+                    sealed,
                     at: Place {
                         sheet: 0,
                         row: 0,
@@ -750,19 +834,17 @@ mod client {
                 }
                 return None;
             }
-            if session.signals.state.get_untracked() == SaveState::Conflict {
-                return Some(LastSave {
-                    bytes,
-                    library: session.library.clone(),
-                    path: copy_of(&session.path),
-                    base: None,
-                });
-            }
+            let target = if session.signals.state.get_untracked() == SaveState::Conflict {
+                Target::Copy
+            } else {
+                Target::Over(session.base)
+            };
             Some(LastSave {
                 bytes,
                 library: session.library.clone(),
                 path: session.path.clone(),
-                base: Some(session.base),
+                sealed: session.sealed.clone(),
+                target,
             })
         })
         .flatten();
@@ -779,16 +861,33 @@ mod client {
         let LastSave {
             bytes,
             library,
-            mut path,
-            mut base,
+            path,
+            sealed,
+            target,
         } = last;
+        // Counted throughout, so an editor opening meanwhile waits.
+        let _saving = document_editor::Saving::start();
+        let sealed = sealed.as_ref();
+        let (mut path, mut base) = match target {
+            Target::Over(base) => (path, Some(base)),
+            Target::New => (path, None),
+            // Without a name for the copy there is nowhere to save.
+            Target::Copy => match document_editor::copy_path(&library, &path, sealed).await {
+                Some(copy) => (copy, None),
+                None => return,
+            },
+        };
         for _ in 0..2 {
-            match document_editor::put_file(&library, &path, &bytes, base).await {
+            match document_editor::put(&library, &path, sealed, &bytes, base).await {
                 Ok(_) => return,
                 // A copy's name is taken only if it was just saved.
                 Err(Put::Conflict) if base.is_none() => return,
                 Err(Put::Conflict) => {
-                    path = copy_of(&path);
+                    let Some(copy) = document_editor::copy_path(&library, &path, sealed).await
+                    else {
+                        return;
+                    };
+                    path = copy;
                     base = None;
                 }
                 // Tried once more; after the second failure nothing is left
@@ -2223,6 +2322,7 @@ mod client {
                 bytes,
                 library: session.library.clone(),
                 path: session.path.clone(),
+                sealed: session.sealed.clone(),
                 base: session.base,
                 edits: session.edits,
                 after_save: Rc::clone(&session.after_save),
@@ -2232,9 +2332,16 @@ mod client {
             return;
         };
         leptos::task::spawn_local(async move {
-            let outcome =
-                document_editor::put_file(&job.library, &job.path, &job.bytes, Some(job.base))
-                    .await;
+            // Counted throughout, retries after the page went included.
+            let _saving = document_editor::Saving::start();
+            let outcome = document_editor::put(
+                &job.library,
+                &job.path,
+                job.sealed.as_ref(),
+                &job.bytes,
+                Some(job.base),
+            )
+            .await;
             if generation() != started {
                 // The page went while saving: its last changes are saved
                 // over this, or in its place if it failed.
@@ -2244,19 +2351,22 @@ mod client {
                         bytes,
                         library: job.library,
                         path: job.path,
-                        base: Some(version),
+                        sealed: job.sealed,
+                        target: Target::Over(version),
                     }),
                     Err(Put::Conflict) => Some(LastSave {
                         bytes: later.unwrap_or(job.bytes),
-                        path: copy_of(&job.path),
                         library: job.library,
-                        base: None,
+                        path: job.path,
+                        sealed: job.sealed,
+                        target: Target::Copy,
                     }),
                     Err(Put::Failed(_)) => Some(LastSave {
                         bytes: later.unwrap_or(job.bytes),
                         library: job.library,
                         path: job.path,
-                        base: Some(job.base),
+                        sealed: job.sealed,
+                        target: Target::Over(job.base),
                     }),
                 };
                 if let Some(last) = last {
@@ -2288,34 +2398,50 @@ mod client {
     }
 
     /// Saves the spreadsheet as a copy beside the file, then opens the
-    /// copy.
+    /// copy: an encrypted library's folder lists it instead.
     pub(super) fn keep_copy() {
-        let Some((bytes, library, copy)) = with_session(|session| {
+        let Some((bytes, library, path, sealed)) = with_session(|session| {
             if session.copying {
                 return None;
             }
             let bytes = session.spreadsheet.to_bytes().ok()?;
             session.copying = true;
             session.signals.copy_problem.set(None);
-            Some((bytes, session.library.clone(), copy_of(&session.path)))
+            Some((
+                bytes,
+                session.library.clone(),
+                session.path.clone(),
+                session.sealed.clone(),
+            ))
         })
         .flatten() else {
             return;
         };
         let started = generation();
         leptos::task::spawn_local(async move {
-            let saved = document_editor::put_file(&library, &copy, &bytes, None)
-                .await
-                .is_ok();
+            // Counted while the copy is named and saved.
+            let _saving = document_editor::Saving::start();
+            let copy = document_editor::copy_path(&library, &path, sealed.as_ref()).await;
+            let saved = match &copy {
+                Some(copy) => document_editor::put(&library, copy, sealed.as_ref(), &bytes, None)
+                    .await
+                    .is_ok(),
+                None => false,
+            };
             if generation() != started {
                 // The page went while the copy was saving: tried again,
                 // where nobody can be told.
                 if !saved {
+                    let (path, target) = match copy {
+                        Some(copy) => (copy, Target::New),
+                        None => (path, Target::Copy),
+                    };
                     save_on_leaving(LastSave {
                         bytes,
                         library,
-                        path: copy,
-                        base: None,
+                        path,
+                        sealed,
+                        target,
                     })
                     .await;
                 }
@@ -2335,8 +2461,16 @@ mod client {
                     ));
                 }
             });
-            if saved {
-                crate::navigation::go(&format::file_href(&library, &copy));
+            match (saved, sealed, copy) {
+                (true, None, Some(copy)) => {
+                    crate::navigation::go(&format::file_href(&library, &copy));
+                }
+                // An encrypted library's folder lists the copy. If the
+                // browser refuses, the copy is saved anyway.
+                (true, Some(_), _) => {
+                    let _ = prelude::window().location().reload();
+                }
+                _ => {}
             }
         });
     }

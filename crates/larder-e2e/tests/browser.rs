@@ -4441,6 +4441,99 @@ async fn encrypted_documents_edit_in_the_browser() {
 }
 
 #[tokio::test]
+async fn encrypted_spreadsheets_edit_in_the_browser() {
+    let harness = Harness::start("sealedsheet").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    click(page, ".pane-title .toolbar button").await;
+    wait_until(
+        page,
+        "document.querySelector('.modal input[name=name]') !== null",
+    )
+    .await;
+    type_into(page, ".modal input[name=name]", "Vault").await;
+    click(page, ".modal .check input").await;
+    wait_until(
+        page,
+        "document.querySelectorAll('.modal input[type=password]').length === 2",
+    )
+    .await;
+    set_passwords(page, &["vault password", "vault password"]).await;
+    click(page, ".modal button[type=submit]").await;
+    wait_for_text(page, "a.item-name", "Vault").await;
+    wait_until(page, "document.querySelector('.modal') === null").await;
+    click_text(page, "a.item-name", "Vault").await;
+    wait_until(page, "document.querySelector('.encrypted-bar') !== null").await;
+
+    // A spreadsheet goes in sealed, and opens in the editor, decrypted.
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'Budget.ods')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_for_text(page, ".sealed-table .item-name", "Budget.ods").await;
+    click_text(page, ".sealed-table .item-name", "Budget.ods").await;
+    wait_for_text(page, ".sealed-document .editor-status", "All changes saved").await;
+    let cell = |row: u32, column: u32| {
+        format!(".sealed-document .sheet-edit tr[data-r=\"{row}\"] td[data-c=\"{column}\"]")
+    };
+    wait_for_text(page, &cell(3, 2), "1,247.00").await;
+
+    // Typed, saved sealed, and there again when opened again.
+    click(page, &cell(1, 1)).await;
+    wait_for_text(page, ".cell-name", "B2").await;
+    let grid = page
+        .find_element(".sheet-edit")
+        .await
+        .expect("the grid is there");
+    grid.type_str("20").await.expect("typing works");
+    let input = page
+        .find_element(".formula-input")
+        .await
+        .expect("the formula bar is there");
+    input.press_key("Enter").await.expect("Enter works");
+    wait_for_text(page, &cell(3, 2), "1,254.50").await;
+    wait_for_text(page, ".sealed-document .editor-status", "All changes saved").await;
+    screenshot(page, "encrypted-spreadsheet").await;
+    click_text(page, ".sealed-document .toolbar button", "Close").await;
+    wait_until(page, "document.querySelector('.sealed-document') === null").await;
+    click_text(page, ".sealed-table .item-name", "Budget.ods").await;
+    wait_for_text(page, ".sealed-document .editor-status", "All changes saved").await;
+    wait_for_text(page, &cell(3, 2), "1,254.50").await;
+
+    // Downloads are converted here: the server can't read the file.
+    let catch = "window.saved = null; { const click = HTMLAnchorElement.prototype.click; \
+         HTMLAnchorElement.prototype.click = function () { \
+           HTMLAnchorElement.prototype.click = click; \
+           const name = this.download; \
+           fetch(this.href).then(r => r.text()).then(text => { window.saved = name + ':' + text; }); }; }";
+    page.evaluate(catch).await.expect("downloads are caught");
+    click(page, ".sheet-menu summary").await;
+    click_text(page, ".sheet-menu-items button", "Download as CSV").await;
+    wait_until(
+        page,
+        "window.saved?.startsWith('Budget - Budget.csv:Item,') === true \
+         && window.saved.includes('Paper,20.00,')",
+    )
+    .await;
+    page.evaluate(catch).await.expect("downloads are caught");
+    click(
+        page,
+        ".sealed-document button[title=\"Download as an Excel workbook\"]",
+    )
+    .await;
+    wait_until(page, "window.saved?.startsWith('Budget.xlsx:PK') === true").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn encrypted_libraries_unlock_in_the_browser() {
     let harness = Harness::start("encrypted").await;
     harness.log_in().await;

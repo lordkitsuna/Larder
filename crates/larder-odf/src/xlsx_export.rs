@@ -132,6 +132,23 @@ impl Spreadsheet {
         crate::package::zip_parts(&parts).ok()
     }
 
+    /// The name of the CSV of sheet `sheet`, for a file named `stem`:
+    /// "stem.csv", or "stem - sheet.csv" for one sheet of several (its
+    /// name without slashes or control characters). `None` for no such
+    /// sheet.
+    #[must_use]
+    pub fn csv_name(&self, stem: &str, sheet: usize) -> Option<String> {
+        let name = self.sheets().nth(sheet)?.name();
+        if self.sheets().nth(1).is_none() {
+            return Some(format!("{stem}.csv"));
+        }
+        let name: String = name
+            .chars()
+            .filter(|c| !matches!(c, '/' | '\\') && !c.is_control())
+            .collect();
+        Some(format!("{stem} - {name}.csv"))
+    }
+
     /// The sheet `sheet` as CSV (RFC 4180): each cell's text as shown,
     /// up to the last row and column holding something. `None` for no
     /// such sheet, or past [`MAX_CSV`].
