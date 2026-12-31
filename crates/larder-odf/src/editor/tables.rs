@@ -8,6 +8,9 @@
 
 use std::sync::Arc;
 
+use serde::Deserialize;
+use serde::Serialize;
+
 use super::ChangeKind;
 use super::Editor;
 use super::Position;
@@ -26,7 +29,7 @@ use crate::namespace;
 pub const MAX_TABLE_SIDE: usize = 50;
 
 /// A change to the table around the selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TableChange {
     /// An empty row above the caret's.
     RowAbove,

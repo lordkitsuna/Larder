@@ -8,6 +8,9 @@
 //! superscript and subscript, font, size, colours, and links that pass
 //! [`crate::is_safe_link`]. Everything else goes, its text kept.
 
+use serde::Deserialize;
+use serde::Serialize;
+
 use crate::Align;
 use crate::ListKind;
 use crate::ParagraphKind;
@@ -40,7 +43,7 @@ pub enum PasteNode {
 }
 
 /// A pasted paragraph.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PastedParagraph {
     /// A heading, quotation, preformatted text or body text.
     pub kind: ParagraphKind,
@@ -53,7 +56,7 @@ pub struct PastedParagraph {
 }
 
 /// Where a pasted paragraph is in lists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PastedList {
     pub kind: ListKind,
     /// 1 for the outermost list.
@@ -61,7 +64,7 @@ pub struct PastedList {
 }
 
 /// Text of one formatting.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PastedRun {
     /// Line breaks as `'\n'`.
     pub text: String,

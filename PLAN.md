@@ -675,7 +675,8 @@ Steps:
 - 17.1a (D-108, done): spreadsheet operations: what each does, its
   inverse for undo, and how its places move through others; serialised;
   a randomised convergence test.
-- 17.1b: text document operations, the same.
+- 17.1b (D-109, done): text document operations, the same; places
+  move by what changed in the text, and undo puts back by value.
 - 17.1c: live sessions on the server over a WebSocket: access, order,
   catching up, saving as versions, limits.
 - 17.2a: the spreadsheet editor live: others' changes, cursors, who is

@@ -110,5 +110,6 @@ encrypted libraries are edited, read and converted in the browser
 (16.3h, D-107). Phase 16 is done. Phase 17, real-time editing
 together, has begun (the owner chose WebSockets, and no live editing in
 encrypted libraries for now): spreadsheet operations, their undo and the
-server-authoritative merge are done (17.1a, D-108). Next, text document
-operations (17.1b).
+server-authoritative merge are done (17.1a, D-108), and so are text
+document operations (17.1b, D-109). Next, live sessions on the server
+over a WebSocket (17.1c).

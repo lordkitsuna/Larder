@@ -30,6 +30,17 @@ impl Editor {
         selection: Selection,
         paragraphs: &[PastedParagraph],
     ) -> Position {
+        self.paste_as(selection, paragraphs, PasteAs::Pasted)
+    }
+
+    /// Replaces `selection` with `paragraphs` as [`Editor::insert_pasted`]
+    /// does, `how` they were taken.
+    pub(super) fn paste_as(
+        &mut self,
+        selection: Selection,
+        paragraphs: &[PastedParagraph],
+        how: PasteAs,
+    ) -> Position {
         if paragraphs.is_empty() {
             return self.clamp(selection.focus);
         }
@@ -44,7 +55,8 @@ impl Editor {
             kind: self.paragraph_kind(Selection::caret(at)),
             align: self.align_at(Selection::caret(at)),
         };
-        let lists = paragraphs.iter().any(|paragraph| paragraph.list.is_some());
+        let lists =
+            how == PasteAs::Restored || paragraphs.iter().any(|paragraph| paragraph.list.is_some());
         for (index, paragraph) in paragraphs.iter().enumerate() {
             if index > 0 {
                 at = self.split(Selection::caret(at));
@@ -55,14 +67,18 @@ impl Editor {
                 let copied = (index > 1 || (index == 1 && first_was_empty))
                     .then(|| paragraphs[index - 1].align)
                     .flatten();
-                self.shape_pasted(at, paragraph, lists, copied, destination);
+                self.shape_pasted(at, paragraph, lists, copied, destination, how);
             }
             // Each run is formatted over what the paragraph has where the
             // paste goes, not over the run pasted before it.
-            let base = self
-                .paragraph(at.paragraph)
-                .map(|here| inherited_wrappers(here.runs(), at.offset))
-                .unwrap_or_default();
+            let base = match how {
+                PasteAs::Pasted => self
+                    .paragraph(at.paragraph)
+                    .map(|here| inherited_wrappers(here.runs(), at.offset))
+                    .unwrap_or_default(),
+                // Its runs hold all their formatting.
+                PasteAs::Restored => Vec::new(),
+            };
             for run in &paragraph.runs {
                 if run.text.is_empty() {
                     continue;
@@ -88,8 +104,9 @@ impl Editor {
     /// Gives the paragraph at `at` the kind, alignment and list of
     /// `pasted`. Without an alignment of its own, one `copied` from the
     /// pasted paragraph before it goes back to the destination's (or, for
-    /// another kind, its style's). With `lists` false (nothing pasted is
-    /// in a list), its list is left as it is.
+    /// another kind, its style's); one put back is aligned to the start.
+    /// With `lists` false (nothing pasted is in a list), its list is left
+    /// as it is.
     fn shape_pasted(
         &mut self,
         at: Position,
@@ -97,6 +114,7 @@ impl Editor {
         lists: bool,
         copied: Option<Align>,
         destination: Destination,
+        how: PasteAs,
     ) {
         let here = Selection::caret(at);
         if self.paragraph_kind(here) != Some(pasted.kind) {
@@ -105,6 +123,8 @@ impl Editor {
         let current = self.align_at(here);
         let wanted = match pasted.align {
             Some(align) => Some(align),
+            // Put back, no alignment is the default one.
+            None if how == PasteAs::Restored => Some(Align::Start),
             None if copied.is_some() && current == copied => Some(
                 if destination.kind == Some(pasted.kind) {
                     destination.align
@@ -170,7 +190,7 @@ impl Editor {
     }
 
     /// How deep in lists paragraph `index` is: 0 outside any.
-    fn list_level(&self, index: usize) -> usize {
+    pub(super) fn list_level(&self, index: usize) -> usize {
         self.paths
             .get(index)
             .and_then(|path| list_style_of(&self.blocks, path))
@@ -189,6 +209,17 @@ impl Editor {
             }
         }
     }
+}
+
+/// How paragraphs to paste were taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PasteAs {
+    /// From elsewhere: their formatting goes over that where they go,
+    /// and their lists only if some are in one.
+    Pasted,
+    /// From this document, to put back ([`Editor::copy_out`]): their
+    /// formatting is all they have, and each is in the lists it says.
+    Restored,
 }
 
 /// The kind and alignment of the paragraph a paste goes into.

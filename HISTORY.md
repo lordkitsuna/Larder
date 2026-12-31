@@ -1148,3 +1148,11 @@ now. Spreadsheet changes become operations with formats by value, their
 undo, and their places moved through others'. The server's copy is the
 authority and browsers run their own changes again on top; a randomised
 test ends with every copy identical to the server's (D-108).
+
+## 17.1b Text document operations for editing together (2027-01-01)
+Text document edits become operations, with the same server-authoritative
+scheme as spreadsheets. Places move by comparing the text before and
+after each change, and undo puts back what a change covered, by value.
+A randomised test ends with every copy identical to the server's. On the
+way, a place past the last paragraph could panic the editor; it no
+longer does (D-109).

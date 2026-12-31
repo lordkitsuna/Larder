@@ -3,6 +3,9 @@
 
 use std::sync::Arc;
 
+use serde::Deserialize;
+use serde::Serialize;
+
 use crate::Align;
 use crate::Attribute;
 use crate::Borders;
@@ -25,7 +28,7 @@ const BULLETS: [&str; 3] = ["\u{2022}", "\u{25E6}", "\u{25AA}"];
 const NUMBER_FORMATS: [&str; 3] = ["1", "a", "i"];
 
 /// The kind of marker a list style gives its items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListKind {
     /// Bullets.
     Bulleted,

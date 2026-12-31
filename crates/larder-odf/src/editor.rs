@@ -12,6 +12,7 @@
 
 mod docx;
 mod export;
+mod live;
 mod paste;
 mod pictures;
 mod tables;
@@ -28,6 +29,9 @@ pub use tables::TableChange;
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+
+use serde::Deserialize;
+use serde::Serialize;
 
 use crate::Align;
 use crate::Attribute;
@@ -70,7 +74,7 @@ pub struct History {
 
 /// A place in the text: before the unit at `offset` of paragraph
 /// `paragraph`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub struct Position {
     /// The paragraph, in reading order.
     pub paragraph: usize,
@@ -86,7 +90,7 @@ impl Position {
 }
 
 /// The text between two positions, in either order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Selection {
     /// Where the selection started.
     pub anchor: Position,
@@ -120,7 +124,7 @@ impl Selection {
 
 /// What a paragraph is, as its style says: the choices of the toolbar's
 /// paragraph style menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParagraphKind {
     /// Body text.
     Normal,
@@ -182,10 +186,21 @@ pub struct Editor {
     /// Set while one operation is made of several: only its first step is
     /// recorded for undo.
     paused: bool,
+    /// Whether changes are recorded for undo.
+    recording: Recording,
     /// Where the page loads pictures from (D-081).
     pictures: crate::PictureLinks,
     /// The parts of the pictures added here (D-082).
     added_pictures: Vec<String>,
+}
+
+/// Whether an [`Editor`] records changes for undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recording {
+    /// Each change keeps the document as it was, for undo.
+    On,
+    /// Nothing is kept: edited together, undo is by operation (D-109).
+    Off,
 }
 
 /// What leaves a list when a paragraph moves out of the outermost one.
@@ -238,6 +253,7 @@ impl Editor {
         Self {
             limits,
             paused: false,
+            recording: Recording::On,
             pictures: crate::PictureLinks::default(),
             added_pictures: Vec::new(),
             paths: paragraph_paths(&blocks),
@@ -361,15 +377,23 @@ impl Editor {
     }
 
     /// `position` moved into the document: an existing paragraph, an
-    /// offset within it and not inside a surrogate pair.
+    /// offset within it and not inside a surrogate pair. A place after
+    /// another stays after it, or at it.
     #[must_use]
     pub fn clamp(&self, position: Position) -> Position {
-        let paragraph = position.paragraph.min(self.paths.len().saturating_sub(1));
+        let last = self.paths.len().saturating_sub(1);
+        // Past the last paragraph is its end, so that clamped places keep
+        // their order.
+        let (paragraph, offset) = if position.paragraph > last {
+            (last, usize::MAX)
+        } else {
+            (position.paragraph, position.offset)
+        };
         let runs = self
             .paragraph(paragraph)
             .map(Paragraph::runs)
             .unwrap_or_default();
-        Position::new(paragraph, boundary(runs, position.offset))
+        Position::new(paragraph, boundary(runs, offset))
     }
 
     /// Records the document before a change of `kind`, for undo, with
@@ -378,7 +402,10 @@ impl Editor {
     fn record(&mut self, kind: ChangeKind, selection: Selection) {
         self.changed = true;
         self.redo.clear();
-        if self.paused || (kind != ChangeKind::Other && self.last == Some(kind)) {
+        if self.paused
+            || self.recording == Recording::Off
+            || (kind != ChangeKind::Other && self.last == Some(kind))
+        {
             return;
         }
         self.last = Some(kind);

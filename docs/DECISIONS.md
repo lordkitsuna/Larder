@@ -4042,3 +4042,106 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   - a randomised run, 12 seeds of three browsers and 300 steps, with
     changes, undo, redo and messages crossing in any order. At the end
     every copy's file is byte-for-byte the server's.
+
+## D-109 Editing together: text document operations (2027-01-01)
+- Context: Phase 17, step 17.1b. Text documents need what spreadsheets
+  got in D-108: edits as operations, a merge every copy agrees on, and
+  undo of one's own changes only. The editor's places are paragraphs in
+  reading order (table cells included) and UTF-16 offsets. Its undo
+  keeps the whole document before each change, which is no use once
+  others change it too.
+- Decision: **the same server-authoritative scheme as D-108**, in
+  `larder-odf`'s `text_ops.rs`:
+  - `TextOp` is one editor call with its selection: typing, deleting,
+    Enter, plain and formatted pastes, formats, links, paragraph kinds,
+    alignment, lists and indents, tables. Formats and pasted paragraphs
+    travel by value (`TextProperties`, `PastedParagraph`), never as
+    automatic style names.
+  - `Editor::apply` makes a change all or nothing.
+  - **Places move by what changed in the text.** After each operation
+    the paragraphs' texts are compared before and after (same
+    paragraphs at each end, then same units), giving one `Region`:
+    what lay from `start` to `removed` now lies from `start` to `made`.
+    The region always takes in the operation's own selection, because
+    the same letter can lie on both sides of a deletion and only the
+    operation knows where it was. Places before a region stay, places
+    after it shift, and places in what was removed go to its start.
+    A selection's ends stay inside what others typed at them, and a
+    caret stays before it. This works for every operation, tables and
+    lists included, without a mapping rule for each. Formatting
+    changes give no region.
+  - **Operations of one change move one after another.** Each is made
+    on the text the ones before it left, so a browser sends each
+    operation with its own region (`PlacedOp`). Moving a change through
+    another's regions moves each operation through them, and then
+    moves those regions past the operation's own (`Region::after`). At
+    the same place, the change being moved goes first. Without this,
+    three keys typed in one change while someone typed between them
+    landed apart. The regions a browser sends move only its own
+    operations, so a false one harms no one else.
+  - `TextAuthority` (the server) keeps the last 1024 changes, holding at
+    most 64 MiB, with their regions, and moves a late change through
+    them. It works out no undo (`Undo::Skip`). `TextReplica` (a browser)
+    works as `SheetReplica` does, keeping 100 undo steps; an undo step's
+    regions are its change's, reversed. Edits made after the change it
+    sent move through another person's change as that change is after
+    the sent one, with the same moving of regions.
+  - **Undo puts back by value.** Before an operation runs, what its
+    selection covers is copied out (`Editor::copy_out`): paragraphs
+    with their kind, alignment and list, and runs with all their
+    formatting and links. For paragraph operations (kind, alignment,
+    lists) it is the whole paragraphs. The undo is a `Restore` of that
+    over the place the operation's text now takes, which puts it back
+    with no inherited formatting. Others' edits outside that place are
+    kept.
+  - Every operation is checked first: text and pastes up to 1 MiB,
+    10,000 paragraphs a paste, format values up to 256 bytes, links up
+    to 8 KiB and safe (`javascript:` refused, and not put back by undo),
+    headings 1 to 6, tables up to 50 × 50. A whole change makes at most
+    10,000 paragraphs and holds at most 4 MiB, and puts at most 2,000
+    paragraphs in or out of lists, because the editor rebuilds its
+    paragraph paths for each. After a change the document must stay
+    within the editor's text limit. Regions never end inside a
+    surrogate pair. The live editors
+    keep no snapshot history (`Editor::forget_history`).
+- Fixed on the way: `Editor::clamp` put a place past the last paragraph
+  at that paragraph's offset, so two such places could swap order, and
+  formatting them panicked on a subtraction. Any writer could have
+  stopped the server that way. Such a place now clamps to the end of
+  the document. All callers go through `clamp`.
+- Gaps:
+  - A table inserted or changed can't be undone; it clears the undo
+    steps before it.
+  - A change over pictures or other objects that show, or across table
+    cells, can't be undone either. Bookmarks and other marks in an
+    undone range don't come back.
+  - Undone paragraphs without an alignment of their own are aligned to
+    the start, the same as before. A paragraph's named style comes back
+    as its kind.
+  - Each operation compares every paragraph's text, so one keystroke
+    costs time linear in the document's size. That is fine for the
+    sizes the editor opens; a long document may want something
+    cheaper.
+  - Two people editing one place see the server's order, not a merge
+    of their intents. Undo steps move through others' changes but not
+    through this copy's own changes waiting.
+  - Automatic styles made by distinct formats (a font name each) are
+    not limited by count, only by the document's size when saved. Rate
+    limits come with the live sessions (17.1c, 17.3).
+- Tests (`tests/text_ops.rs`):
+  - regions found and followed: typing, Enter, joins, wide characters;
+  - each operation undone by what it gives back, pastes included;
+  - all or nothing;
+  - a CBOR round trip;
+  - the server moving and refusing changes;
+  - a browser's later edits;
+  - one's own undo leaving others' edits;
+  - places through several regions;
+  - places past the end;
+  - keys typed in one change staying together;
+  - unsafe links, endless lines and long list changes refused;
+  - a bounded server log;
+  - regions between characters;
+  - 100 undo steps;
+  - 12 seeds × 3 browsers × 300 steps, every copy ending byte for byte
+    the server's.
