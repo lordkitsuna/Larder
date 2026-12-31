@@ -41,6 +41,7 @@ use crate::recalc;
 use crate::settings;
 use crate::sheet::Bands;
 use crate::sheet::CellWrite;
+use crate::sheet::Grow;
 use crate::sheet::Sheet;
 use crate::sheet::SheetPrefixes;
 use crate::style_writer;
@@ -461,8 +462,9 @@ impl Spreadsheet {
                     row: outcome.row,
                     column: outcome.column,
                     value,
-                    formula: outcome.formula,
+                    formula: Some(outcome.formula),
                     shown,
+                    style: None,
                 });
             }
         }
@@ -529,34 +531,98 @@ impl Spreadsheet {
         format: Option<&str>,
         saved: &CellValue,
     ) -> CellValue {
-        let kind = format
-            .and_then(|name| self.data_styles.get(name))
-            .map(|format| format.kind);
-        let null_date = self.data_styles.null_date();
-        match value {
-            Value::Empty => CellValue::Number(0.0),
-            Value::Number(n) => match kind {
-                Some(FormatKind::Date) => data_style::serial_text(*n, null_date)
-                    .map_or(CellValue::Number(*n), CellValue::Date),
-                Some(FormatKind::Time) => {
-                    data_style::duration_text(*n).map_or(CellValue::Number(*n), CellValue::Time)
-                }
-                Some(FormatKind::Percentage) => CellValue::Percentage(*n),
-                Some(FormatKind::Currency) => CellValue::Currency {
-                    amount: *n,
-                    currency: match saved {
-                        CellValue::Currency { currency, .. } => currency.clone(),
-                        _ => String::new(),
-                    },
-                },
-                _ => CellValue::Number(*n),
-            },
-            Value::Text(text) => CellValue::Text(text.clone()),
-            Value::Boolean(yes) => CellValue::Boolean(*yes),
-            Value::Error(error) => CellValue::Error(error.text().to_owned()),
-        }
+        typed_in(&self.data_styles, value, format, saved)
     }
 
+    /// Writes `writes` into the sheet `sheet` in one pass, each value
+    /// shown in its cell's format; with [`Retype::Numbers`], a number
+    /// becomes a date, time, percentage or currency if its cell's
+    /// format is one.
+    ///
+    /// # Errors
+    /// No such sheet; a value, formula or style a file can't hold
+    /// (nothing is written).
+    pub(crate) fn write_typed(
+        &mut self,
+        sheet: usize,
+        writes: &mut [CellWrite],
+        retype: Retype,
+    ) -> Result<(), SheetError> {
+        if !writes.iter().all(CellWrite::allowed) {
+            return Err(SheetError::BadText);
+        }
+        let styles = &self.style_sheet;
+        let data_styles = &self.data_styles;
+        let typed = |style: Option<&str>, write: &CellWrite| {
+            let format = styles.cell_format(style).cell.data_style;
+            let value = match (&write.value, retype) {
+                (CellValue::Number(n), Retype::Numbers) => typed_in(
+                    data_styles,
+                    &Value::Number(*n),
+                    format.as_deref(),
+                    &CellValue::Empty,
+                ),
+                (value, _) => value.clone(),
+            };
+            // Text is the cell's value as well as what it shows.
+            let shown = match value {
+                CellValue::Text(_) | CellValue::Error(_) => None,
+                _ => format.and_then(|name| data_styles.show(&name, &value)),
+            };
+            (value, shown)
+        };
+        sheet_in(&mut self.body, sheet)?.write_cells_typed(writes, &typed, Grow::ToLast);
+        Ok(())
+    }
+}
+
+/// Whether [`Spreadsheet::write_typed`] makes numbers what their cells'
+/// formats say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Retype {
+    /// As typed: a number in a date cell is a date.
+    Numbers,
+    /// Values as given.
+    Kept,
+}
+
+/// `value` as a cell whose data style is `format` holds it (of
+/// `data_styles`), `saved` the value it had (for its currency).
+fn typed_in(
+    data_styles: &DataStyles,
+    value: &Value,
+    format: Option<&str>,
+    saved: &CellValue,
+) -> CellValue {
+    let kind = format
+        .and_then(|name| data_styles.get(name))
+        .map(|format| format.kind);
+    let null_date = data_styles.null_date();
+    match value {
+        Value::Empty => CellValue::Number(0.0),
+        Value::Number(n) => match kind {
+            Some(FormatKind::Date) => data_style::serial_text(*n, null_date)
+                .map_or(CellValue::Number(*n), CellValue::Date),
+            Some(FormatKind::Time) => {
+                data_style::duration_text(*n).map_or(CellValue::Number(*n), CellValue::Time)
+            }
+            Some(FormatKind::Percentage) => CellValue::Percentage(*n),
+            Some(FormatKind::Currency) => CellValue::Currency {
+                amount: *n,
+                currency: match saved {
+                    CellValue::Currency { currency, .. } => currency.clone(),
+                    _ => String::new(),
+                },
+            },
+            _ => CellValue::Number(*n),
+        },
+        Value::Text(text) => CellValue::Text(text.clone()),
+        Value::Boolean(yes) => CellValue::Boolean(*yes),
+        Value::Error(error) => CellValue::Error(error.text().to_owned()),
+    }
+}
+
+impl Spreadsheet {
     /// The style sheet the cells' formats are read from.
     pub(crate) fn style_sheet(&self) -> &StyleSheet {
         &self.style_sheet

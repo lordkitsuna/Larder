@@ -361,3 +361,107 @@ fn split_outside_quotes(text: &str, separator: char) -> Vec<&str> {
     parts.push(&text[start..]);
     parts
 }
+
+/// `stored` (`of:=[.A1]+[$Sheet2.B$2]`) as copied `rows` down and
+/// `columns` right: references not anchored by `$` move with it, as in
+/// LibreOffice; one moved off the sheet becomes `#REF!`. A formula of
+/// another namespace is kept as it is.
+pub fn moved_formula(stored: &str, rows: i64, columns: i64) -> String {
+    if !stored.starts_with("of:") || (rows, columns) == (0, 0) {
+        return stored.to_owned();
+    }
+    let mut out = String::with_capacity(stored.len());
+    let mut rest = stored;
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '"' => {
+                let end = quoted_end(rest, '"').unwrap_or(rest.len());
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+            '[' => match closing_bracket(rest) {
+                Some(end) => {
+                    let inside = &rest[1..end];
+                    let moved: Option<Vec<String>> = split_outside_quotes(inside, ':')
+                        .into_iter()
+                        .map(|part| moved_place(part, rows, columns))
+                        .collect();
+                    match moved {
+                        Some(parts) => {
+                            out.push('[');
+                            out.push_str(&parts.join(":"));
+                            out.push(']');
+                        }
+                        None => out.push_str("#REF!"),
+                    }
+                    rest = &rest[end + 1..];
+                }
+                None => {
+                    out.push_str(rest);
+                    rest = "";
+                }
+            },
+            _ => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// One place of a stored reference (`.A1`, `$Sheet2.$B2`, `.A`, `.3`)
+/// moved by `rows` and `columns`; `None` if it leaves the sheet. A
+/// place Larder doesn't read is kept.
+fn moved_place(part: &str, rows: i64, columns: i64) -> Option<String> {
+    let (sheet, cell) = match last_separator(part) {
+        Some(at) => (&part[..=at], &part[at + 1..]),
+        None => ("", part),
+    };
+    let column_anchored = cell.starts_with('$');
+    let unanchored = cell.strip_prefix('$').unwrap_or(cell);
+    let letters_end = unanchored
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(unanchored.len());
+    let (letters, row_part) = unanchored.split_at(letters_end);
+    // A row alone (`$3`): its `$` anchors the row.
+    let (column_anchored, row_part, row_anchored) = if letters.is_empty() {
+        (false, unanchored, column_anchored)
+    } else {
+        (column_anchored, row_part, row_part.starts_with('$'))
+    };
+    let digits = row_part.strip_prefix('$').unwrap_or(row_part);
+    if !digits.bytes().all(|b| b.is_ascii_digit()) || (letters.is_empty() && digits.is_empty()) {
+        return Some(part.to_owned());
+    }
+    let mut out = String::from(sheet);
+    if !letters.is_empty() {
+        let Some(column) = formula::column_number(letters) else {
+            return Some(part.to_owned());
+        };
+        let column = if column_anchored {
+            i64::from(column)
+        } else {
+            i64::from(column) + columns
+        };
+        let column = u32::try_from(column).ok().filter(|c| *c < MAX_COLUMNS)?;
+        if column_anchored {
+            out.push('$');
+        }
+        out.push_str(&formula::column_letters(column));
+    }
+    if !digits.is_empty() {
+        let Ok(row) = digits.parse::<i64>() else {
+            return Some(part.to_owned());
+        };
+        let row = if row_anchored { row } else { row + rows };
+        let row = u32::try_from(row)
+            .ok()
+            .filter(|r| (1..=MAX_ROWS).contains(r))?;
+        if row_anchored {
+            out.push('$');
+        }
+        out.push_str(&row.to_string());
+    }
+    Some(out)
+}

@@ -3540,3 +3540,71 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   of the text editor's, to be shared in its own change. Not done yet: ranges, fill, copy and
   paste, undo, inserting rows and columns, sheet operations, sorting,
   the formatting toolbar.
+
+## D-100 Spreadsheets: ranges, copy and paste, fill, undo (2026-12-30)
+- Context: 16.3b, on the editor of D-099.
+- Decision:
+  - **Moving references** (`moved_formula`), as LibreOffice does when a
+    formula is copied: references without `$` move by the rows and
+    columns the formula moved, anchored parts stay, sheet names and
+    text in quotes are kept, and a reference moved off the sheet
+    becomes `#REF!` (the formula then shows `#REF!`).
+  - **Range changes** (`copy_range`, `paste`, `paste_text`, `fill`,
+    `clear_range`): at most 20,000 cells each (`MAX_RANGE_EDIT_CELLS`),
+    each one change that recalculates once and, on any error, leaves
+    the spreadsheet as it was. A copy holds whole cells, each with its
+    style (its own, else its row's or column's), at most 32 MiB of text
+    (`MAX_CLIP_TEXT`, `SheetError::TooMuchText`), each cell counted with
+    every place it is repeated into before it is copied. Pasting a copy writes values, moved formulas and
+    styles; pasting text from another program reads each cell as typed
+    (D-099), keeps the cells' styles, and keeps a formula Larder can't
+    read as text. Fill copies the first row (or column) on, as
+    LibreOffice's Fill Down does (no series). Clearing keeps styles.
+    Cells past the sheet's edge are left out. Merges aren't copied. A
+    change reports how many cells it wrote; one writing none (an empty
+    paste, a fill of one cell) is no change, and the editor neither
+    keeps it for undo nor saves. Tab-separated text and pasted HTML are
+    read only one cell past the limit, and HTML over 16 MiB isn't read
+    as a table.
+  - **One pass.** Range changes and the recalculation write through the
+    same batched writer: it first makes the sheet reach the last row
+    and column written, pads a row once, and types each value in its
+    cell's style as it gets there (a number pasted into a date cell is a
+    date), so 20,000 cells in a new sheet take a fraction of a second
+    (they took over a minute cell by cell). The recalculation doesn't
+    make the sheet reach further: it writes only cells that are there,
+    and the file's layout is kept.
+  - **Clipboard.** Copy writes tab-separated text (fields with tabs,
+    line breaks or quotes quoted, as LibreOffice writes them) and an
+    HTML table; Larder keeps the copy, and a paste whose text is the
+    same pastes it whole. Otherwise an HTML table on the clipboard is
+    read by the browser's DOMParser (an inert document: nothing in it
+    runs or loads): the first table's own rows and cells, `<br>` and
+    paragraphs as line breaks, the HTML's spacing as one space, scripts
+    and styles left out. Else the text is read as tab-separated; an
+    empty clipboard pastes nothing. Cut copies,
+    then empties.
+  - **Undo** keeps the spreadsheet before each change, the last 50, or
+    fewer for a large file: 384 MiB of copies, each guessed at 20 times
+    the file's zipped size (at least one step); a
+    change in the formula bar not yet written is dropped by undo.
+    Undoing is a change like any other, and is saved.
+  - **Keys and mouse**: Shift with arrows or a click extends the range,
+    dragging selects; Ctrl+C, Ctrl+X, Ctrl+V; Ctrl+D and Ctrl+R fill (a
+    one-row range fills from the cell above); Delete empties the range;
+    Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. A toolbar has Undo, Redo, Fill
+    down and Fill right.
+- Consequences: unit tests cover moved references (10 cases), tab-
+  separated text, copies as text and HTML, pasting with moved formulas
+  and `#REF!` (and quoted sheet names holding `.`, `!`, `]` and `''`,
+  ranges across sheets, rows alone, `#REF!` kept), text pasted as typed and cut at the sheet's edge, fills
+  both ways, clearing, the limits leaving the spreadsheet unchanged,
+  long text over rows and across 16,384 columns refused by the clip
+  budget before it is copied, changes writing nothing, tab-separated
+  text stopped past the limit, a recalculation keeping the sheet's
+  layout, and a 20,000-cell paste. A file pasted and filled by Larder reads the same in
+  LibreOffice 26.8. An e2e test selects, copies, pastes within Larder
+  and from HTML (with a script-bearing image in it, and a line break),
+  pastes an empty clipboard, fills with Ctrl+D,
+  undoes and redoes, deletes and cuts a range, and reloads. Not done
+  yet: series fills, pasting merges, paste special.

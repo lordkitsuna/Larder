@@ -26,6 +26,8 @@ pub fn SpreadsheetEditor(
     let cell_name = RwSignal::new("A1".to_owned());
     let sheets = RwSignal::new(Vec::<String>::new());
     let shown_sheet = RwSignal::new(0_usize);
+    let can_undo = RwSignal::new(false);
+    let can_redo = RwSignal::new(false);
     let grid = NodeRef::<leptos::html::Div>::new();
     let input = NodeRef::<leptos::html::Textarea>::new();
     let place = StoredValue::new((library_id, path));
@@ -45,6 +47,8 @@ pub fn SpreadsheetEditor(
                     cell_name,
                     sheets,
                     shown_sheet,
+                    can_undo,
+                    can_redo,
                 },
             });
         }
@@ -57,6 +61,19 @@ pub fn SpreadsheetEditor(
         }
     });
     on_cleanup(move || leave.remove());
+    // Copying, cutting and pasting while the grid has the keys.
+    let copy = window_event_listener(leptos::ev::copy, client::copy);
+    let cut = window_event_listener(leptos::ev::cut, client::cut);
+    let paste = window_event_listener(leptos::ev::paste, client::paste);
+    let dropped = window_event_listener(leptos::ev::mouseup, move |_| client::mouse_up());
+    on_cleanup(move || {
+        copy.remove();
+        cut.remove();
+        paste.remove();
+        dropped.remove();
+    });
+    // Toolbar buttons leave the keys with the grid.
+    let keep_focus = |event: web_sys::MouseEvent| event.prevent_default();
     let locked = move || {
         matches!(
             state.get(),
@@ -82,6 +99,20 @@ pub fn SpreadsheetEditor(
             </div>
         })}
         <div class="sheet-editor">
+            <div class="sheet-tools" role="toolbar" aria-label="Spreadsheet">
+                <button type="button" class="button subtle" title="Undo (Ctrl+Z)" aria-label="Undo"
+                    disabled=move || !can_undo.get() on:mousedown=keep_focus
+                    on:click=move |_| client::undo()>"Undo"</button>
+                <button type="button" class="button subtle" title="Redo (Ctrl+Y)" aria-label="Redo"
+                    disabled=move || !can_redo.get() on:mousedown=keep_focus
+                    on:click=move |_| client::redo()>"Redo"</button>
+                <button type="button" class="button subtle" title="Fill down (Ctrl+D)" aria-label="Fill down"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::fill(larder_odf::Fill::Down)>"Fill down"</button>
+                <button type="button" class="button subtle" title="Fill right (Ctrl+R)" aria-label="Fill right"
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::fill(larder_odf::Fill::Right)>"Fill right"</button>
+            </div>
             <div class="formula-bar">
                 <span class="cell-name" aria-label="Selected cell">{move || cell_name.get()}</span>
                 // A text area, so a cell's line breaks are kept; Alt+Enter
@@ -94,7 +125,8 @@ pub fn SpreadsheetEditor(
                 <p class="form-error cell-problem" role="alert">{message}</p>
             })}
             <div class="sheet-scroll sheet-edit" node_ref=grid tabindex="0" aria-label="Cells"
-                on:mousedown=client::grid_mouse_down on:keydown=client::grid_key
+                on:mousedown=client::grid_mouse_down on:mouseover=client::grid_mouse_over
+                on:keydown=client::grid_key
                 on:dblclick=move |_| client::edit_cell() on:scroll=move |_| client::scrolled()
                 inner_html=html></div>
             <nav class="sheet-tabs" aria-label="Sheets">
@@ -114,11 +146,18 @@ mod client {
     use std::rc::Rc;
     use std::time::Duration;
 
+    use larder_odf::CellRange;
+    use larder_odf::Clip;
+    use larder_odf::Fill;
     use larder_odf::Limits;
     use larder_odf::MAX_COLUMNS;
+    use larder_odf::MAX_RANGE_EDIT_CELLS;
     use larder_odf::MAX_ROWS;
     use larder_odf::MAX_WINDOW_COLUMNS;
     use larder_odf::MAX_WINDOW_ROWS;
+    use larder_odf::RangeChange;
+    use larder_odf::SheetError;
+    use larder_odf::Span;
     use larder_odf::Spreadsheet;
     use leptos::prelude;
     use leptos::prelude::GetUntracked;
@@ -139,6 +178,20 @@ mod client {
 
     /// The columns a window draws.
     const WINDOW_COLUMNS: u32 = 40;
+
+    /// The most changes undo goes back through: each keeps a copy of the
+    /// spreadsheet.
+    const UNDO_STEPS: usize = 50;
+
+    /// The memory undo's copies may take together, guessed from the
+    /// file's size: a file opened is several times its zipped size.
+    const UNDO_BYTES: usize = 384 << 20;
+
+    /// How many times its zipped size an open file is guessed to take.
+    const OPEN_SIZE_FACTOR: usize = 20;
+
+    /// The most HTML a paste reads as a table.
+    const MAX_PASTED_HTML: usize = 16 << 20;
 
     /// How near its end, in pixels, scrolling moves the window on.
     const EDGE: i32 = 60;
@@ -164,6 +217,8 @@ mod client {
         pub(super) cell_name: RwSignal<String>,
         pub(super) sheets: RwSignal<Vec<String>>,
         pub(super) shown_sheet: RwSignal<usize>,
+        pub(super) can_undo: RwSignal<bool>,
+        pub(super) can_redo: RwSignal<bool>,
     }
 
     /// What the page hands over to start editing.
@@ -183,6 +238,15 @@ mod client {
         AsCell,
         /// It was typed in.
         Changed,
+    }
+
+    /// Whether a selection moves, or reaches out from where it started.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Reach {
+        /// One cell, the new one.
+        Move,
+        /// From the cell it started at to the new one.
+        Extend,
     }
 
     /// How a drawn cell is marked.
@@ -207,8 +271,21 @@ mod client {
         input: web_sys::HtmlTextAreaElement,
         library: String,
         path: String,
-        /// The selected cell.
+        /// The selected cell, where typing goes.
         at: Place,
+        /// The selection's other corner: the cell it started from.
+        anchor: Place,
+        /// A press on the grid is held: moving over cells selects them.
+        dragging: bool,
+        /// What was last copied here, and the text it was copied as: a
+        /// paste of that text pastes it, formulas and all.
+        clip: Option<(Clip, String)>,
+        /// The spreadsheet before each change, the last last; and before
+        /// each change undone.
+        undo: Vec<Spreadsheet>,
+        redo: Vec<Spreadsheet>,
+        /// How many changes undo keeps, for the file's size.
+        undo_steps: usize,
         /// What the formula bar holds was changed there: it is written
         /// to the cell on leaving it.
         bar: Bar,
@@ -333,6 +410,16 @@ mod client {
                         row: 0,
                         column: 0,
                     },
+                    anchor: Place {
+                        sheet: 0,
+                        row: 0,
+                        column: 0,
+                    },
+                    dragging: false,
+                    clip: None,
+                    undo: Vec::new(),
+                    redo: Vec::new(),
+                    undo_steps: undo_steps_for(bytes.len()),
                     bar: Bar::AsCell,
                     top: 0,
                     left: 0,
@@ -348,7 +435,7 @@ mod client {
             });
             with_session(|session| {
                 draw(session);
-                select(session, session.at);
+                select(session, session.at, Reach::Move);
                 // Scrolled to the start, whatever the preview was at.
                 session.grid.set_scroll_top(0);
                 session.grid.set_scroll_left(0);
@@ -430,6 +517,59 @@ mod client {
             .unwrap_or_default();
         session.grid.set_inner_html(&html);
         mark(session, session.at, Mark::Selected);
+        mark_range(session);
+    }
+
+    /// The selected range: from the anchor to the selected cell.
+    fn range(session: &Session) -> CellRange {
+        let (at, anchor) = (session.at, session.anchor);
+        let row = at.row.min(anchor.row);
+        let column = at.column.min(anchor.column);
+        CellRange {
+            row,
+            column,
+            span: Span {
+                rows: at.row.max(anchor.row) - row + 1,
+                columns: at.column.max(anchor.column) - column + 1,
+            },
+        }
+    }
+
+    /// Marks the drawn cells of the selected range, if it is more than
+    /// one cell.
+    fn mark_range(session: &Session) {
+        if let Ok(marked) = session.grid.query_selector_all("td.in-range") {
+            for at in 0..marked.length() {
+                if let Some(cell) = marked
+                    .item(at)
+                    .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+                {
+                    // A cell's class list can't refuse a plain name.
+                    let _ = cell.class_list().remove_1("in-range");
+                }
+            }
+        }
+        let range = range(session);
+        if range.span == Span::ONE {
+            return;
+        }
+        let rows = range.row.max(session.top)
+            ..(range.row + range.span.rows).min(session.top.saturating_add(WINDOW_ROWS));
+        let columns = range.column.max(session.left)
+            ..(range.column + range.span.columns).min(session.left.saturating_add(WINDOW_COLUMNS));
+        for row in rows {
+            for column in columns.clone() {
+                let place = Place {
+                    sheet: session.at.sheet,
+                    row,
+                    column,
+                };
+                if let Some(cell) = cell_element(session, place) {
+                    // A cell's class list can't refuse a plain name.
+                    let _ = cell.class_list().add_1("in-range");
+                }
+            }
+        }
     }
 
     /// The drawn cell at `at`, if the window shows it.
@@ -455,11 +595,15 @@ mod client {
         }
     }
 
-    /// Selects the cell at `at`: the window moves to show it, and the
-    /// formula bar shows what it holds.
-    fn select(session: &mut Session, at: Place) {
+    /// Selects the cell at `at`, alone or as the far corner of a range
+    /// (`reach`): the window moves to show it, and the formula bar shows
+    /// what it holds.
+    fn select(session: &mut Session, at: Place, reach: Reach) {
         mark(session, session.at, Mark::Plain);
         session.at = at;
+        if reach == Reach::Move || session.anchor.sheet != at.sheet {
+            session.anchor = at;
+        }
         let rows_end = session.top.saturating_add(WINDOW_ROWS);
         let columns_end = session.left.saturating_add(WINDOW_COLUMNS);
         if at.row < session.top
@@ -472,6 +616,7 @@ mod client {
             draw(session);
         } else {
             mark(session, at, Mark::Selected);
+            mark_range(session);
         }
         if let Some(cell) = cell_element(session, at) {
             let options = web_sys::ScrollIntoViewOptions::new();
@@ -488,11 +633,30 @@ mod client {
         session.input.set_value(&text);
         session.bar = Bar::AsCell;
         session.signals.cell_problem.set(None);
-        session.signals.cell_name.set(format!(
-            "{}{}",
-            larder_odf::column_letters(at.column),
-            u64::from(at.row) + 1
-        ));
+        let name = |place: Place| {
+            format!(
+                "{}{}",
+                larder_odf::column_letters(place.column),
+                u64::from(place.row) + 1
+            )
+        };
+        let range = range(session);
+        let shown = if range.span == Span::ONE {
+            name(at)
+        } else {
+            let first = Place {
+                sheet: at.sheet,
+                row: range.row,
+                column: range.column,
+            };
+            let last = Place {
+                sheet: at.sheet,
+                row: range.row + range.span.rows - 1,
+                column: range.column + range.span.columns - 1,
+            };
+            format!("{}:{}", name(first), name(last))
+        };
+        session.signals.cell_name.set(shown);
     }
 
     /// Whether the cells can be changed now.
@@ -524,12 +688,14 @@ mod client {
             ));
             return false;
         }
+        let before = session.spreadsheet.clone();
         match session
             .spreadsheet
             .enter(at.sheet, at.row, at.column, &text, now())
         {
             Ok(_) => {
                 session.bar = Bar::AsCell;
+                kept_for_undo(session, before);
                 draw(session);
                 changed(session);
                 true
@@ -547,6 +713,379 @@ mod client {
                     .set(Some(format!("The cell can't hold this: {error}.")));
                 false
             }
+        }
+    }
+
+    /// How many changes undo keeps for a file of `bytes` bytes: within
+    /// [`UNDO_BYTES`], at least one, at most [`UNDO_STEPS`].
+    fn undo_steps_for(bytes: usize) -> usize {
+        let each = bytes.saturating_mul(OPEN_SIZE_FACTOR).max(1 << 20);
+        (UNDO_BYTES / each).clamp(1, UNDO_STEPS)
+    }
+
+    /// Keeps `before`, the spreadsheet before a change, to undo it.
+    fn kept_for_undo(session: &mut Session, before: Spreadsheet) {
+        while session.undo.len() >= session.undo_steps {
+            session.undo.remove(0);
+        }
+        session.undo.push(before);
+        session.redo.clear();
+        session.signals.can_undo.set(true);
+        session.signals.can_redo.set(false);
+    }
+
+    /// What the person is told when a change can't be made.
+    fn problem_text(error: &SheetError) -> String {
+        match error {
+            SheetError::TooLarge => format!(
+                "That changes more cells than Larder changes at once ({MAX_RANGE_EDIT_CELLS})."
+            ),
+            SheetError::TooMuchText => {
+                "That is more text than Larder copies at once (32 MiB).".to_owned()
+            }
+            SheetError::BadFormula => {
+                "Larder can't read this formula. Check its brackets and references.".to_owned()
+            }
+            other => format!("The cells can't hold this: {other}."),
+        }
+    }
+
+    /// Whether a change selects the range it covered.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Select {
+        /// The range pasted over.
+        Covered,
+        /// The selection as it was.
+        Kept,
+    }
+
+    /// Makes `change` to the spreadsheet, once the formula bar's change
+    /// is in, as one step to undo; with [`Select::Covered`], the range it
+    /// covered is selected. A change writing no cell is no step. False if
+    /// it can't be made: the formula bar says why.
+    fn apply(
+        session: &mut Session,
+        select_after: Select,
+        change: impl FnOnce(&mut Spreadsheet, f64) -> Result<RangeChange, SheetError>,
+    ) -> bool {
+        if !commit(session) {
+            return false;
+        }
+        if !editable(session) {
+            return false;
+        }
+        let before = session.spreadsheet.clone();
+        match change(&mut session.spreadsheet, now()) {
+            Ok(done) if done.cells == 0 => true,
+            Ok(done) => {
+                kept_for_undo(session, before);
+                let range = done.range;
+                if select_after == Select::Covered && range.span.rows > 0 && range.span.columns > 0
+                {
+                    session.anchor = Place {
+                        sheet: session.at.sheet,
+                        row: range.row,
+                        column: range.column,
+                    };
+                    session.at = Place {
+                        sheet: session.at.sheet,
+                        row: range.row + range.span.rows - 1,
+                        column: range.column + range.span.columns - 1,
+                    };
+                }
+                draw(session);
+                select(session, session.at, Reach::Extend);
+                changed(session);
+                true
+            }
+            Err(error) => {
+                session.signals.cell_problem.set(Some(problem_text(&error)));
+                false
+            }
+        }
+    }
+
+    /// Goes back to the spreadsheet before the last change.
+    pub(super) fn undo() {
+        with_session(|session| step_back(session, Back::Undo));
+    }
+
+    /// Makes the last change undone again.
+    pub(super) fn redo() {
+        with_session(|session| step_back(session, Back::Redo));
+    }
+
+    /// Which way through the changes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Back {
+        Undo,
+        Redo,
+    }
+
+    /// Undoes or redoes a change.
+    fn step_back(session: &mut Session, back: Back) {
+        if !editable(session) {
+            return;
+        }
+        // A change in the formula bar is dropped, as LibreOffice drops it.
+        session.bar = Bar::AsCell;
+        let (from, to) = match back {
+            Back::Undo => (&mut session.undo, &mut session.redo),
+            Back::Redo => (&mut session.redo, &mut session.undo),
+        };
+        let Some(spreadsheet) = from.pop() else {
+            return;
+        };
+        to.push(std::mem::replace(&mut session.spreadsheet, spreadsheet));
+        session.signals.can_undo.set(!session.undo.is_empty());
+        session.signals.can_redo.set(!session.redo.is_empty());
+        let names: Vec<String> = session
+            .spreadsheet
+            .sheets()
+            .map(|sheet| sheet.name().to_owned())
+            .collect();
+        if session.at.sheet >= names.len() {
+            session.at = Place {
+                sheet: 0,
+                row: 0,
+                column: 0,
+            };
+        }
+        session.signals.sheets.set(names);
+        draw(session);
+        select(session, session.at, Reach::Extend);
+        changed(session);
+    }
+
+    /// Fills the selected range down or right from its first row or
+    /// column; a single row (or column) from the cell above (or left).
+    pub(super) fn fill(fill: Fill) {
+        with_session(|session| {
+            let mut range = range(session);
+            match fill {
+                Fill::Down if range.span.rows == 1 && range.row > 0 => {
+                    range.row -= 1;
+                    range.span.rows = 2;
+                }
+                Fill::Right if range.span.columns == 1 && range.column > 0 => {
+                    range.column -= 1;
+                    range.span.columns = 2;
+                }
+                Fill::Down | Fill::Right => {}
+            }
+            let sheet = session.at.sheet;
+            apply(session, Select::Kept, |spreadsheet, now| {
+                spreadsheet.fill(sheet, range, fill, now)
+            });
+        });
+    }
+
+    /// Empties the selected range.
+    fn clear_selected(session: &mut Session) {
+        let range = range(session);
+        let sheet = session.at.sheet;
+        apply(session, Select::Kept, |spreadsheet, now| {
+            spreadsheet.clear_range(sheet, range, now)
+        });
+    }
+
+    /// Whether the grid has the keys, so clipboard events are its.
+    fn grid_has_focus(session: &Session) -> bool {
+        prelude::document()
+            .active_element()
+            .is_some_and(|active| session.grid.contains(Some(&active)))
+    }
+
+    /// Copies the selected range: as text and HTML for other programs,
+    /// and whole for pasting here. False if it is too large.
+    fn copy_selected(session: &mut Session, data: &web_sys::DataTransfer) -> bool {
+        let clip = match session
+            .spreadsheet
+            .copy_range(session.at.sheet, range(session))
+        {
+            Ok(clip) => clip,
+            Err(error) => {
+                session.signals.cell_problem.set(Some(problem_text(&error)));
+                return false;
+            }
+        };
+        let text = clip.text();
+        // A clipboard being written in its own event takes both.
+        let _ = data.set_data("text/plain", &text);
+        let _ = data.set_data("text/html", &clip.html());
+        session.clip = Some((clip, text));
+        true
+    }
+
+    /// Ctrl+C on the grid.
+    pub(super) fn copy(event: web_sys::ClipboardEvent) {
+        with_session(|session| {
+            let Some(data) = event.clipboard_data() else {
+                return;
+            };
+            if grid_has_focus(session) {
+                event.prevent_default();
+                copy_selected(session, &data);
+            }
+        });
+    }
+
+    /// Ctrl+X on the grid: copied, then emptied.
+    pub(super) fn cut(event: web_sys::ClipboardEvent) {
+        with_session(|session| {
+            let Some(data) = event.clipboard_data() else {
+                return;
+            };
+            if grid_has_focus(session) {
+                event.prevent_default();
+                if editable(session) && copy_selected(session, &data) {
+                    clear_selected(session);
+                }
+            }
+        });
+    }
+
+    /// Ctrl+V on the grid, at the selected range's first cell: what was
+    /// copied here, whole; else a table of HTML or tab-separated text
+    /// from another program, each cell read as if typed.
+    pub(super) fn paste(event: web_sys::ClipboardEvent) {
+        with_session(|session| {
+            let Some(data) = event.clipboard_data() else {
+                return;
+            };
+            if !grid_has_focus(session) {
+                return;
+            }
+            event.prevent_default();
+            let text = data.get_data("text/plain").unwrap_or_default();
+            let html = data.get_data("text/html").unwrap_or_default();
+            let start = range(session);
+            let sheet = session.at.sheet;
+            let ours = session
+                .clip
+                .as_ref()
+                .filter(|(_, copied)| same_lines(copied, &text))
+                .map(|(clip, _)| clip.clone());
+            if let Some(clip) = ours {
+                apply(session, Select::Covered, |spreadsheet, now| {
+                    spreadsheet.paste(sheet, start.row, start.column, &clip, now)
+                });
+                return;
+            }
+            let rows = html_table(&html).unwrap_or_else(|| larder_odf::read_tsv(&text));
+            if rows.is_empty() {
+                // Nothing to paste: a picture, files, or nothing at all.
+                return;
+            }
+            apply(session, Select::Covered, |spreadsheet, now| {
+                spreadsheet.paste_text(sheet, start.row, start.column, &rows, now)
+            });
+        });
+    }
+
+    /// Whether `a` and `b` are the same text, whatever their line ends:
+    /// a clipboard may give back "\r\n" for "\n".
+    fn same_lines(a: &str, b: &str) -> bool {
+        a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
+    }
+
+    /// The first table in `html`, as rows of its cells' text (line
+    /// breaks kept, other spacing as a browser shows it); `None` if it
+    /// has none, or is larger than [`MAX_PASTED_HTML`]. Read by the
+    /// browser into a document nothing in runs or loads. Rows and cells
+    /// of tables inside it aren't read twice; it stops one cell past the
+    /// most a paste takes.
+    fn html_table(html: &str) -> Option<Vec<Vec<String>>> {
+        if html.len() > MAX_PASTED_HTML || !html.to_ascii_lowercase().contains("<table") {
+            return None;
+        }
+        let parser = web_sys::DomParser::new().ok()?;
+        let document = parser
+            .parse_from_string(html, web_sys::SupportedType::TextHtml)
+            .ok()?;
+        let table = document.query_selector("table").ok()??;
+        let rows = table
+            .query_selector_all(
+                ":scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr",
+            )
+            .ok()?;
+        let mut out = Vec::new();
+        let mut cells_read: u64 = 0;
+        for at in 0..rows.length() {
+            let Some(row) = rows
+                .item(at)
+                .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+            else {
+                continue;
+            };
+            let cells = row.query_selector_all(":scope > td, :scope > th").ok()?;
+            let mut line = Vec::new();
+            for at in 0..cells.length() {
+                if let Some(cell) = cells.item(at) {
+                    line.push(cell_text(&cell));
+                    cells_read += 1;
+                }
+            }
+            out.push(line);
+            if cells_read > MAX_RANGE_EDIT_CELLS {
+                break;
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// The text of a pasted table's cell: `<br>` and paragraphs as line
+    /// breaks, runs of spaces and line breaks in the HTML as one space,
+    /// each line trimmed.
+    fn cell_text(cell: &web_sys::Node) -> String {
+        let mut text = String::new();
+        push_text(cell, &mut text);
+        let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
+        lines.join("\n").trim_matches('\n').to_owned()
+    }
+
+    /// Adds the text of `node` and what is in it to `out`.
+    fn push_text(node: &web_sys::Node, out: &mut String) {
+        if node.node_type() == web_sys::Node::TEXT_NODE {
+            let content = node.text_content().unwrap_or_default();
+            let mut space = false;
+            for c in content.chars() {
+                if c.is_whitespace() {
+                    space = true;
+                } else {
+                    if space && !out.is_empty() && !out.ends_with(['\n', ' ']) {
+                        out.push(' ');
+                    }
+                    space = false;
+                    out.push(c);
+                }
+            }
+            if space && !out.ends_with(['\n', ' ']) {
+                out.push(' ');
+            }
+            return;
+        }
+        let name = node.node_name().to_ascii_uppercase();
+        match name.as_str() {
+            "BR" => {
+                out.push('\n');
+                return;
+            }
+            "SCRIPT" | "STYLE" | "TEMPLATE" => return,
+            _ => {}
+        }
+        let block = matches!(name.as_str(), "P" | "DIV" | "LI");
+        if block && !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        let children = node.child_nodes();
+        for at in 0..children.length() {
+            if let Some(child) = children.item(at) {
+                push_text(&child, out);
+            }
+        }
+        if block && !out.ends_with('\n') {
+            out.push('\n');
         }
     }
 
@@ -615,7 +1154,13 @@ mod client {
                 return;
             };
             if commit(session) {
-                select(session, at);
+                let reach = if event.shift_key() {
+                    Reach::Extend
+                } else {
+                    Reach::Move
+                };
+                select(session, at, reach);
+                session.dragging = true;
             } else {
                 // The formula bar keeps the change, to be put right.
                 event.prevent_default();
@@ -623,8 +1168,33 @@ mod client {
         });
     }
 
+    /// Moving over a cell with the press held selects up to it.
+    pub(super) fn grid_mouse_over(event: web_sys::MouseEvent) {
+        let Some(target) = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        else {
+            return;
+        };
+        with_session(|session| {
+            if !session.dragging {
+                return;
+            }
+            if let Some(at) = place_of(&target, session.at.sheet)
+                && at != session.at
+            {
+                select(session, at, Reach::Extend);
+            }
+        });
+    }
+
+    /// The press is let go.
+    pub(super) fn mouse_up() {
+        with_session(|session| session.dragging = false);
+    }
+
     /// Moves the selection by `rows` and `columns`, within the sheet.
-    fn step(session: &mut Session, rows: i64, columns: i64) {
+    fn step(session: &mut Session, rows: i64, columns: i64, reach: Reach) {
         let move_by = |at: u32, by: i64, most: u32| {
             let moved = i64::from(at)
                 .saturating_add(by)
@@ -636,7 +1206,7 @@ mod client {
             row: move_by(session.at.row, rows, MAX_ROWS),
             column: move_by(session.at.column, columns, MAX_COLUMNS),
         };
-        select(session, at);
+        select(session, at, reach);
     }
 
     /// Keys on the grid: arrows, Tab and Enter move; Delete empties the
@@ -649,32 +1219,72 @@ mod client {
             save();
             return;
         }
+        if command {
+            let done = match key.to_ascii_lowercase().as_str() {
+                "z" if event.shift_key() => Some(Back::Redo),
+                "z" => Some(Back::Undo),
+                "y" => Some(Back::Redo),
+                _ => None,
+            };
+            if let Some(back) = done {
+                event.prevent_default();
+                with_session(|session| step_back(session, back));
+                return;
+            }
+            let filled = match key.to_ascii_lowercase().as_str() {
+                "d" => Some(Fill::Down),
+                "r" => Some(Fill::Right),
+                _ => None,
+            };
+            if let Some(filled) = filled {
+                event.prevent_default();
+                fill(filled);
+                return;
+            }
+        }
+        let reach = if event.shift_key() {
+            Reach::Extend
+        } else {
+            Reach::Move
+        };
         with_session(|session| {
             let handled = match key.as_str() {
                 "ArrowUp" => {
-                    step(session, -1, 0);
+                    step(session, -1, 0, reach);
                     true
                 }
-                "ArrowDown" | "Enter" => {
-                    step(session, if event.shift_key() { -1 } else { 1 }, 0);
+                "ArrowDown" => {
+                    step(session, 1, 0, reach);
+                    true
+                }
+                "Enter" => {
+                    step(
+                        session,
+                        if event.shift_key() { -1 } else { 1 },
+                        0,
+                        Reach::Move,
+                    );
                     true
                 }
                 "ArrowLeft" => {
-                    step(session, 0, -1);
+                    step(session, 0, -1, reach);
                     true
                 }
                 "ArrowRight" => {
-                    step(session, 0, 1);
+                    step(session, 0, 1, reach);
                     true
                 }
                 "Tab" => {
-                    step(session, 0, if event.shift_key() { -1 } else { 1 });
+                    step(
+                        session,
+                        0,
+                        if event.shift_key() { -1 } else { 1 },
+                        Reach::Move,
+                    );
                     true
                 }
                 "Delete" | "Backspace" if editable(session) => {
-                    session.input.set_value("");
-                    session.bar = Bar::Changed;
-                    commit(session);
+                    clear_selected(session);
                     true
                 }
                 "F2" if editable(session) => {
@@ -738,7 +1348,7 @@ mod client {
                 "Tab" => (0, if event.shift_key() { -1 } else { 1 }),
                 "Escape" => {
                     event.prevent_default();
-                    select(session, session.at);
+                    select(session, session.at, Reach::Move);
                     // The grid takes keys again; focusing it can't fail.
                     let _ = session.grid.focus();
                     return;
@@ -747,7 +1357,7 @@ mod client {
             };
             event.prevent_default();
             if commit(session) {
-                step(session, rows, columns);
+                step(session, rows, columns, Reach::Move);
                 // The grid takes keys again; focusing it can't fail.
                 let _ = session.grid.focus();
             }
@@ -770,7 +1380,7 @@ mod client {
             draw(session);
             session.grid.set_scroll_top(0);
             session.grid.set_scroll_left(0);
-            select(session, session.at);
+            select(session, session.at, Reach::Move);
             session.signals.shown_sheet.set(index);
             // The grid takes keys; focusing it can't fail.
             let _ = session.grid.focus();

@@ -1099,3 +1099,11 @@ values and formulas are typed as LibreOffice takes them (`=SUM(A1:B2)`,
 `12%`, `2024-03-01`). Formulas are worked out again in the browser.
 Changes save a few seconds later, over the version read; if someone
 else saved first, they can go to a copy (D-099).
+
+## 16.3b Ranges, copy and paste, fill, undo (2026-12-30)
+In the spreadsheet editor, ranges are selected with Shift and the arrow
+keys, Shift+click or dragging. Copy and paste keep formulas within
+Larder, moving their references as LibreOffice does; tables from other
+programs paste as tab-separated text or HTML, each cell read as typed.
+Ctrl+D and Ctrl+R fill down and right, Delete empties a range, and the
+last 50 changes can be undone and redone (D-100).

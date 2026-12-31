@@ -2669,6 +2669,12 @@ tr.selected .star,
 
 /* The spreadsheet editor: a formula bar over a window of the sheet,
    its tabs below (D-099). */
+.sheet-tools {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
 .formula-bar {
   display: flex;
   gap: 6px;
@@ -2733,6 +2739,10 @@ tr.selected .star,
   overflow: hidden;
   white-space: nowrap;
   text-overflow: clip;
+}
+
+.sheet-edit .sheet-grid td.in-range {
+  background-image: linear-gradient(rgba(237, 113, 9, 0.14), rgba(237, 113, 9, 0.14));
 }
 
 .sheet-edit .sheet-grid td.selected {

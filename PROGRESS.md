@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-099.
+Decisions: docs/DECISIONS.md D-001 to D-100.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -98,4 +98,6 @@ formats (16.1c, D-097): the sheet model of 16.1 is done. Formulas
 are worked out and recalculated in dependency order (16.2, D-098).
 The spreadsheet editor has begun: `.ods` files open for writers in a
 grid with a formula bar, autosave and the conflict check (16.3a,
-D-099). Next, fill, copy and paste, and undo (16.3b).
+D-099), and ranges are selected, copied and pasted (to and from other
+programs), filled and undone (16.3b, D-100). Next, rows, columns,
+sheets and sorting (16.3c).

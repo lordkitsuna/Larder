@@ -199,6 +199,9 @@ pub enum SheetError {
     /// A change that would make more than [`MAX_RESTYLED_RUNS`] runs.
     #[error("too many differently formatted cells to change at once")]
     TooLarge,
+    /// A copy holding more than [`crate::MAX_CLIP_TEXT`] of text.
+    #[error("too much text to copy at once")]
+    TooMuchText,
     /// No sheet at that place.
     #[error("no such sheet")]
     NoSuchSheet,
@@ -714,16 +717,24 @@ impl Sheet {
     /// its row's or its column's default. One walk down to the window's
     /// last row; rows before it are only counted.
     pub fn window(&self, rows: Range<u32>, columns: Range<u32>) -> Vec<WindowRow> {
+        self.window_cut(rows, columns, Cut::Shown)
+            .unwrap_or_default()
+    }
+
+    /// As [`Sheet::window`], its cells cut as `cut` says; `None` if they
+    /// are whole and hold more text than it allows.
+    pub(crate) fn window_cut(
+        &self,
+        rows: Range<u32>,
+        columns: Range<u32>,
+        cut: Cut,
+    ) -> Option<Vec<WindowRow>> {
+        let mut text_bytes: usize = 0;
+        let mut over = false;
         let rows = rows.start.min(MAX_ROWS)..rows.end.min(MAX_ROWS);
         let columns = columns.start.min(MAX_COLUMNS)..columns.end.min(MAX_COLUMNS);
         let column_styles = self.column_cell_styles();
-        let column_style = |column: u32| {
-            let at = column_styles.partition_point(|(run, _)| run.end <= column);
-            column_styles
-                .get(at)
-                .filter(|(run, _)| run.contains(&column))
-                .and_then(|(_, style)| style.clone())
-        };
+        let column_style = |column: u32| style_at(&column_styles, column);
         let mut window: Vec<WindowRow> = Vec::new();
         let mut start: u64 = 0;
         walk_rows(
@@ -731,6 +742,9 @@ impl Sheet {
             &mut start,
             u64::from(rows.end),
             &mut |row, from, repeat| {
+                if over {
+                    return;
+                }
                 let first = from.max(u64::from(rows.start));
                 let last = from.saturating_add(repeat).min(u64::from(rows.end));
                 if first >= last {
@@ -747,7 +761,26 @@ impl Sheet {
                     let first_column = column.max(u64::from(columns.start));
                     let last_column = cell_end.min(u64::from(columns.end));
                     if first_column < last_column {
-                        let read = window_cell(read_cell(cell));
+                        let read = match cut {
+                            Cut::Shown => window_cell(read_cell(cell)),
+                            Cut::Whole { .. } => read_cell(cell),
+                        };
+                        // Whole cells are counted before they are copied
+                        // into each place of the window they cover.
+                        if let Cut::Whole { most_bytes } = cut {
+                            let bytes = read
+                                .text
+                                .len()
+                                .saturating_add(value_parts(&read.value).1.len())
+                                .saturating_add(read.formula.as_ref().map_or(0, String::len));
+                            let places = (last_column - first_column).saturating_mul(last - first);
+                            let places = usize::try_from(places).unwrap_or(usize::MAX);
+                            text_bytes = text_bytes.saturating_add(bytes.saturating_mul(places));
+                            if text_bytes > most_bytes {
+                                over = true;
+                                return;
+                            }
+                        }
                         for at in first_column..last_column {
                             let at = clamp(at, MAX_COLUMNS);
                             let style = read
@@ -792,7 +825,7 @@ impl Sheet {
                     .collect(),
             });
         }
-        window
+        (!over).then_some(window)
     }
 
     /// The columns' default cell styles, run by run, within
@@ -820,19 +853,53 @@ impl Sheet {
     /// not from the first row. Those it can't write are left as they
     /// were.
     pub(crate) fn write_cells(&mut self, writes: &mut [CellWrite]) {
+        self.write_cells_typed(
+            writes,
+            &|_, write| (write.value.clone(), write.shown.clone()),
+            Grow::AsIs,
+        );
+    }
+
+    /// As [`Sheet::write_cells`], each cell's value and shown text what
+    /// `typed` makes of the write in the cell's style (its own, else its
+    /// row's or column's default).
+    pub(crate) fn write_cells_typed(
+        &mut self,
+        writes: &mut [CellWrite],
+        typed: &Typed,
+        grow: Grow,
+    ) {
         writes.sort_by_key(|write| (write.row, write.column));
+        // The sheet reaches the last row and column written, so each is
+        // found along it rather than added one at a time.
+        let last_row_written = writes.iter().map(|write| write.row).max();
+        let last_column_written = writes.iter().map(|write| write.column).max();
+        if grow == Grow::ToLast
+            && let (Some(row), Some(column)) = (last_row_written, last_column_written)
+        {
+            // Past the sheet, each write fails alone below.
+            let _ = self.cell_mut(row, column);
+        }
         let prefixes = Arc::clone(&self.prefixes);
+        let column_styles = self.column_cell_styles();
         // Where the last row written is, and its last cell written.
         let mut rows: Trail = Vec::new();
         let mut cells_hint: Trail = Vec::new();
         let mut last_row = None;
-        for write in writes.iter() {
-            if !write_allowed(&write.value, Some(&write.formula), write.shown.as_deref()) {
+        // The end of the cells written in the row being written.
+        let mut row_end: u64 = 0;
+        for (at, write) in writes.iter().enumerate() {
+            if !write.allowed() {
                 continue;
             }
             if last_row != Some(write.row) {
                 cells_hint.clear();
                 last_row = Some(write.row);
+                row_end = writes[at..]
+                    .iter()
+                    .take_while(|next| next.row == write.row)
+                    .last()
+                    .map_or(0, |last| u64::from(last.column) + 1);
             }
             let children = &mut self.element.children;
             let target = u64::from(write.row);
@@ -840,20 +907,44 @@ impl Sheet {
                 Ok((found, trail)) => {
                     rows = split_trail(trail, &found);
                     split(children, &ROWS, &found, &prefixes).is_some_and(|row| {
-                        let cells = &mut row.children;
+                        let row_style = row
+                            .attribute(namespace::TABLE, "default-cell-style-name")
+                            .map(str::to_owned);
                         let column = u64::from(write.column);
-                        match locate_hinted(cells, &CELLS, column, &cells_hint) {
+                        let mut located = locate_hinted(&row.children, &CELLS, column, &cells_hint);
+                        if located.is_err() {
+                            // The row ends before this cell: it is
+                            // padded once, to the last cell written.
+                            pad(row, row_end, &prefixes);
+                            cells_hint.clear();
+                            located = locate_hinted(&row.children, &CELLS, column, &cells_hint);
+                        }
+                        let cells = &mut row.children;
+                        match located {
                             Ok((found, trail)) => {
                                 cells_hint = split_trail(trail, &found);
                                 match split(cells, &CELLS, &found, &prefixes) {
                                     Some(cell) => {
+                                        let style = match &write.style {
+                                            Some(style) => style.clone(),
+                                            None => cell
+                                                .attribute(namespace::TABLE, "style-name")
+                                                .map(str::to_owned),
+                                        }
+                                        .or(row_style)
+                                        .or_else(|| style_at(&column_styles, write.column));
+                                        let (value, shown) = typed(style.as_deref(), write);
+                                        let shown = shown.filter(|shown| writable(shown));
                                         write_value(
                                             cell,
-                                            &write.value,
-                                            Some(&write.formula),
-                                            write.shown.as_deref(),
+                                            &value,
+                                            write.formula.as_deref(),
+                                            shown.as_deref(),
                                             &prefixes,
                                         );
+                                        if let Some(style) = &write.style {
+                                            set_style_of(cell, style.as_deref(), &prefixes);
+                                        }
                                         true
                                     }
                                     None => false,
@@ -867,14 +958,20 @@ impl Sheet {
             };
             if !written {
                 // Past the rows or cells written so far: the slow way,
-                // which adds them. It can't fail here: the value was
-                // checked.
+                // which adds them. It can't fail here: the value and
+                // style were checked.
+                if let Some(style) = &write.style {
+                    let _ = self.set_style(write.row, write.column, style.as_deref());
+                }
+                let style = self.cell_style(write.row, write.column);
+                let (value, shown) = typed(style.as_deref(), write);
+                let shown = shown.filter(|shown| writable(shown));
                 let _ = self.set_cell_shown(
                     write.row,
                     write.column,
-                    &write.value,
-                    Some(&write.formula),
-                    write.shown.as_deref(),
+                    &value,
+                    write.formula.as_deref(),
+                    shown.as_deref(),
                 );
                 rows.clear();
                 cells_hint.clear();
@@ -990,6 +1087,15 @@ fn window_cell(mut cell: Cell) -> Cell {
     cell
 }
 
+/// How [`Sheet::window_cut`] cuts cells.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Cut {
+    /// As a grid shows them ([`MAX_WINDOW_TEXT`]).
+    Shown,
+    /// Whole, with at most `most_bytes` of text among them.
+    Whole { most_bytes: usize },
+}
+
 /// A row of [`Sheet::window`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowRow {
@@ -1014,9 +1120,54 @@ pub(crate) struct CellWrite {
     /// Its value.
     pub(crate) value: CellValue,
     /// Its formula.
-    pub(crate) formula: String,
+    pub(crate) formula: Option<String>,
     /// The text it shows, if its format shows it.
     pub(crate) shown: Option<String>,
+    /// Its own style: `Some(None)` takes it away; `None` keeps it.
+    pub(crate) style: Option<Option<String>>,
+}
+
+impl CellWrite {
+    /// Whether a file can hold it.
+    pub(crate) fn allowed(&self) -> bool {
+        write_allowed(&self.value, self.formula.as_deref(), self.shown.as_deref())
+            && self
+                .style
+                .as_ref()
+                .is_none_or(|style| style.as_deref().is_none_or(writable))
+    }
+}
+
+/// Whether [`Sheet::write_cells_typed`] first makes the sheet reach the
+/// last row and column written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grow {
+    /// Many new cells: each found along the sheet, not added alone.
+    ToLast,
+    /// Cells that are there already (results of formulas): the sheet's
+    /// layout is kept.
+    AsIs,
+}
+
+/// What [`Sheet::write_cells_typed`] calls for each cell: given its
+/// style, the value it holds and the text it shows.
+pub(crate) type Typed<'t> = dyn Fn(Option<&str>, &CellWrite) -> (CellValue, Option<String>) + 't;
+
+/// The default cell style of `column`, from runs of columns' styles.
+fn style_at(column_styles: &[(Range<u32>, Option<String>)], column: u32) -> Option<String> {
+    let at = column_styles.partition_point(|(run, _)| run.end <= column);
+    column_styles
+        .get(at)
+        .filter(|(run, _)| run.contains(&column))
+        .and_then(|(_, style)| style.clone())
+}
+
+/// Sets `cell`'s own style to `style`, or takes it away.
+fn set_style_of(cell: &mut Element, style: Option<&str>, prefixes: &SheetPrefixes) {
+    match style {
+        Some(style) => set_table_attribute(cell, "style-name", style, prefixes),
+        None => remove_attribute(&mut cell.attributes, namespace::TABLE, "style-name"),
+    }
 }
 
 /// A value's number, if it has one, and its text.
@@ -1059,10 +1210,7 @@ impl Sheet {
         }
         let prefixes = Arc::clone(&self.prefixes);
         let cell = self.cell_mut(row, column)?;
-        match style {
-            Some(style) => set_table_attribute(cell, "style-name", style, &prefixes),
-            None => remove_attribute(&mut cell.attributes, namespace::TABLE, "style-name"),
-        }
+        set_style_of(cell, style, &prefixes);
         Ok(())
     }
 

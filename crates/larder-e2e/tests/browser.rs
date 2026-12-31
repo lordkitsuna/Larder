@@ -2017,6 +2017,215 @@ async fn spreadsheets_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn spreadsheet_ranges_are_copied_filled_and_undone() {
+    let harness = Harness::start("sheetranges").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Sums").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Sums").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'budget.ods')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "budget.ods").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    let cell =
+        |row: u32, column: u32| format!(".sheet-edit tr[data-r=\"{row}\"] td[data-c=\"{column}\"]");
+    let grid = page
+        .find_element(".sheet-edit")
+        .await
+        .expect("the grid is there");
+    // A clipboard event on the grid, its data kept to look at.
+    let clipboard = |kind: &str, setup: &str| {
+        format!(
+            "(() => {{
+                const data = new DataTransfer();
+                {setup}
+                document.querySelector('.sheet-edit').focus();
+                document.querySelector('.sheet-edit').dispatchEvent(
+                    new ClipboardEvent('{kind}', {{ clipboardData: data, bubbles: true, cancelable: true }}));
+                return data.getData('text/plain');
+            }})()"
+        )
+    };
+
+    // A range by Shift+click, copied as text other programs read.
+    click(page, &cell(1, 0)).await;
+    page.evaluate(
+        "(() => {
+            const cell = document.querySelector('.sheet-edit tr[data-r=\"2\"] td[data-c=\"1\"]');
+            const box = cell.getBoundingClientRect();
+            cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true,
+                clientX: box.x + 2, clientY: box.y + 2 }));
+            window.dispatchEvent(new MouseEvent('mouseup'));
+        })()",
+    )
+    .await
+    .expect("shift-clicked");
+    wait_for_text(page, ".cell-name", "A2:B3").await;
+    assert_eq!(
+        page.evaluate("document.querySelectorAll('.sheet-edit td.in-range').length")
+            .await
+            .expect("counted")
+            .into_value::<u32>()
+            .expect("a number"),
+        4
+    );
+    let copied: String = page
+        .evaluate(clipboard("copy", ""))
+        .await
+        .expect("copied")
+        .into_value()
+        .expect("text");
+    assert_eq!(copied, "Paper\t12.50\nInk\t1,234.50\n");
+
+    // Pasted here, whole: at D6.
+    click(page, &cell(5, 3)).await;
+    page.evaluate(clipboard(
+        "paste",
+        &format!("data.setData('text/plain', {copied:?});"),
+    ))
+    .await
+    .expect("pasted");
+    wait_for_text(page, &cell(6, 4), "1,234.50").await;
+    wait_for_text(page, ".cell-name", "D6:E7").await;
+    screenshot(page, "spreadsheet-range").await;
+
+    // A table from another program, each cell read as typed.
+    click(page, &cell(9, 0)).await;
+    page.evaluate(clipboard(
+        "paste",
+        "data.setData('text/html', '<meta charset=\"utf-8\"><table><tr><td>7</td><td>=A10*2</td><td><img src=x onerror=\"alert(1)\">x<br>y\\n  z</td></tr></table>');
+         data.setData('text/plain', '7\\t=A10*2\\tx');",
+    ))
+    .await
+    .expect("pasted");
+    // Column B shows two decimals.
+    wait_for_text(page, &cell(9, 1), "14.00").await;
+    // A line break kept, the HTML's own spacing one space.
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}').innerText === 'x\\ny z'",
+            cell(9, 2).replace('\'', "\\'")
+        ),
+    )
+    .await;
+
+    // Fill down with Ctrl+D over a range chosen by Shift+arrows.
+    click(page, &cell(11, 0)).await;
+    grid.type_str("5").await.expect("typing works");
+    let input = page
+        .find_element(".formula-input")
+        .await
+        .expect("the formula bar is there");
+    input.press_key("Enter").await.expect("Enter works");
+    click(page, &cell(11, 0)).await;
+    let key = |key: &str, extra: &str| {
+        format!(
+            "document.querySelector('.sheet-edit').dispatchEvent(new KeyboardEvent('keydown', \
+             {{ key: '{key}', {extra} bubbles: true, cancelable: true }}))"
+        )
+    };
+    for _ in 0..2 {
+        page.evaluate(key("ArrowDown", "shiftKey: true,"))
+            .await
+            .expect("extended");
+    }
+    wait_for_text(page, ".cell-name", "A12:A14").await;
+    page.evaluate(key("d", "ctrlKey: true,"))
+        .await
+        .expect("filled");
+    wait_for_text(page, &cell(13, 0), "5").await;
+
+    // Undo takes the fill back; redo puts it back; Ctrl+Z again.
+    click(page, ".sheet-tools button[aria-label=\"Undo\"]").await;
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}').textContent === ''",
+            cell(13, 0).replace('\'', "\\'")
+        ),
+    )
+    .await;
+    click(page, ".sheet-tools button[aria-label=\"Redo\"]").await;
+    wait_for_text(page, &cell(13, 0), "5").await;
+    page.evaluate(key("z", "ctrlKey: true,"))
+        .await
+        .expect("undone");
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}').textContent === ''",
+            cell(13, 0).replace('\'', "\\'")
+        ),
+    )
+    .await;
+
+    // Delete empties a range; cut copies and empties.
+    click(page, &cell(5, 3)).await;
+    page.evaluate(key("ArrowRight", "shiftKey: true,"))
+        .await
+        .expect("extended");
+    page.evaluate(key("Delete", "")).await.expect("deleted");
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}').textContent === ''",
+            cell(5, 4).replace('\'', "\\'")
+        ),
+    )
+    .await;
+    click(page, &cell(9, 1)).await;
+    let cut: String = page
+        .evaluate(clipboard("cut", ""))
+        .await
+        .expect("cut")
+        .into_value()
+        .expect("text");
+    assert_eq!(cut, "14.00\n");
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}').textContent === ''",
+            cell(9, 1).replace('\'', "\\'")
+        ),
+    )
+    .await;
+
+    // An empty clipboard (a picture, say) pastes nothing.
+    click(page, &cell(9, 0)).await;
+    page.evaluate(clipboard("paste", "")).await.expect("pasted");
+    // Saved; the reloaded page has it all.
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    wait_for_text(page, &cell(6, 4), "1,234.50").await;
+    wait_for_text(page, &cell(11, 0), "5").await;
+    assert_eq!(texts(page, &cell(12, 0)).await, [""]);
+    assert_eq!(texts(page, &cell(5, 4)).await, [""]);
+    assert_eq!(texts(page, &cell(9, 0)).await, ["7"]);
+    assert_eq!(texts(page, &cell(9, 1)).await, [""]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn presentations_show_their_slides() {
     let harness = Harness::start("slides").await;
     harness.log_in().await;
