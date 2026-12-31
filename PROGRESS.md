@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-102.
+Decisions: docs/DECISIONS.md D-001 to D-103.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -101,5 +101,6 @@ grid with a formula bar, autosave and the conflict check (16.3a,
 D-099), and ranges are selected, copied and pasted (to and from other
 programs), filled and undone (16.3b, D-100); rows and columns are
 inserted and deleted, sheets added, renamed, moved and deleted, and
-ranges sorted, references following (16.3c, D-102). Next, the
-formatting toolbar (16.3d).
+ranges sorted, references following (16.3c, D-102), and cells are
+formatted from a toolbar (16.3d, D-103). Next, New Spreadsheet,
+downloads, `.xlsx` copies and encrypted libraries (16.3e).

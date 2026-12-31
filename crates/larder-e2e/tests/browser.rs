@@ -2035,6 +2035,169 @@ async fn spreadsheets_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn spreadsheet_cells_are_formatted() {
+    let harness = Harness::start("sheetformat").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Looks").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Looks").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'budget.ods')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "budget.ods").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    mark_page(page).await;
+    let cell =
+        |row: u32, column: u32| format!(".sheet-edit tr[data-r=\"{row}\"] td[data-c=\"{column}\"]");
+    let style_has = |row: u32, column: u32, text: &str| {
+        format!(
+            "(document.querySelector('{}')?.getAttribute('style') ?? '').includes('{text}')",
+            cell(row, column).replace('\'', "\\'")
+        )
+    };
+    let choose = |label: &str, value: &str| {
+        format!(
+            "(() => {{
+                const field = document.querySelector('.sheet-format [aria-label=\"{label}\"]');
+                field.value = '{value}';
+                field.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            }})()"
+        )
+    };
+    let shift_click = |row: u32, column: u32| {
+        format!(
+            "(() => {{
+                const cell = document.querySelector('.sheet-edit tr[data-r=\"{row}\"] td[data-c=\"{column}\"]');
+                const box = cell.getBoundingClientRect();
+                cell.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, shiftKey: true,
+                    clientX: box.x + 2, clientY: box.y + 2 }}));
+                window.dispatchEvent(new MouseEvent('mouseup'));
+            }})()"
+        )
+    };
+
+    // Bold from the toolbar, shown pressed; off again with Ctrl+B.
+    click(page, &cell(1, 0)).await;
+    click(page, ".sheet-format button[aria-label=\"Bold\"]").await;
+    wait_until(page, &style_has(1, 0, "font-weight:bold")).await;
+    wait_until(
+        page,
+        "document.querySelector('.sheet-format button[aria-label=\"Bold\"]').getAttribute('aria-pressed') === 'true'",
+    )
+    .await;
+    page.evaluate(
+        "document.querySelector('.sheet-edit').dispatchEvent(new KeyboardEvent('keydown', \
+         { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }))",
+    )
+    .await
+    .expect("pressed");
+    wait_until(
+        page,
+        "document.querySelector('.sheet-format button[aria-label=\"Bold\"]').getAttribute('aria-pressed') === 'false'",
+    )
+    .await;
+    // Italic stays, for the reload.
+    click(page, ".sheet-format button[aria-label=\"Italic\"]").await;
+    wait_until(page, &style_has(1, 0, "font-style:italic")).await;
+
+    // The costs as percentages: shown again at once.
+    click(page, &cell(1, 1)).await;
+    page.evaluate(shift_click(2, 1))
+        .await
+        .expect("shift-clicked");
+    wait_for_text(page, ".cell-name", "B2:B3").await;
+    page.evaluate(choose("Number format", "percent"))
+        .await
+        .expect("chosen");
+    wait_for_text(page, &cell(1, 1), "1250.00%").await;
+    wait_for_text(page, &cell(2, 1), "123450.00%").await;
+
+    // Borders round every cell, and a background.
+    click(page, &cell(0, 0)).await;
+    page.evaluate(choose("Borders", "all"))
+        .await
+        .expect("chosen");
+    wait_until(page, &style_has(0, 0, "border-top:0.75pt solid #000000")).await;
+    page.evaluate(
+        "(() => {
+            const field = document.querySelector('.sheet-format input[aria-label=\"Background colour\"]');
+            field.value = '#ffff00';
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        })()",
+    )
+    .await
+    .expect("chosen");
+    wait_until(page, &style_has(0, 0, "background-color:#ffff00")).await;
+
+    // Four empty cells merged, and split again.
+    click(page, &cell(6, 3)).await;
+    page.evaluate(shift_click(7, 4))
+        .await
+        .expect("shift-clicked");
+    click(page, ".sheet-format button[aria-label=\"Merge cells\"]").await;
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}')?.getAttribute('colspan') === '2'",
+            cell(6, 3).replace('\'', "\\'")
+        ),
+    )
+    .await;
+    // Pressed while a cell it covers is selected; pressing splits it.
+    wait_until(
+        page,
+        "document.querySelector('.sheet-format button[aria-label=\"Merge cells\"]').getAttribute('aria-pressed') === 'true'",
+    )
+    .await;
+    screenshot(page, "spreadsheet-format").await;
+    click(page, ".sheet-format button[aria-label=\"Merge cells\"]").await;
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector('{}')?.getAttribute('colspan') === null",
+            cell(6, 3).replace('\'', "\\'")
+        ),
+    )
+    .await;
+    assert_not_reloaded(page, "Formatting cells").await;
+
+    // Saved; the reloaded page has it.
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    wait_for_text(page, &cell(1, 1), "1250.00%").await;
+    wait_until(page, &style_has(0, 0, "border-top:0.75pt solid #000000")).await;
+    wait_until(page, &style_has(0, 0, "background-color:#ffff00")).await;
+    wait_until(page, &style_has(1, 0, "font-style:italic")).await;
+    assert!(
+        !page
+            .evaluate(style_has(1, 0, "font-weight:bold"))
+            .await
+            .expect("read")
+            .into_value::<bool>()
+            .expect("a bool"),
+        "bold was turned off"
+    );
+}
+
+#[tokio::test]
 async fn spreadsheet_rows_columns_and_sheets_change() {
     let harness = Harness::start("sheetlayout").await;
     harness.log_in().await;

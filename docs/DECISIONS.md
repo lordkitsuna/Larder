@@ -3702,3 +3702,49 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   a row and a column, checks the total's formula, sorts both ways,
   adds, renames, moves, deletes and undoes a sheet, without a page
   load, and reloads to find it saved.
+
+## D-103 The spreadsheet formatting toolbar (2026-12-31)
+- Context: step 16.3d. The sheet model already wrote cell styles
+  (16.1b, D-096) and number formats (16.1c, D-097); the editor needed
+  a way to use them.
+- Decision:
+  - A second toolbar row, acting on the selection: bold, italic,
+    underline and strikethrough (each on or off by the selected cell,
+    shown pressed; Ctrl+B, Ctrl+I, Ctrl+U), font size, text and
+    background colour, left, centre and right alignment, vertical
+    alignment, wrapping, merge (or split the merge the selected cell is
+    in, its first cell or one it covers), borders (all, outline, none:
+    a 0.75pt black line), and number formats (General, 1234.50,
+    1,234.50, percent, scientific, ISO date, time). Each change is one
+    undo step, rolled back whole on error, and changes the page in
+    place (D-101).
+  - `Spreadsheet::format_range` is `format_cells` made whole on error.
+    `number_format_range` sets the format and writes again the text
+    its cells holding values show (text and errors show as they are),
+    at most `MAX_RANGE_EDIT_CELLS` of them (`TooLarge` past that, and
+    nothing changes). A date or time given a number, percentage or
+    currency format becomes the number it stands for, as LibreOffice
+    shows it. `NumberFormat::general()` is General: as many decimals as
+    a number needs.
+  - Merge splits the merge the selection is in when one cell of it, or
+    exactly it, is selected; a larger selection is merged (refused if
+    it overlaps a merge only partly). Toggles such as bold follow the
+    selected cell for the whole range, as in other spreadsheets.
+  - The grid draws borders and vertical alignment. A border goes into
+    CSS only if it is a width, a style and a colour (letters, digits,
+    `.`, `#`, `-` and spaces, at most 64 bytes, its width at most 100):
+    one from a file can't carry other CSS or draw a wall.
+- Gaps: Ctrl+B, Ctrl+I and Ctrl+U work in the grid, not in the formula
+  bar; a font size the list doesn't have shows the list blank; no font
+  family list, no colour palette beyond the browser's
+  picker, no per-side borders other than the outline, no clearing of
+  formats back to the default, no column widths or row heights by
+  dragging; merging keeps the hidden cells' contents, as OpenDocument
+  allows, where LibreOffice offers to move them into the first cell.
+- Consequences: tests cover number formats shown again (formulas
+  kept), the limit, a refused format changing nothing, borders and
+  vertical alignment drawn, a border carrying other CSS or too wide
+  not drawn, and a date given a number format.
+  The e2e test makes a cell bold and not, italic, two cells
+  percentages, borders and a background, merges four cells and splits
+  them, without a page load, and reloads to find it saved.

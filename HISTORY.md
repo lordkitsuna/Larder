@@ -1118,3 +1118,9 @@ In the spreadsheet editor, rows and columns are inserted and deleted
 from the toolbar, sheets are added, renamed, moved and deleted from
 their tabs, and ranges are sorted; formulas, named and print ranges
 follow the cells they point at, and merges grow and shrink (D-102).
+
+## 16.3d The formatting toolbar (2026-12-31)
+The spreadsheet editor has a formatting toolbar: bold, italic,
+underline, strikethrough, size, colours, alignment, wrapping, merging,
+borders and number formats; the grid now draws borders and vertical
+alignment (D-103).

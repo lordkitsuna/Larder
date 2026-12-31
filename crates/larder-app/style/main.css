@@ -2676,6 +2676,57 @@ tr.selected .star,
   margin-bottom: 6px;
 }
 
+.sheet-format select {
+  padding: 4px 6px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+}
+
+.sheet-format .format-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: rgba(237, 113, 9, 0.12);
+  color: var(--accent);
+}
+
+.sheet-format .bold {
+  font-weight: 700;
+}
+
+.sheet-format .italic {
+  font-style: italic;
+}
+
+.sheet-format .underline {
+  text-decoration: underline;
+}
+
+.sheet-format .strike {
+  text-decoration: line-through;
+}
+
+.format-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.format-color input[type="color"] {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
 .sheet-tools .tool-gap {
   width: 1px;
   margin: 4px 4px;

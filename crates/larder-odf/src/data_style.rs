@@ -303,6 +303,21 @@ impl NumberFormat {
         }
     }
 
+    /// As General shows numbers: as many decimals as they need, up to
+    /// what fits.
+    pub fn general() -> Self {
+        Self::of(
+            FormatKind::Number,
+            vec![FormatPart::Number(NumberPart {
+                decimals: None,
+                min_decimals: 0,
+                min_integer: 1,
+                grouping: false,
+                display_factor: 1.0,
+            })],
+        )
+    }
+
     /// `decimals` decimals, thousands grouped if `grouping`: `1,234.50`.
     pub fn number(decimals: u8, grouping: bool) -> Self {
         Self::of(

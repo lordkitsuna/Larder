@@ -16,6 +16,7 @@ use crate::SheetError;
 use crate::Span;
 use crate::Spreadsheet;
 use crate::Value;
+use crate::VerticalAlign;
 use crate::data_style;
 use crate::formula_eval;
 use crate::formula_text;
@@ -373,6 +374,23 @@ impl Spreadsheet {
                 if let Some(background) = &format.cell.background {
                     css.color("background-color", background);
                 }
+                let borders = &format.cell.borders;
+                for (side, border) in [
+                    ("border-top", &borders.top),
+                    ("border-right", &borders.right),
+                    ("border-bottom", &borders.bottom),
+                    ("border-left", &borders.left),
+                ] {
+                    if let Some(border) = border.as_deref().filter(|border| border_css(border)) {
+                        css.push(side, border);
+                    }
+                }
+                match format.cell.vertical {
+                    Some(VerticalAlign::Top) => css.push("vertical-align", "top"),
+                    Some(VerticalAlign::Middle) => css.push("vertical-align", "middle"),
+                    Some(VerticalAlign::Bottom) => css.push("vertical-align", "bottom"),
+                    None => {}
+                }
                 let align = match format.align {
                     Some(Align::Center) => "center",
                     Some(Align::Right | Align::End) => "right",
@@ -438,6 +456,25 @@ impl Spreadsheet {
         out.push_str("</tbody></table>");
         Some(out)
     }
+}
+
+/// Whether `border`, as a file writes it (`0.06pt solid #000000`), can
+/// go into CSS as it is: a width (at most 100), a style and a colour,
+/// nothing else.
+fn border_css(border: &str) -> bool {
+    // A width past 100 (of any unit) would draw a wall, not a line.
+    let width = border
+        .split(' ')
+        .next()
+        .map(|width| width.trim_end_matches(|c: char| c.is_ascii_alphabetic()))
+        .and_then(|number| number.parse::<f64>().ok());
+    let sane_width = width.is_none_or(|width| width.is_finite() && (0.0..=100.0).contains(&width));
+    !border.is_empty()
+        && border.len() <= 64
+        && sane_width
+        && border
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '#' | ' ' | '-'))
 }
 
 /// ` style="…"` if `css` says anything.

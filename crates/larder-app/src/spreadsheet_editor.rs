@@ -7,8 +7,10 @@
 //! are worked out again here. Saves go a few seconds after the last
 //! change, over the version read (D-075), as the other editors' do.
 
+use larder_odf::Align;
 use larder_odf::Bands;
 use larder_odf::SortOrder;
+use larder_odf::VerticalAlign;
 use leptos::prelude::*;
 
 use crate::document_editor::SaveState;
@@ -30,6 +32,8 @@ pub fn SpreadsheetEditor(
     let shown_sheet = RwSignal::new(0_usize);
     let can_undo = RwSignal::new(false);
     let can_redo = RwSignal::new(false);
+    let format = RwSignal::new(larder_odf::CellFormat::default());
+    let merged = RwSignal::new(false);
     // The sheet whose tab is being renamed.
     let renaming = RwSignal::new(None::<usize>);
     let rename_input = NodeRef::<leptos::html::Input>::new();
@@ -72,6 +76,8 @@ pub fn SpreadsheetEditor(
                     shown_sheet,
                     can_undo,
                     can_redo,
+                    format,
+                    merged,
                 },
             });
         }
@@ -155,6 +161,132 @@ pub fn SpreadsheetEditor(
                 <button type="button" class="button subtle" title="Sort by the selected column, largest first"
                     disabled=locked on:mousedown=keep_focus
                     on:click=move |_| client::sort(SortOrder::Descending)>"Sort Z–A"</button>
+            </div>
+            <div class="sheet-tools sheet-format" role="toolbar" aria-label="Format">
+                <button type="button" class="button subtle format-toggle bold" title="Bold (Ctrl+B)" aria-label="Bold"
+                    aria-pressed=move || on(format.get().text.bold).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Bold)>"B"</button>
+                <button type="button" class="button subtle format-toggle italic" title="Italic (Ctrl+I)" aria-label="Italic"
+                    aria-pressed=move || on(format.get().text.italic).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Italic)>"I"</button>
+                <button type="button" class="button subtle format-toggle underline" title="Underline (Ctrl+U)" aria-label="Underline"
+                    aria-pressed=move || on(format.get().text.underline).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Underline)>"U"</button>
+                <button type="button" class="button subtle format-toggle strike" title="Strikethrough" aria-label="Strikethrough"
+                    aria-pressed=move || on(format.get().text.strikethrough).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Strikethrough)>"S"</button>
+                <select class="format-size" aria-label="Font size" title="Font size" disabled=locked
+                    on:change=move |event| {
+                        let size = event_target_value(&event);
+                        if !size.is_empty() {
+                            client::format(client::FormatChange::Size(size));
+                        }
+                    }
+                    prop:value=move || format.get().text.font_size.unwrap_or_default()>
+                    <option value="">"Size"</option>
+                    {["8pt", "9pt", "10pt", "11pt", "12pt", "14pt", "16pt", "18pt", "24pt", "36pt"]
+                        .into_iter()
+                        .map(|size| view! { <option value=size>{size.trim_end_matches("pt")}</option> })
+                        .collect_view()}
+                </select>
+                <label class="format-color" title="Text colour">
+                    <span aria-hidden="true">"A"</span>
+                    <input type="color" aria-label="Text colour" disabled=locked
+                        prop:value=move || format.get().text.color.unwrap_or_else(|| "#000000".to_owned())
+                        on:change=move |event| client::format(client::FormatChange::Color(event_target_value(&event)))/>
+                </label>
+                <label class="format-color" title="Background colour">
+                    <span aria-hidden="true">"▦"</span>
+                    <input type="color" aria-label="Background colour" disabled=locked
+                        prop:value=move || format.get().cell.background
+                            .filter(|color| color.starts_with('#'))
+                            .unwrap_or_else(|| "#ffffff".to_owned())
+                        on:change=move |event| client::format(client::FormatChange::Background(event_target_value(&event)))/>
+                </label>
+                <span class="tool-gap" aria-hidden="true"></span>
+                <button type="button" class="button subtle format-toggle" title="Align left" aria-label="Align left"
+                    aria-pressed=move || matches!(format.get().align, Some(Align::Left | Align::Start)).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Align(Align::Left))>"Left"</button>
+                <button type="button" class="button subtle format-toggle" title="Centre" aria-label="Centre"
+                    aria-pressed=move || (format.get().align == Some(Align::Center)).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Align(Align::Center))>"Centre"</button>
+                <button type="button" class="button subtle format-toggle" title="Align right" aria-label="Align right"
+                    aria-pressed=move || matches!(format.get().align, Some(Align::Right | Align::End)).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Align(Align::Right))>"Right"</button>
+                <select aria-label="Vertical alignment" title="Vertical alignment" disabled=locked
+                    on:change=move |event| {
+                        let vertical = match event_target_value(&event).as_str() {
+                            "top" => Some(VerticalAlign::Top),
+                            "middle" => Some(VerticalAlign::Middle),
+                            "bottom" => Some(VerticalAlign::Bottom),
+                            _ => None,
+                        };
+                        if let Some(vertical) = vertical {
+                            client::format(client::FormatChange::Vertical(vertical));
+                        }
+                    }
+                    prop:value=move || match format.get().cell.vertical {
+                        Some(VerticalAlign::Top) => "top",
+                        Some(VerticalAlign::Middle) => "middle",
+                        Some(VerticalAlign::Bottom) => "bottom",
+                        None => "",
+                    }>
+                    <option value="">"Vertical"</option>
+                    <option value="top">"Top"</option>
+                    <option value="middle">"Middle"</option>
+                    <option value="bottom">"Bottom"</option>
+                </select>
+                <button type="button" class="button subtle format-toggle" title="Wrap text" aria-label="Wrap text"
+                    aria-pressed=move || on(format.get().cell.wrap).to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Wrap)>"Wrap"</button>
+                <button type="button" class="button subtle format-toggle" title="Merge the selected cells, or split the selected merge"
+                    aria-label="Merge cells" aria-pressed=move || merged.get().to_string()
+                    disabled=locked on:mousedown=keep_focus
+                    on:click=move |_| client::format(client::FormatChange::Merge)>"Merge"</button>
+                <span class="tool-gap" aria-hidden="true"></span>
+                <select aria-label="Borders" title="Borders" disabled=locked
+                    on:change=move |event| {
+                        let choice = match event_target_value(&event).as_str() {
+                            "all" => Some(client::BorderChoice::All),
+                            "outline" => Some(client::BorderChoice::Outline),
+                            "none" => Some(client::BorderChoice::Clear),
+                            _ => None,
+                        };
+                        set_select(&event, "");
+                        if let Some(choice) = choice {
+                            client::format(client::FormatChange::Borders(choice));
+                        }
+                    }>
+                    <option value="">"Borders"</option>
+                    <option value="all">"All borders"</option>
+                    <option value="outline">"Outline"</option>
+                    <option value="none">"No borders"</option>
+                </select>
+                <select aria-label="Number format" title="Number format" disabled=locked
+                    on:change=move |event| {
+                        let choice = client::NumberChoice::named(&event_target_value(&event));
+                        set_select(&event, "");
+                        if let Some(choice) = choice {
+                            client::format(client::FormatChange::Number(choice));
+                        }
+                    }>
+                    <option value="">"Number format"</option>
+                    <option value="general">"General"</option>
+                    <option value="number">"Number: 1234.50"</option>
+                    <option value="thousands">"Number: 1,234.50"</option>
+                    <option value="percent">"Percent: 12.50%"</option>
+                    <option value="scientific">"Scientific: 1.23E+03"</option>
+                    <option value="date">"Date: 2024-03-01"</option>
+                    <option value="time">"Time: 14:30:00"</option>
+                </select>
             </div>
             <div class="formula-bar">
                 <span class="cell-name" aria-label="Selected cell">{move || cell_name.get()}</span>
@@ -249,13 +381,32 @@ pub fn SpreadsheetEditor(
     }
 }
 
+/// Whether a format's switch is on.
+fn on(setting: Option<bool>) -> bool {
+    setting == Some(true)
+}
+
+/// Sets the `<select>` an event came from to `value`.
+fn set_select(event: &leptos::ev::Event, value: &str) {
+    use wasm_bindgen::JsCast;
+    if let Some(select) = event
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlSelectElement>().ok())
+    {
+        select.set_value(value);
+    }
+}
+
 /// The page's side, in the browser.
 mod client {
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::Duration;
 
+    use larder_odf::Align;
     use larder_odf::Bands;
+    use larder_odf::Borders;
+    use larder_odf::CellFormat;
     use larder_odf::CellRange;
     use larder_odf::CellValue;
     use larder_odf::Clip;
@@ -266,12 +417,14 @@ mod client {
     use larder_odf::MAX_ROWS;
     use larder_odf::MAX_WINDOW_COLUMNS;
     use larder_odf::MAX_WINDOW_ROWS;
+    use larder_odf::NumberFormat;
     use larder_odf::RangeChange;
     use larder_odf::Sheet;
     use larder_odf::SheetError;
     use larder_odf::SortOrder;
     use larder_odf::Span;
     use larder_odf::Spreadsheet;
+    use larder_odf::VerticalAlign;
     use leptos::prelude;
     use leptos::prelude::GetUntracked;
     use leptos::prelude::RwSignal;
@@ -332,6 +485,9 @@ mod client {
         pub(super) shown_sheet: RwSignal<usize>,
         pub(super) can_undo: RwSignal<bool>,
         pub(super) can_redo: RwSignal<bool>,
+        /// The selected cell's formatting, and whether it is in a merge.
+        pub(super) format: RwSignal<CellFormat>,
+        pub(super) merged: RwSignal<bool>,
     }
 
     /// What the page hands over to start editing.
@@ -770,6 +926,235 @@ mod client {
             format!("{}:{}", name(first), name(last))
         };
         session.signals.cell_name.set(shown);
+        session
+            .signals
+            .merged
+            .set(merge_at(&session.spreadsheet, at).is_some());
+        session
+            .signals
+            .format
+            .set(session.spreadsheet.cell_format(at.sheet, at.row, at.column));
+    }
+
+    /// The merge `at` is in, if any: its first cell, or one it covers.
+    fn merge_at(spreadsheet: &Spreadsheet, at: Place) -> Option<CellRange> {
+        let sheet = spreadsheet.sheets().nth(at.sheet)?;
+        let cell = sheet.cell(at.row, at.column);
+        if !cell.covered {
+            // Its first cell knows how far it spans.
+            return (cell.span != Span::ONE).then_some(CellRange {
+                row: at.row,
+                column: at.column,
+                span: cell.span,
+            });
+        }
+        sheet.merges().into_iter().find(|merge| {
+            (merge.row..merge.row + merge.span.rows).contains(&at.row)
+                && (merge.column..merge.column + merge.span.columns).contains(&at.column)
+        })
+    }
+
+    /// A change of format from the toolbar.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) enum FormatChange {
+        /// Bold on or off, by the selected cell.
+        Bold,
+        /// Italic on or off.
+        Italic,
+        /// Underline on or off.
+        Underline,
+        /// Strikethrough on or off.
+        Strikethrough,
+        /// Wrapping text on or off.
+        Wrap,
+        /// Aligned so.
+        Align(Align),
+        /// Aligned so, top to bottom.
+        Vertical(VerticalAlign),
+        /// A font size, `12pt`.
+        Size(String),
+        /// A text colour, `#rrggbb`.
+        Color(String),
+        /// A background colour, `#rrggbb`.
+        Background(String),
+        /// Lines round the cells.
+        Borders(BorderChoice),
+        /// A number format.
+        Number(NumberChoice),
+        /// The selection merged, or the selected merge undone.
+        Merge,
+    }
+
+    /// Which lines a border change draws.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum BorderChoice {
+        /// Round every cell.
+        All,
+        /// Round the selection.
+        Outline,
+        /// None.
+        Clear,
+    }
+
+    /// The number formats the toolbar offers.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum NumberChoice {
+        /// As many decimals as needed.
+        General,
+        /// Two decimals.
+        Number,
+        /// Two decimals, thousands grouped.
+        Thousands,
+        /// A percentage, two decimals.
+        Percent,
+        /// Scientific notation.
+        Scientific,
+        /// An ISO date.
+        Date,
+        /// A time of day.
+        Time,
+    }
+
+    impl NumberChoice {
+        /// The choice a `<select>` value names.
+        pub(super) fn named(name: &str) -> Option<Self> {
+            Some(match name {
+                "general" => Self::General,
+                "number" => Self::Number,
+                "thousands" => Self::Thousands,
+                "percent" => Self::Percent,
+                "scientific" => Self::Scientific,
+                "date" => Self::Date,
+                "time" => Self::Time,
+                _ => return None,
+            })
+        }
+
+        /// Its format.
+        fn format(self) -> NumberFormat {
+            match self {
+                Self::General => NumberFormat::general(),
+                Self::Number => NumberFormat::number(2, false),
+                Self::Thousands => NumberFormat::number(2, true),
+                Self::Percent => NumberFormat::percentage(2),
+                Self::Scientific => NumberFormat::scientific(2),
+                Self::Date => NumberFormat::iso_date(),
+                Self::Time => NumberFormat::time(),
+            }
+        }
+    }
+
+    /// The line a border change draws.
+    const LINE: &str = "0.75pt solid #000000";
+
+    /// Changes the format of the selection, as one step to undo.
+    pub(super) fn format(change: FormatChange) {
+        with_session(|session| {
+            let at = session.at;
+            let sheet = at.sheet;
+            let range = range(session);
+            let current = session.spreadsheet.cell_format(sheet, at.row, at.column);
+            let merged = merge_at(&session.spreadsheet, at);
+            reshape(session, |spreadsheet, now| {
+                let mut format = CellFormat::default();
+                let flip = |on: Option<bool>| Some(!on.unwrap_or(false));
+                match change {
+                    FormatChange::Bold => format.text.bold = flip(current.text.bold),
+                    FormatChange::Italic => format.text.italic = flip(current.text.italic),
+                    FormatChange::Underline => {
+                        format.text.underline = flip(current.text.underline);
+                    }
+                    FormatChange::Strikethrough => {
+                        format.text.strikethrough = flip(current.text.strikethrough);
+                    }
+                    FormatChange::Wrap => format.cell.wrap = flip(current.cell.wrap),
+                    FormatChange::Align(align) => format.align = Some(align),
+                    FormatChange::Vertical(vertical) => format.cell.vertical = Some(vertical),
+                    FormatChange::Size(size) => format.text.font_size = Some(size),
+                    FormatChange::Color(color) => format.text.color = Some(color),
+                    FormatChange::Background(color) => format.cell.background = Some(color),
+                    FormatChange::Borders(BorderChoice::Outline) => {
+                        return outline(spreadsheet, sheet, range);
+                    }
+                    FormatChange::Borders(choice) => {
+                        let line = if choice == BorderChoice::All {
+                            LINE
+                        } else {
+                            "none"
+                        };
+                        let side = Some(line.to_owned());
+                        format.cell.borders = Borders {
+                            top: side.clone(),
+                            right: side.clone(),
+                            bottom: side.clone(),
+                            left: side,
+                        };
+                    }
+                    FormatChange::Number(choice) => {
+                        return spreadsheet
+                            .number_format_range(sheet, range, &choice.format(), now)
+                            .map(|_| ());
+                    }
+                    FormatChange::Merge => {
+                        let grid = spreadsheet
+                            .sheet_mut(sheet)
+                            .ok_or(SheetError::NoSuchSheet)?;
+                        // A merge is split when it or one of its cells is
+                        // selected; a larger selection is merged.
+                        if let Some(merge) =
+                            merged.filter(|merge| range.span == Span::ONE || *merge == range)
+                        {
+                            grid.unmerge(merge.row, merge.column);
+                            return Ok(());
+                        }
+                        return grid.merge(range);
+                    }
+                }
+                spreadsheet.format_range(sheet, range, &format)
+            });
+            // Back to the grid from a list or colour picker; focusing it
+            // can't fail.
+            let _ = session.grid.focus();
+        });
+    }
+
+    /// Draws lines round the outside of `range`.
+    fn outline(
+        spreadsheet: &mut Spreadsheet,
+        sheet: usize,
+        range: CellRange,
+    ) -> Result<(), SheetError> {
+        let line = || Some(LINE.to_owned());
+        let last_row = range.row + range.span.rows - 1;
+        let last_column = range.column + range.span.columns - 1;
+        let row_of = |row: u32| CellRange {
+            row,
+            column: range.column,
+            span: Span {
+                rows: 1,
+                columns: range.span.columns,
+            },
+        };
+        let column_of = |column: u32| CellRange {
+            row: range.row,
+            column,
+            span: Span {
+                rows: range.span.rows,
+                columns: 1,
+            },
+        };
+        let mut top = CellFormat::default();
+        top.cell.borders.top = line();
+        let mut bottom = CellFormat::default();
+        bottom.cell.borders.bottom = line();
+        let mut left = CellFormat::default();
+        left.cell.borders.left = line();
+        let mut right = CellFormat::default();
+        right.cell.borders.right = line();
+        spreadsheet.format_range(sheet, row_of(range.row), &top)?;
+        spreadsheet.format_range(sheet, row_of(last_row), &bottom)?;
+        spreadsheet.format_range(sheet, column_of(range.column), &left)?;
+        spreadsheet.format_range(sheet, column_of(last_column), &right)
     }
 
     /// Whether the cells can be changed now.
@@ -1362,6 +1747,17 @@ mod client {
             if let Some(filled) = filled {
                 event.prevent_default();
                 fill(filled);
+                return;
+            }
+            let styled = match key.to_ascii_lowercase().as_str() {
+                "b" => Some(FormatChange::Bold),
+                "i" => Some(FormatChange::Italic),
+                "u" => Some(FormatChange::Underline),
+                _ => None,
+            };
+            if let Some(styled) = styled {
+                event.prevent_default();
+                format(styled);
                 return;
             }
         }

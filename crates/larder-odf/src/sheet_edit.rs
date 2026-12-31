@@ -7,10 +7,13 @@ use std::cmp::Ordering;
 
 use crate::Bands;
 use crate::Cell;
+use crate::CellFormat;
 use crate::CellRange;
 use crate::CellValue;
+use crate::FormatKind;
 use crate::MAX_COLUMNS;
 use crate::MAX_ROWS;
+use crate::NumberFormat;
 use crate::Recalculated;
 use crate::SheetError;
 use crate::Span;
@@ -504,6 +507,98 @@ impl Spreadsheet {
         self.change_bands(sheet, bands, at, count, Shift::Delete, now)
     }
 
+    /// Sets what `format` sets (its `Some` parts) on every cell of
+    /// `range` in the sheet `sheet`, as [`Spreadsheet::format_cells`]
+    /// does; on an error nothing changes.
+    ///
+    /// # Errors
+    /// As [`Spreadsheet::format_cells`].
+    pub fn format_range(
+        &mut self,
+        sheet: usize,
+        range: CellRange,
+        format: &CellFormat,
+    ) -> Result<(), SheetError> {
+        let before = self.clone();
+        let result = self.format_cells(sheet, range, format);
+        if result.is_err() {
+            *self = before;
+        }
+        result
+    }
+
+    /// Gives every cell of `range` in the sheet `sheet` the number format
+    /// `format`, and shows its cells holding values (not text or errors)
+    /// again: at most [`MAX_RANGE_EDIT_CELLS`] of them. One change.
+    ///
+    /// # Errors
+    /// As [`Spreadsheet::set_number_format`]; [`SheetError::TooLarge`]
+    /// past [`MAX_RANGE_EDIT_CELLS`] cells to show again.
+    pub fn number_format_range(
+        &mut self,
+        sheet: usize,
+        range: CellRange,
+        format: &NumberFormat,
+        now: f64,
+    ) -> Result<RangeChange, SheetError> {
+        let range = on_sheet(range);
+        let null_date = self.data_styles().null_date();
+        let rows = range.row..range.row.saturating_add(range.span.rows);
+        let columns = range.column..range.column.saturating_add(range.span.columns);
+        let mut writes = Vec::new();
+        let mut over = false;
+        self.sheets()
+            .nth(sheet)
+            .ok_or(SheetError::NoSuchSheet)?
+            .for_each_cell_run(&mut |run_rows, run_columns, cell, _| {
+                // Text and errors show as they are, whatever the format.
+                if over
+                    || cell.covered
+                    || matches!(
+                        cell.value,
+                        CellValue::Empty | CellValue::Text(_) | CellValue::Error(_)
+                    )
+                {
+                    return;
+                }
+                let inside_rows = run_rows.start.max(rows.start)..run_rows.end.min(rows.end);
+                let inside_columns =
+                    run_columns.start.max(columns.start)..run_columns.end.min(columns.end);
+                for row in inside_rows {
+                    for column in inside_columns.clone() {
+                        if u64::try_from(writes.len()).unwrap_or(u64::MAX) >= MAX_RANGE_EDIT_CELLS {
+                            over = true;
+                            return;
+                        }
+                        writes.push(CellWrite {
+                            row,
+                            column,
+                            value: as_kind(&cell.value, format.kind, null_date),
+                            formula: cell.formula.clone(),
+                            shown: None,
+                            style: None,
+                        });
+                    }
+                }
+            });
+        if over {
+            return Err(SheetError::TooLarge);
+        }
+        let before = self.clone();
+        let result = self
+            .set_number_format(sheet, range, format)
+            .and_then(|()| self.write_range(sheet, writes, Retype::Kept, range, now))
+            .map(|mut change| {
+                // The format changed every cell, written or not.
+                change.cells = change.cells.max(1);
+                change
+            });
+        if result.is_err() {
+            *self = before;
+        }
+        result
+    }
+
     /// Deletes the sheet at `index`, unless it is the only one:
     /// references to it become `#REF!`, and the formulas are worked out
     /// again. One change: on error the spreadsheet is as it was.
@@ -772,4 +867,20 @@ fn compare(a: &SortKey, b: &SortKey, order: SortOrder) -> Ordering {
         SortOrder::Ascending => ascending,
         SortOrder::Descending => ascending.reverse(),
     }
+}
+
+/// `value` as a format of `kind` shows it: a date or time given a number
+/// format becomes the number it stands for, as in LibreOffice; dates
+/// count from `null_date`.
+fn as_kind(value: &CellValue, kind: FormatKind, null_date: CivilDate) -> CellValue {
+    let numeric = matches!(
+        kind,
+        FormatKind::Number | FormatKind::Percentage | FormatKind::Currency
+    );
+    let number = match value {
+        CellValue::Date(text) if numeric => data_style::date_serial(text, null_date),
+        CellValue::Time(text) if numeric => data_style::duration_days(text),
+        _ => None,
+    };
+    number.map_or_else(|| value.clone(), CellValue::Number)
 }
