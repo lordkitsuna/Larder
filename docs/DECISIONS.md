@@ -3314,3 +3314,70 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   billion columns unmerged within the sheet, no dangling parents, a
   common column style copied, the active sheet renamed and a stale
   view dropped, and a manifest that can't list settings.
+
+## D-097 Spreadsheets: number formats (2026-12-30)
+- Context: 16.1c, the last part of the sheet model: the number formats
+  a cell's style names (`style:data-style-name`, D-096), read, used to
+  show values, and written, so the editor shows what LibreOffice shows
+  and what it writes shows the same there.
+- Decision:
+  - **Model**: `NumberFormat` holds a data style (`number:number-style`,
+    percentage, currency, date, time, boolean and text styles): its
+    parts in order (text, a fixed number with its decimals, minimum
+    decimals and integer digits, grouping and display factor,
+    scientific notation, fractions with fixed or bounded denominators,
+    a currency symbol, the parts of dates and times, AM/PM, the boolean,
+    the text), its colour, its language and its conditions
+    (`style:map`, `value()>=0` and the like, sending a value to another
+    format: how negatives show in red or in brackets). `DataStyles`
+    reads them all from `styles.xml` and `content.xml`, automatic ones
+    winning.
+  - **Showing**: a value is shown by its cell's format. Conditions are
+    followed in a loop, four deep at most, so formats naming each other
+    end. A format of sections shows a value without its sign, which a
+    section writes if it wants one: LibreOffice does so for any
+    condition (-5 under `[>1000]` shows as 5). Fractions take the
+    nearest with the denominators allowed (digits, a fixed one, or
+    `max-denominator-value`), by continued fractions. Numbers round as the preview's Excel
+    formats do (the code is now shared, `numbers.rs`); percentages are
+    times 100; a date or time format shows a number as a serial date
+    from the file's `table:null-date` (else 1899-12-30, as LibreOffice
+    does), or as a duration of days; durations wrap at 24 hours unless
+    `truncate-on-overflow` is false; a time rounded up to midnight is
+    the next day's. Weeks count as ISO 8601 does for European languages
+    and Britain, else as the United States do (week 1 holds 1 January,
+    Sunday first), LibreOffice's default.
+    Decimal and thousands marks follow the format's language (comma
+    and point for German and others, a narrow space for French, a
+    space for Russian, Polish and others), seconds' decimals too;
+    month and day names are English, and engineering notation (a
+    scientific format's minimum integer digits) isn't, known limits. Digits are capped at 30, shown text at
+    1 KiB, parts at 64 and conditions at 8 a format, so a hostile file
+    can't make showing slow or large.
+  - **Writing**: `add_number_format` writes a format as an automatic
+    data style (`N` and a number), shared with an equal one, refusing
+    digits past their bounds, text XML can't hold, a colour or
+    language that isn't one, and conditions naming formats the file
+    hasn't. Formats holding text (`%`, a currency, a date's dashes)
+    are shared too: style keys now compare text. `set_number_format`
+    gives it to a range of cells (D-096's restyling), and changes
+    nothing if it is refused. `Spreadsheet::set_cell` writes the text
+    the cell's format shows, as LibreOffice would; text and errors are
+    written as they are, since their text is their value. Constructors make the usual formats: fixed,
+    percentage, currency, scientific, ISO date, time.
+- Consequences: the shown text of a fixture of 41 values under 32
+  hand-written formats, which LibreOffice 26.8 rendered, is matched
+  cell for cell; so is the budget fixture's. LibreOffice shows the
+  formats Larder writes as Larder does (checked by its CSV export "as
+  shown": grouping, percentage, currency, scientific, date, time and a
+  bracketed negative).
+- Checked: tests of the LibreOffice fixtures, a value set in a
+  formatted column, new formats written, shared and read back equal,
+  conditions choosing a section, a condition naming nothing refused
+  unchanged, bad formats and places refused unchanged, and formats
+  mapping to each other with absurd digit counts staying bounded; and,
+  from the review: conditions that stop holding (which recursed
+  without end), text under a text format kept whole, formats with text
+  shared, a 1904 null date, and midnight rounding; the fixture gained
+  two-digit and capped fractions, a non-zero condition on a negative,
+  German seconds, weeks and quarters, all checked against LibreOffice.

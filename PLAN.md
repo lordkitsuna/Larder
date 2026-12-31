@@ -583,7 +583,7 @@ same style as the document editor: built in Rust, rendered on the server,
 WASM for editing. It saves OpenDocument spreadsheets (`.ods`), under
 Phase 14's rule that nothing is lost.
 
-### 16.1 Spreadsheet model (in larder-odf; 16.1a cells and sheets done, D-095; 16.1b formatting done, D-096; 16.1c number formats)
+### 16.1 Spreadsheet model (in larder-odf; 16.1a cells and sheets done, D-095; 16.1b formatting done, D-096; 16.1c number formats done, D-097)
 - Sheets, with rows and columns, including repeated runs of them, as ODF
   stores them.
 - Cells:

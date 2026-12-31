@@ -1075,3 +1075,11 @@ cell's number format, column widths, row heights and frozen panes, a
 run of cells at a time so whole columns cost no more than one cell.
 Sheet names are checked as LibreOffice checks them. LibreOffice reads
 every format back (D-096).
+
+## 16.1c Number formats (2026-12-30)
+`larder-odf` reads a spreadsheet's number formats, shows values as they
+say (decimals, grouping by language, currencies, percentages,
+scientific notation, fractions, dates, times and conditional sections)
+exactly as LibreOffice shows them, and writes new formats LibreOffice
+shows the same way. Setting a value writes the text its format shows.
+The sheet model of 16.1 is done (D-097).

@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use crate::CellFormat;
 use crate::CellRange;
+use crate::CellValue;
+use crate::DataStyles;
 use crate::Element;
 use crate::Frozen;
 use crate::Limits;
@@ -14,6 +16,7 @@ use crate::MANIFEST;
 use crate::MAX_COLUMNS;
 use crate::MAX_ROWS;
 use crate::Node;
+use crate::NumberFormat;
 use crate::OdfError;
 use crate::Package;
 use crate::RowHeight;
@@ -22,6 +25,8 @@ use crate::StyleSheet;
 use crate::TextProperties;
 use crate::XmlDocument;
 use crate::automatic_styles;
+use crate::data_style;
+use crate::data_style::DataPrefixes;
 use crate::element;
 use crate::is_xml_char;
 use crate::namespace;
@@ -74,6 +79,7 @@ pub struct Spreadsheet {
     /// `styles.xml`, read for the common styles; written back as it was.
     styles: Option<XmlDocument>,
     style_sheet: StyleSheet,
+    data_styles: DataStyles,
     /// `settings.xml`, if there is one that reads.
     settings: Option<XmlDocument>,
     /// Whether `settings` changed, so it is written back.
@@ -151,6 +157,7 @@ impl Spreadsheet {
         }
         let styles = package.xml(STYLES, limits)?;
         let style_sheet = StyleSheet::new(styles.as_ref(), &content);
+        let data_styles = DataStyles::new(styles.as_ref(), &content);
         // Settings that don't read are left as they are, and replaced
         // only if the panes are changed.
         let settings = package.xml(SETTINGS, limits).ok().flatten();
@@ -178,6 +185,7 @@ impl Spreadsheet {
             prefixes,
             styles,
             style_sheet,
+            data_styles,
             settings,
             settings_changed: false,
             rebound,
@@ -348,6 +356,128 @@ impl Spreadsheet {
             made.insert(key, name.clone());
             name
         })
+    }
+
+    /// The number formats, by name.
+    pub fn data_styles(&self) -> &DataStyles {
+        &self.data_styles
+    }
+
+    /// The number format of the cell at `row` and `column` of the sheet
+    /// `sheet`.
+    pub fn number_format(&self, sheet: usize, row: u32, column: u32) -> Option<&NumberFormat> {
+        let name = self.cell_format(sheet, row, column).cell.data_style?;
+        self.data_styles.get(&name)
+    }
+
+    /// `value` as the cell at `row` and `column` of the sheet `sheet`
+    /// shows it, by its number format; `None` if it has none that shows
+    /// such a value.
+    pub fn shown(&self, sheet: usize, row: u32, column: u32, value: &CellValue) -> Option<String> {
+        let name = self.cell_format(sheet, row, column).cell.data_style?;
+        self.data_styles.show(&name, value)
+    }
+
+    /// Sets the value and formula of the cell at `row` and `column` of the
+    /// sheet `sheet`, its text shown as its number format shows the
+    /// value (plainly without one).
+    ///
+    /// # Errors
+    /// As [`Sheet::set_cell`], and no such sheet.
+    pub fn set_cell(
+        &mut self,
+        sheet: usize,
+        row: u32,
+        column: u32,
+        value: &CellValue,
+        formula: Option<&str>,
+    ) -> Result<(), SheetError> {
+        // Text is the cell's value as well as what it shows: a format
+        // dressing it up isn't written into it.
+        let shown = match value {
+            CellValue::Text(_) | CellValue::Error(_) => None,
+            _ => self.shown(sheet, row, column, value),
+        };
+        sheet_in(&mut self.body, sheet)?.set_cell_shown(
+            row,
+            column,
+            value,
+            formula,
+            shown.as_deref(),
+        )
+    }
+
+    /// The name of a data style showing `format`: an equal one the file
+    /// has, or a new automatic one.
+    ///
+    /// # Errors
+    /// [`SheetError::BadFormat`]: digits past bounds, text XML can't
+    /// hold, a colour or language that isn't one, a condition naming a
+    /// format the file hasn't.
+    pub fn add_number_format(&mut self, format: &NumberFormat) -> Result<String, SheetError> {
+        Ok(self.add_number_format_new(format)?.0)
+    }
+
+    /// As [`Spreadsheet::add_number_format`], and whether it is new.
+    fn add_number_format_new(
+        &mut self,
+        format: &NumberFormat,
+    ) -> Result<(String, bool), SheetError> {
+        let data_styles = &self.data_styles;
+        if !format.writable(&|name| data_styles.get(name).is_some()) {
+            return Err(SheetError::BadFormat);
+        }
+        let mut bind = |uri, preferred| {
+            element::bind_prefix(&mut self.content.root, &self.rebound, uri, preferred)
+        };
+        let prefixes = DataPrefixes {
+            number: bind(namespace::NUMBER, "number"),
+            style: bind(namespace::STYLE, "style"),
+            fo: bind(namespace::FO, "fo"),
+        };
+        let (name, added) = automatic_styles::find_or_add(
+            &mut self.content.root,
+            self.styles.as_ref(),
+            &self.prefixes.office,
+            "N",
+            |name| data_style::data_style_element(&prefixes, name, format),
+        );
+        if added.is_some() {
+            self.data_styles.insert(&name, format.clone());
+        }
+        Ok((name, added.is_some()))
+    }
+
+    /// Gives every cell of `range` in the sheet `sheet` the number format
+    /// `format`, the rest of their formats kept. Their text isn't shown
+    /// again: what they show changes when their values are set, or when
+    /// the program opening the file shows them.
+    ///
+    /// # Errors
+    /// As [`Spreadsheet::add_number_format`] and
+    /// [`Spreadsheet::format_cells`]; on an error nothing changes.
+    pub fn set_number_format(
+        &mut self,
+        sheet: usize,
+        range: CellRange,
+        format: &NumberFormat,
+    ) -> Result<(), SheetError> {
+        // Checked first, so a refused range adds no format.
+        if self.sheets().nth(sheet).is_none() {
+            return Err(SheetError::NoSuchSheet);
+        }
+        let before = self.content.root.clone();
+        let data_styles = self.data_styles.clone();
+        let (name, _) = self.add_number_format_new(format)?;
+        let mut cell_format = CellFormat::default();
+        cell_format.cell.data_style = Some(name);
+        let done = self.format_cells(sheet, range, &cell_format);
+        if done.is_err() {
+            // The format just added goes again, and any prefix bound.
+            self.content.root = before;
+            self.data_styles = data_styles;
+        }
+        done
     }
 
     /// The width of the column `column` of the sheet `sheet`, as written.

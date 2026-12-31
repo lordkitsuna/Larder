@@ -603,8 +603,9 @@ pub(crate) fn list_style(prefixes: &Prefixes, name: &str, kind: ListKind) -> Ele
 
 /// What a style element says, its names aside, as a key: two styles
 /// with equal keys are the same element with the same attributes in any
-/// order and the same children. `None` for a style holding text or
-/// comments, which this can't compare.
+/// order and the same children and text (a data style's `number:text`).
+/// `None` for a style holding comments or processing instructions,
+/// which this doesn't compare.
 pub(crate) fn style_key(element: &Element) -> Option<String> {
     let mut key = String::new();
     write_key(element, &mut key)?;
@@ -625,7 +626,11 @@ fn write_key(element: &Element, key: &mut String) -> Option<()> {
     for child in &element.children {
         match child {
             Node::Element(child) => write_key(child, key)?,
-            _ => return None,
+            Node::Text(text) => {
+                // Writing to a String can't fail.
+                let _ = write!(key, "{text:?}");
+            }
+            Node::Comment(_) | Node::ProcessingInstruction(_) => return None,
         }
     }
     key.push_str("])");

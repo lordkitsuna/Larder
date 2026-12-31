@@ -23,6 +23,15 @@ or printer), by converting files in this folder:
   nested bullets with bold text and other letters, and one with a
   picture and a table (`soffice --headless --convert-to odp`, and
   `--convert-to "pptx:Impress MS PowerPoint 2007 XML"`).
+- `libreoffice-formats.ods` from `libreoffice-formats.fods`, one column
+  of 41 values under 32 hand-written number formats with no shown text
+  (fixed, trimmed and padded decimals, General, a display factor,
+  negatives in red and in brackets, a `[>1000]` condition, percentage,
+  currency, scientific, fractions of one and two digits and a capped
+  denominator, German marks and seconds, dates, weeks and quarters,
+  times, AM/PM, elapsed hours, a serial date, boolean, text):
+  LibreOffice wrote the text each value shows
+  (`soffice --headless --convert-to ods`).
 
 The same files are read for their words by `tests/search_text.rs` and by
 larder-service's content search tests (D-092).

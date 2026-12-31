@@ -712,6 +712,22 @@ impl Sheet {
         value: &CellValue,
         formula: Option<&str>,
     ) -> Result<(), SheetError> {
+        self.set_cell_shown(row, column, value, formula, None)
+    }
+
+    /// As [`Sheet::set_cell`], the text shown `shown` if given (as its
+    /// number format shows the value).
+    pub(crate) fn set_cell_shown(
+        &mut self,
+        row: u32,
+        column: u32,
+        value: &CellValue,
+        formula: Option<&str>,
+        shown: Option<&str>,
+    ) -> Result<(), SheetError> {
+        if !shown.is_none_or(writable) {
+            return Err(SheetError::BadText);
+        }
         let (number, text) = match value {
             CellValue::Number(n) | CellValue::Percentage(n) => (Some(*n), ""),
             CellValue::Currency { amount, currency } => (Some(*amount), currency.as_str()),
@@ -729,7 +745,7 @@ impl Sheet {
         }
         let prefixes = Arc::clone(&self.prefixes);
         let cell = self.cell_mut(row, column)?;
-        write_value(cell, value, formula, &prefixes);
+        write_value(cell, value, formula, shown, &prefixes);
         Ok(())
     }
 
@@ -1419,6 +1435,7 @@ fn write_value(
     cell: &mut Element,
     value: &CellValue,
     formula: Option<&str>,
+    formatted: Option<&str>,
     prefixes: &SheetPrefixes,
 ) {
     for (uri, local) in VALUE_ATTRIBUTES {
@@ -1482,6 +1499,7 @@ fn write_value(
     if let Some(formula) = formula {
         set_table_attribute(cell, "formula", formula, prefixes);
     }
+    let shown = formatted.map_or(shown, str::to_owned);
     if !shown.is_empty() {
         for line in shown.split('\n') {
             cell.children.push(Node::Element(paragraph(line, prefixes)));
