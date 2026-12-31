@@ -111,5 +111,5 @@ encrypted libraries are edited, read and converted in the browser
 together, has begun (the owner chose WebSockets, and no live editing in
 encrypted libraries for now): spreadsheet operations, their undo and the
 server-authoritative merge are done (17.1a, D-108), and so are text
-document operations (17.1b, D-109). Next, live sessions on the server
-over a WebSocket (17.1c).
+document operations (17.1b, D-109), and live sessions on the server over
+a WebSocket (17.1c, D-110). Next, the spreadsheet editor live (17.2a).

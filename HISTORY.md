@@ -1156,3 +1156,10 @@ after each change, and undo puts back what a change covered, by value.
 A randomised test ends with every copy identical to the server's. On the
 way, a place past the last paragraph could panic the editor; it no
 longer does (D-109).
+
+## 17.1c Live sessions on the server (2027-01-01)
+A file opened by several people has one live session on the server,
+over a WebSocket from Larder's own pages. Changes are checked, ordered
+and sent to everyone, and the document is saved as a version every 30
+seconds and when the last person leaves. A browser joins from the
+document as it stands (D-110).

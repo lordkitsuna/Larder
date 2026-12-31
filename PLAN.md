@@ -677,8 +677,8 @@ Steps:
   a randomised convergence test.
 - 17.1b (D-109, done): text document operations, the same; places
   move by what changed in the text, and undo puts back by value.
-- 17.1c: live sessions on the server over a WebSocket: access, order,
-  catching up, saving as versions, limits.
+- 17.1c (D-110, done): live sessions on the server over a WebSocket:
+  access, order, catching up, saving as versions, limits.
 - 17.2a: the spreadsheet editor live: others' changes, cursors, who is
   editing, undo of one's own changes.
 - 17.2b: the document editor live.

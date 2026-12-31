@@ -4145,3 +4145,84 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   - 100 undo steps;
   - 12 seeds × 3 browsers × 300 steps, every copy ending byte for byte
     the server's.
+
+## D-110 Live editing sessions on the server (2027-01-01)
+- Context: Phase 17, step 17.1c. D-108 and D-109 give operations and
+  a server-authoritative merge. The server now has to hold a document
+  while people edit it together, check who may do what, send changes
+  to everyone in order, and save versions. The owner chose WebSockets.
+  Axum's `ws` feature and tokio's `sync` were already compiled in;
+  naming `sync` in the workspace changes nothing in the build. The
+  server crate now depends on `larder-odf`, and `larder-odf` on
+  `ciborium`, which was already approved and used by the service.
+- Decision:
+  - **One session per file**, keyed by its library and node, so people
+    reaching it through a folder share join the same one.
+    `GET /api/v1/libraries/{library}/live?path=…` upgrades to a
+    WebSocket. Only `.ods` and `.odt` files of libraries that aren't
+    encrypted are edited live (encrypted ones: the owner's "not now").
+  - **The origin must be Larder's own**, and `Origin` must be sent.
+    Browsers send cookies with WebSockets from any site, and a `GET`
+    passes the CSRF check (D-014), so the handler checks it itself.
+  - Messages are CBOR (`larder_odf::ToServer`, `ToClient`), at most
+    the document size plus 1 MiB. Documents go as byte strings.
+  - **The welcome is the document as it stands**, at the session's
+    revision, written by the server. The randomised tests of D-108 and
+    D-109 now have a browser join halfway from the saved bytes, and all
+    copies still end the same. So joining and reconnecting need no log
+    replay: a browser that drops loads again.
+  - Each change is checked, made by the authority under the session's
+    lock, and sent to everyone with its author. Refusals go only to
+    the sender. People who may only read the file watch: their changes
+    are refused. A spreadsheet change carries the browser's `now`
+    (its time zone), kept within 14 hours of the server's clock.
+  - **Saving.** Every 30 seconds while changed, and when the last
+    person leaves, the session saves a new version as the person who
+    made the last change, over the version it opened or last saved
+    (`SaveAs::IfCurrent`). A save from elsewhere wins: the session's
+    next save, or the next person joining, ends it with `Replaced`, and
+    browsers load again.
+  - Every 30 seconds each person's sign-in (their session cookie's
+    token) and access are checked again. Anyone who lost either is let
+    go at once: their changes still on the way are not made.
+  - Limits:
+    - 50 connections a session, and 4 per person, so one reader can't
+      fill it;
+    - messages from a browser up to 8 MiB, and a watcher's aren't
+      decoded at all;
+    - a browser has 20 seconds to take each message;
+    - one more than 64 messages behind is let go with `Behind`, which
+      bounds what a stalled reader holds.
+  - A save is made as the last editor. If they may no longer write the
+    file, it is made as anyone in the session who may. If nobody may,
+    the session ends with `Gone`.
+  - A session that fails to start, for example a file that doesn't
+    open, is forgotten at once. Its saver starts only with its first
+    person.
+  - Confirmations are sent before replies, so a refusal never overtakes
+    the confirmation of a change made before it.
+  - Writing documents, the welcome and decoding run away from the async
+    threads.
+  - The hub's map and each session use tokio mutexes, which can't be
+    poisoned.
+- Gaps:
+  - Changes made in the 30 seconds before the server stops are lost;
+    the browser still has them, but nothing sends them again yet.
+  - A file renamed or moved during a session ends it at the next save.
+  - Per-person rate limits come in 17.3.
+  - Writing the welcome, and each save, happen under the session's
+    lock, so large documents pause changes briefly.
+  - A save from the single-person editor, which still saves with its
+    own base, wins over a session's unsaved changes, up to 30 seconds
+    of them. That editor moves to live sessions in 17.2, which ends
+    this.
+- Tests:
+  - the protocol (`larder-odf/tests/live.rs`): round trips, byte
+    strings, unreadable, oversized and deeply nested messages;
+  - the server (`larder-server/tests/live.rs`, a real server on a local
+    port and a small WebSocket client): two browsers edit, a late
+    change is moved, a wrong-kind change is refused, the last to leave
+    saves; a cross-site upgrade is refused; a save from elsewhere ends
+    the session; a person who may only read watches, and a stranger
+    gets no session; a file that doesn't open has no session;
+  - the clamped `now`.

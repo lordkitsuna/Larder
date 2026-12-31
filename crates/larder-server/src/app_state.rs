@@ -16,6 +16,8 @@ pub struct AppState {
     pub public_origin: Option<Arc<str>>,
     /// Whether to take the client's address from `X-Forwarded-For` (D-038).
     pub trust_proxy: bool,
+    /// The live editing sessions (D-110).
+    pub live: Arc<crate::live::LiveHub>,
 }
 
 impl FromRef<AppState> for LeptosOptions {

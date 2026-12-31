@@ -9,6 +9,7 @@ mod config;
 mod download_headers;
 mod health;
 mod jobs;
+mod live;
 mod origin_check;
 mod pdf_text;
 mod router;

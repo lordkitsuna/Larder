@@ -10,6 +10,8 @@ publish.workspace = true
 # writing them without losing anything, for the editors in the browser
 # (through larder-wasm) and previews and search on the server. No I/O.
 [dependencies]
+# The live session's messages (D-110).
+ciborium.workspace = true
 # zip's deflate goes through flate2; its Rust backend builds for WASM too.
 flate2 = { workspace = true, features = ["rust_backend"] }
 quick-xml.workspace = true
@@ -17,10 +19,6 @@ quick-xml.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 zip = { workspace = true, features = ["deflate-flate2"] }
-
-[dev-dependencies]
-# Operations round trip as the live protocol sends them (D-108).
-ciborium.workspace = true
 
 [lints]
 workspace = true

@@ -89,7 +89,7 @@ pub async fn document_preview(
 /// The bytes of the document at `path` (its `version`, else the current
 /// one) and the version read; `None` if it is larger than
 /// [`DOCUMENT_PREVIEW_BYTES`].
-async fn read_document(
+pub(crate) async fn read_document(
     database: &Database,
     store: Arc<ChunkStore>,
     user: &UserRecord,

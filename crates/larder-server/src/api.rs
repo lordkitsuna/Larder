@@ -64,6 +64,7 @@ pub fn routes() -> Router<AppState> {
         .route("/libraries/{library}/picture", get(document_picture))
         .route("/libraries/{library}/export", get(document_export))
         .route("/libraries/{library}/zip", get(download_zip))
+        .route("/libraries/{library}/live", get(crate::live::live))
         // Encrypted libraries: sealed bytes for the browser (D-042).
         .route("/libraries/{library}/sealed", get(sealed_file))
         .route("/libraries/{library}/sealed/chunks", get(sealed_chunks))
@@ -84,7 +85,7 @@ pub fn routes() -> Router<AppState> {
 
 /// A failed API call: a status and `{"error": "..."}`.
 #[derive(Debug)]
-pub struct ApiError(StatusCode, String);
+pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -151,7 +152,7 @@ impl<S: Send + Sync> FromRequestParts<S> for SignedIn {
     }
 }
 
-fn library_id(text: &str) -> Result<LibraryId, ApiError> {
+pub(crate) fn library_id(text: &str) -> Result<LibraryId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::from(FilesError::LibraryNotFound))
 }
@@ -169,7 +170,7 @@ fn chunk_ids(texts: &[String]) -> Result<Vec<ChunkId>, ApiError> {
     texts.iter().map(|text| chunk_id(text)).collect()
 }
 
-fn entry_path(text: &str) -> Result<EntryPath, ApiError> {
+pub(crate) fn entry_path(text: &str) -> Result<EntryPath, ApiError> {
     text.parse()
         .map_err(|error| ApiError::from(FilesError::InvalidName(error)))
 }

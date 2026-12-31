@@ -650,8 +650,22 @@ fn edit_together(seed: u64, browsers: usize, steps: u32) {
             Message::Refused => replica.refused(NOW),
         }
     };
-    for _ in 0..steps {
-        let who = random.index(browsers);
+    for step in 0..steps {
+        if step == steps / 2 {
+            // Someone joins from the server's copy as saved.
+            people.push(Browser {
+                replica: SheetReplica::new(
+                    Spreadsheet::open(
+                        &server.spreadsheet().to_bytes().expect("saved"),
+                        &Limits::default(),
+                    )
+                    .expect("opens"),
+                    server.revision(),
+                ),
+                inbox: VecDeque::new(),
+            });
+        }
+        let who = random.index(people.len());
         match random.below(10) {
             0..=3 => {
                 let replica = &mut people[who].replica;
@@ -685,7 +699,7 @@ fn edit_together(seed: u64, browsers: usize, steps: u32) {
             break;
         }
         serve(&mut server, &mut people, &mut to_server);
-        for who in 0..browsers {
+        for who in 0..people.len() {
             while !people[who].inbox.is_empty() {
                 deliver(&mut people, who);
             }

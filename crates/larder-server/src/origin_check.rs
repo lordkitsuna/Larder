@@ -49,6 +49,13 @@ fn redacted(path: &str) -> String {
         .join("/")
 }
 
+/// Whether a request says it comes from Larder's own pages: it must send
+/// `Origin`, as browsers always do for a WebSocket, and that must be ours.
+#[must_use]
+pub(crate) fn is_own_origin(headers: &HeaderMap, public_origin: Option<&str>) -> bool {
+    headers.contains_key(header::ORIGIN) && is_same_origin(headers, public_origin)
+}
+
 fn is_same_origin(headers: &HeaderMap, public_origin: Option<&str>) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return headers

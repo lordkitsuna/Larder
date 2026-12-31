@@ -48,6 +48,7 @@ pub fn router(config: &Config, services: Services) -> Router {
         services,
         public_origin: config.public_origin().map(Arc::from),
         trust_proxy: config.trust_proxy,
+        live: Arc::default(),
     };
     let context_services = state.services.clone();
 

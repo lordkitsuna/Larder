@@ -6,6 +6,7 @@ use larder_odf::Align;
 use larder_odf::Applied;
 use larder_odf::Bias;
 use larder_odf::Editor;
+use larder_odf::Limits;
 use larder_odf::ListKind;
 use larder_odf::ParagraphKind;
 use larder_odf::PlacedOp;
@@ -564,8 +565,22 @@ fn edit_together(seed: u64, browsers: usize, steps: u32) {
             Message::Refused => replica.refused(),
         }
     };
-    for _ in 0..steps {
-        let who = random.below(browsers);
+    for step in 0..steps {
+        if step == steps / 2 {
+            // Someone joins from the server's copy as saved.
+            people.push(Browser {
+                replica: TextReplica::new(
+                    Editor::open(
+                        &server.editor().to_bytes().expect("saved"),
+                        &Limits::default(),
+                    )
+                    .expect("opens"),
+                    server.revision(),
+                ),
+                inbox: VecDeque::new(),
+            });
+        }
+        let who = random.below(people.len());
         match random.below(10) {
             0..=3 => {
                 let replica = &mut people[who].replica;
@@ -599,7 +614,7 @@ fn edit_together(seed: u64, browsers: usize, steps: u32) {
             break;
         }
         serve(&mut server, &mut people, &mut to_server);
-        for who in 0..browsers {
+        for who in 0..people.len() {
             while !people[who].inbox.is_empty() {
                 deliver(&mut people, who);
             }
