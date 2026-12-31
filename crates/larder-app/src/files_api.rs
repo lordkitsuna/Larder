@@ -602,17 +602,23 @@ pub async fn create_file(
     .map_err(server::files_error)
 }
 
-/// Makes a new, empty text document in the folder `parent`, named `name`
-/// (".odt" added if missing; "Untitled document" if empty), or the first
-/// free "name (n).odt" (D-079).
+/// Makes a new, empty office file in the folder `parent`, named `name`,
+/// or the first free "name (n).ext" (D-079): a spreadsheet if `kind` is
+/// [`NewKind::Spreadsheet`] (".ods" added if missing; "Untitled spreadsheet" if
+/// empty; D-104), else a text document (".odt"; "Untitled document").
 #[server(endpoint = "create_document")]
 pub async fn create_document(
     library_id: String,
     parent: String,
     name: String,
+    #[server(default)] kind: NewKind,
 ) -> Result<NewDocument, ServerFnError> {
     let (services, user) = crate::auth::signed_in()?;
-    let name = document_name(&name)
+    let kind = match kind {
+        NewKind::Text => larder_service::OfficeKind::Text,
+        NewKind::Spreadsheet => larder_service::OfficeKind::Spreadsheet,
+    };
+    let name = document_name(&name, kind)
         .parse::<larder_core::EntryName>()
         .map_err(|error| server::files_error(larder_service::FilesError::InvalidName(error)))?;
     let folder = server::entry_path(&parent)?;
@@ -623,6 +629,7 @@ pub async fn create_document(
         server::library_id(&library_id)?,
         &folder,
         &name,
+        kind,
     )
     .await
     .map_err(server::files_error)?;
@@ -662,6 +669,18 @@ pub async fn open_word_file(
     })
 }
 
+/// What [`create_document`] makes: a text document unless the form says
+/// otherwise; a value it doesn't know is refused.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NewKind {
+    /// A text document (`.odt`).
+    #[default]
+    Text,
+    /// A spreadsheet (`.ods`).
+    Spreadsheet,
+}
+
 /// A document [`create_document`] made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewDocument {
@@ -670,20 +689,24 @@ pub struct NewDocument {
     pub path: String,
 }
 
-/// The file name for a new document called `name`.
+/// The file name for a new office file of `kind` called `name`.
 #[cfg(any(feature = "ssr", test))]
-fn document_name(name: &str) -> String {
+fn document_name(name: &str, kind: larder_service::OfficeKind) -> String {
+    let (extension, untitled) = match kind {
+        larder_service::OfficeKind::Text => (".odt", "Untitled document"),
+        larder_service::OfficeKind::Spreadsheet => (".ods", "Untitled spreadsheet"),
+    };
     let name = name.trim();
-    let has_extension = name.to_ascii_lowercase().ends_with(".odt");
+    let has_extension = name.to_ascii_lowercase().ends_with(extension);
     let stem = if has_extension {
-        &name[..name.len() - ".odt".len()]
+        &name[..name.len() - extension.len()]
     } else {
         name
     };
     match (stem.trim().is_empty(), has_extension) {
-        (true, _) => "Untitled document.odt".to_owned(),
+        (true, _) => format!("{untitled}{extension}"),
         (false, true) => name.to_owned(),
-        (false, false) => format!("{name}.odt"),
+        (false, false) => format!("{name}{extension}"),
     }
 }
 
@@ -1363,11 +1386,18 @@ mod tests {
     }
 
     #[test]
-    fn new_documents_are_named_odt() {
-        assert_eq!(document_name("  "), "Untitled document.odt");
-        assert_eq!(document_name("Plan"), "Plan.odt");
-        assert_eq!(document_name("Plan.ODT"), "Plan.ODT");
-        assert_eq!(document_name("v1.2"), "v1.2.odt");
-        assert_eq!(document_name(".odt"), "Untitled document.odt");
+    fn new_office_files_are_named_for_their_kind() {
+        let text = larder_service::OfficeKind::Text;
+        assert_eq!(document_name("  ", text), "Untitled document.odt");
+        assert_eq!(document_name("Plan", text), "Plan.odt");
+        assert_eq!(document_name("Plan.ODT", text), "Plan.ODT");
+        assert_eq!(document_name("v1.2", text), "v1.2.odt");
+        assert_eq!(document_name(".odt", text), "Untitled document.odt");
+        let sheet = larder_service::OfficeKind::Spreadsheet;
+        assert_eq!(document_name(" ", sheet), "Untitled spreadsheet.ods");
+        assert_eq!(document_name("Budget", sheet), "Budget.ods");
+        assert_eq!(document_name("Budget.ODS", sheet), "Budget.ODS");
+        assert_eq!(document_name("Budget.odt", sheet), "Budget.odt.ods");
+        assert_eq!(document_name(" Budget.ods ", sheet), "Budget.ods");
     }
 }

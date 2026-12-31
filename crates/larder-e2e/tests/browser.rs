@@ -2809,6 +2809,65 @@ async fn pictures_show_in_documents() {
 }
 
 #[tokio::test]
+async fn new_spreadsheets_open_for_editing() {
+    let harness = Harness::start("newsheet").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Sums").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Sums").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    mark_page(page).await;
+    click_text(page, ".toolbar button", "+ New Spreadsheet").await;
+    type_into(page, ".modal input[name=name]", "Budget").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "decodeURIComponent(location.search).includes('?p=/Budget.ods')",
+    )
+    .await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    assert_not_reloaded(page, "A new spreadsheet").await;
+    assert_eq!(
+        texts(page, ".sheet-tabs button.sheet-tab:not(.add-sheet)").await,
+        ["Sheet1"]
+    );
+    let cell = ".sheet-edit tr[data-r=\"0\"] td[data-c=\"0\"]";
+    click(page, cell).await;
+    page.find_element(".sheet-edit")
+        .await
+        .expect("the grid is there")
+        .type_str("42")
+        .await
+        .expect("typing works");
+    page.find_element(".formula-input")
+        .await
+        .expect("the formula bar is there")
+        .press_key("Enter")
+        .await
+        .expect("Enter works");
+    wait_for_text(page, cell, "42").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    wait_for_text(page, cell, "42").await;
+
+    // A second, unnamed: the default name.
+    click_text(page, ".breadcrumbs a.crumb", "Sums").await;
+    wait_for_text(page, "a.item-name", "Budget.ods").await;
+    click_text(page, ".toolbar button", "+ New Spreadsheet").await;
+    click(page, ".modal button[type=submit]").await;
+    wait_until(
+        page,
+        "decodeURIComponent(location.search).includes('?p=/Untitled spreadsheet.ods')",
+    )
+    .await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn new_documents_open_for_editing() {
     let harness = Harness::start("newdocument").await;
     harness.log_in().await;

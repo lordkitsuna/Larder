@@ -57,6 +57,7 @@ enum Dialog {
     NewFolder,
     NewFile,
     NewDocument,
+    NewSpreadsheet,
     Rename(EntryInfo),
     /// Names of the folder's entries to move.
     Move(Vec<String>),
@@ -171,7 +172,10 @@ pub fn LibraryPage() -> impl IntoView {
     let navigate = use_navigate();
     Effect::new(move |_| {
         if let Some(Ok(document)) = create_document.value().get()
-            && dialog.get_untracked() == Some(Dialog::NewDocument)
+            && matches!(
+                dialog.get_untracked(),
+                Some(Dialog::NewDocument | Dialog::NewSpreadsheet)
+            )
         {
             dialog.set(None);
             navigate(
@@ -317,6 +321,22 @@ pub fn LibraryPage() -> impl IntoView {
                             <label class="field">
                                 <span>"Name"</span>
                                 <input type="text" name="name" placeholder="Untitled document" autofocus/>
+                            </label>
+                            <ActionError value=create_document.value()/>
+                            <DialogButtons submit="Create" on_cancel=close pending=create_document.pending()/>
+                        </ActionForm>
+                    </Modal>
+                }
+                .into_any(),
+                Dialog::NewSpreadsheet => view! {
+                    <Modal title="New Spreadsheet".to_owned() on_close=close>
+                        <ActionForm action=create_document>
+                            <input type="hidden" name="library_id" value=id/>
+                            <input type="hidden" name="parent" value=path()/>
+                            <input type="hidden" name="kind" value="spreadsheet"/>
+                            <label class="field">
+                                <span>"Name"</span>
+                                <input type="text" name="name" placeholder="Untitled spreadsheet" autofocus/>
                             </label>
                             <ActionError value=create_document.value()/>
                             <DialogButtons submit="Create" on_cancel=close pending=create_document.pending()/>
@@ -530,6 +550,7 @@ fn FolderView(
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFolder)>"+ New Folder"</button>
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewFile)>"+ New File"</button>
                                 <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewDocument)>"+ New Document"</button>
+                                <button type="button" class="button subtle" on:click=move |_| open(Dialog::NewSpreadsheet)>"+ New Spreadsheet"</button>
                             })}
                             {whole.then(|| view! {
                                 <a class="button subtle" href=changes title="The library's changes and snapshots">"History"</a>

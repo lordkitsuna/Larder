@@ -385,9 +385,18 @@ pub async fn import_word_file(
     .map(Some)
 }
 
-/// Makes a new, empty text document (A4, one paragraph) named `name` in
-/// `folder`, or "name (n).ext" if the name is taken (D-079). Not in
-/// encrypted libraries, whose content only browsers write (D-041).
+/// What kind of new office file to make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfficeKind {
+    /// A text document: A4, one empty paragraph (D-079).
+    Text,
+    /// A spreadsheet of one empty sheet, "Sheet1" (D-104).
+    Spreadsheet,
+}
+
+/// Makes a new, empty office file of `kind` named `name` in `folder`, or
+/// "name (n).ext" if the name is taken (D-079). Not in encrypted
+/// libraries, whose content only browsers write (D-041).
 pub async fn create_document(
     database: &Database,
     writer: &ChunkWriter,
@@ -395,16 +404,20 @@ pub async fn create_document(
     id: LibraryId,
     folder: &EntryPath,
     name: &EntryName,
+    kind: OfficeKind,
 ) -> Result<CommittedFile, FilesError> {
     // Checked first, before any work: the upload checks again.
     crate::libraries::writable(database, user, id)
         .await?
         .plain()?;
     // Zipping is blocking work.
-    let bytes = tokio::task::spawn_blocking(|| larder_odf::Editor::blank().to_bytes())
-        .await
-        .map_err(|error| FilesError::Storage(error.to_string()))?
-        .map_err(|error| FilesError::Storage(error.to_string()))?;
+    let bytes = tokio::task::spawn_blocking(move || match kind {
+        OfficeKind::Text => larder_odf::Editor::blank().to_bytes(),
+        OfficeKind::Spreadsheet => larder_odf::Spreadsheet::new().to_bytes(),
+    })
+    .await
+    .map_err(|error| FilesError::Storage(error.to_string()))?
+    .map_err(|error| FilesError::Storage(error.to_string()))?;
     let body = futures::stream::iter([Ok::<_, Infallible>(bytes)]);
     crate::uploads::upload_stream_as(
         database,

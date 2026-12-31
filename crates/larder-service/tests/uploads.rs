@@ -1478,15 +1478,29 @@ async fn new_documents_are_blank_and_never_replace_a_file(pool: PgPool) {
         .unwrap()
         .id;
     let name: larder_core::EntryName = "Notes.odt".parse().unwrap();
-    let first =
-        larder_service::create_document(&database, &store.writer, &alice, id, &path("/"), &name)
-            .await
-            .expect("a document is made");
+    let first = larder_service::create_document(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/"),
+        &name,
+        larder_service::OfficeKind::Text,
+    )
+    .await
+    .expect("a document is made");
     assert_eq!(first.name.as_str(), "Notes.odt");
-    let second =
-        larder_service::create_document(&database, &store.writer, &alice, id, &path("/"), &name)
-            .await
-            .expect("a second one is made");
+    let second = larder_service::create_document(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/"),
+        &name,
+        larder_service::OfficeKind::Text,
+    )
+    .await
+    .expect("a second one is made");
     assert_eq!(second.name.as_str(), "Notes (1).odt", "the first is kept");
     let content = read_back(&database, &store, &alice, id, "/Notes.odt").await;
     let editor = larder_odf::Editor::open(&content, &larder_odf::Limits::default())
@@ -1499,11 +1513,40 @@ async fn new_documents_are_blank_and_never_replace_a_file(pool: PgPool) {
         .await
         .expect("the folder is made");
     let plan: larder_core::EntryName = "Plan.odt".parse().unwrap();
-    let made =
-        larder_service::create_document(&database, &store.writer, &alice, id, &path("/"), &plan)
-            .await
-            .expect("a document beside the folder is made");
+    let made = larder_service::create_document(
+        &database,
+        &store.writer,
+        &alice,
+        id,
+        &path("/"),
+        &plan,
+        larder_service::OfficeKind::Text,
+    )
+    .await
+    .expect("a document beside the folder is made");
     assert_eq!(made.name.as_str(), "Plan (1).odt");
+
+    // A spreadsheet: one empty sheet, kept beside a file of its name.
+    let budget: larder_core::EntryName = "Budget.ods".parse().unwrap();
+    for expected in ["Budget.ods", "Budget (1).ods"] {
+        let made = larder_service::create_document(
+            &database,
+            &store.writer,
+            &alice,
+            id,
+            &path("/"),
+            &budget,
+            larder_service::OfficeKind::Spreadsheet,
+        )
+        .await
+        .expect("a spreadsheet is made");
+        assert_eq!(made.name.as_str(), expected);
+    }
+    let content = read_back(&database, &store, &alice, id, "/Budget.ods").await;
+    let spreadsheet = larder_odf::Spreadsheet::open(&content, &larder_odf::Limits::default())
+        .expect("the new spreadsheet opens");
+    let names: Vec<&str> = spreadsheet.sheets().map(larder_odf::Sheet::name).collect();
+    assert_eq!(names, ["Sheet1"]);
 
     // Not in an encrypted library: the server can't write its content.
     let key = larder_crypto::Key::from_bytes([9; 32]);
@@ -1527,6 +1570,7 @@ async fn new_documents_are_blank_and_never_replace_a_file(pool: PgPool) {
         secrets,
         &path("/"),
         &name,
+        larder_service::OfficeKind::Text,
     )
     .await;
     assert!(matches!(refused, Err(FilesError::Encrypted)), "{refused:?}");

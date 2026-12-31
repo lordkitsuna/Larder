@@ -7,6 +7,7 @@ pub use documents::DocumentExport;
 pub use documents::DocumentPicture;
 pub use documents::DocumentPreview;
 pub use documents::ExportFormat;
+pub use documents::OfficeKind;
 pub use documents::create_document;
 pub use documents::document_export;
 pub use documents::document_picture;

@@ -1124,3 +1124,7 @@ The spreadsheet editor has a formatting toolbar: bold, italic,
 underline, strikethrough, size, colours, alignment, wrapping, merging,
 borders and number formats; the grid now draws borders and vertical
 alignment (D-103).
+
+## 16.3e New spreadsheets (2026-12-31)
+"+ New Spreadsheet" in a folder makes an empty spreadsheet and opens it
+in the editor (D-104).

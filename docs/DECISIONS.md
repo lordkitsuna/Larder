@@ -3748,3 +3748,21 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   The e2e test makes a cell bold and not, italic, two cells
   percentages, borders and a background, merges four cells and splits
   them, without a page load, and reloads to find it saved.
+
+## D-104 New spreadsheets (2026-12-31)
+- Context: step 16.3e. Folders make new documents (D-079); spreadsheets
+  should be made the same way.
+- Decision: "+ New Spreadsheet" in a folder's toolbar makes a
+  spreadsheet of one empty sheet, "Sheet1", and opens it in the editor.
+  The service's `create_document` takes an `OfficeKind` (text or
+  spreadsheet) and keeps D-079's rules: ".ods" added if missing,
+  "Untitled spreadsheet" for an empty name, "name (n).ods" if taken,
+  written through the upload path, refused in encrypted libraries
+  (16.3h brings those). The server function takes `kind` (`text` or
+  `spreadsheet`, refusing others) from a hidden field, text if absent, and the dialog opens the new file only while
+  it is still open. 16.3e as first planned is split: downloads 16.3f,
+  `.xlsx` copies 16.3g, encrypted libraries 16.3h.
+- Consequences: a database test makes two spreadsheets of a name and
+  reads the first back; a unit test covers the names; the e2e test
+  makes one, types, saves and reloads, without a page load, and makes
+  an unnamed one.
