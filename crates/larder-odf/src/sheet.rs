@@ -206,6 +206,9 @@ pub enum SheetError {
     /// a default namespace only).
     #[error("the file's manifest can't list a new part")]
     Unlistable,
+    /// A formula typed that Larder doesn't read.
+    #[error("not a formula Larder reads")]
+    BadFormula,
     /// A sheet name another sheet has, or that can't be one.
     #[error("not a name a sheet can have here")]
     BadName,
@@ -706,6 +709,92 @@ impl Sheet {
         });
     }
 
+    /// The cells of `rows` and `columns` (within [`MAX_ROWS`] and
+    /// [`MAX_COLUMNS`]), row by row, each with its style: its own, else
+    /// its row's or its column's default. One walk down to the window's
+    /// last row; rows before it are only counted.
+    pub fn window(&self, rows: Range<u32>, columns: Range<u32>) -> Vec<WindowRow> {
+        let rows = rows.start.min(MAX_ROWS)..rows.end.min(MAX_ROWS);
+        let columns = columns.start.min(MAX_COLUMNS)..columns.end.min(MAX_COLUMNS);
+        let column_styles = self.column_cell_styles();
+        let column_style = |column: u32| {
+            let at = column_styles.partition_point(|(run, _)| run.end <= column);
+            column_styles
+                .get(at)
+                .filter(|(run, _)| run.contains(&column))
+                .and_then(|(_, style)| style.clone())
+        };
+        let mut window: Vec<WindowRow> = Vec::new();
+        let mut start: u64 = 0;
+        walk_rows(
+            &self.element.children,
+            &mut start,
+            u64::from(rows.end),
+            &mut |row, from, repeat| {
+                let first = from.max(u64::from(rows.start));
+                let last = from.saturating_add(repeat).min(u64::from(rows.end));
+                if first >= last {
+                    return;
+                }
+                let row_style = row
+                    .attribute(namespace::TABLE, "default-cell-style-name")
+                    .map(str::to_owned);
+                let mut line = Vec::new();
+                let mut column: u64 = 0;
+                for cell in row_cells(row) {
+                    let across = CELLS.repeat(cell);
+                    let cell_end = column.saturating_add(across);
+                    let first_column = column.max(u64::from(columns.start));
+                    let last_column = cell_end.min(u64::from(columns.end));
+                    if first_column < last_column {
+                        let read = window_cell(read_cell(cell));
+                        for at in first_column..last_column {
+                            let at = clamp(at, MAX_COLUMNS);
+                            let style = read
+                                .style
+                                .clone()
+                                .or_else(|| row_style.clone())
+                                .or_else(|| column_style(at));
+                            line.push((read.clone(), style));
+                        }
+                    }
+                    column = cell_end;
+                    if column >= u64::from(columns.end) {
+                        break;
+                    }
+                }
+                // Past the row's last cell: empty, in its row's or column's
+                // style.
+                let have = u32::try_from(line.len()).unwrap_or(u32::MAX);
+                for at in columns.start.saturating_add(have)..columns.end {
+                    line.push((
+                        Cell::empty(),
+                        row_style.clone().or_else(|| column_style(at)),
+                    ));
+                }
+                let band = band(row);
+                for _ in first..last {
+                    window.push(WindowRow {
+                        band: band.clone(),
+                        cells: line.clone(),
+                    });
+                }
+            },
+        );
+        // Past the sheet's last row.
+        let have = u32::try_from(window.len()).unwrap_or(u32::MAX);
+        for _ in rows.start.saturating_add(have)..rows.end {
+            window.push(WindowRow {
+                band: Band::default(),
+                cells: columns
+                    .clone()
+                    .map(|at| (Cell::empty(), column_style(at)))
+                    .collect(),
+            });
+        }
+        window
+    }
+
     /// The columns' default cell styles, run by run, within
     /// [`MAX_COLUMNS`]: one pass over the columns.
     pub(crate) fn column_cell_styles(&self) -> Vec<(Range<u32>, Option<String>)> {
@@ -881,6 +970,34 @@ impl Sheet {
         write_value(cell, value, formula, shown, &prefixes);
         Ok(())
     }
+}
+
+/// The most characters of a cell's shown text a window keeps: a grid
+/// shows no more, and a long text repeated over a window would
+/// otherwise be copied into every cell of it.
+pub(crate) const MAX_WINDOW_TEXT: usize = 300;
+
+/// `cell` as a window holds it: its shown text cut to
+/// [`MAX_WINDOW_TEXT`] characters, and a text value's kind kept without
+/// its text (the formula bar reads the cell itself).
+fn window_cell(mut cell: Cell) -> Cell {
+    if let Some((cut, _)) = cell.text.char_indices().nth(MAX_WINDOW_TEXT) {
+        cell.text.truncate(cut);
+    }
+    if let CellValue::Text(text) = &mut cell.value {
+        text.clear();
+    }
+    cell
+}
+
+/// A row of [`Sheet::window`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowRow {
+    /// The row's style and visibility.
+    pub band: Band,
+    /// Its cells in the window, each with its style; their text cut
+    /// short ([`MAX_WINDOW_TEXT`]).
+    pub cells: Vec<(Cell, Option<String>)>,
 }
 
 /// What [`Sheet::for_each_cell_run`] calls: the rows and columns of a
@@ -1442,6 +1559,32 @@ fn for_each_band(
             *start = start.saturating_add(repeat);
         } else if axis.is_group(element) {
             for_each_band(&element.children, axis, start, visit);
+        }
+    }
+}
+
+/// Calls `visit` with each row run among `children` (through groups),
+/// where it starts (from `start`) and how many rows it stands for, until
+/// the run starting at or past `end`.
+fn walk_rows(
+    children: &[Node],
+    start: &mut u64,
+    end: u64,
+    visit: &mut dyn FnMut(&Element, u64, u64),
+) {
+    for node in children {
+        if *start >= end {
+            return;
+        }
+        let Node::Element(element) = node else {
+            continue;
+        };
+        if ROWS.is_item(element) {
+            let repeat = ROWS.repeat(element);
+            visit(element, *start, repeat);
+            *start = start.saturating_add(repeat);
+        } else if ROWS.is_group(element) {
+            walk_rows(&element.children, start, end, visit);
         }
     }
 }

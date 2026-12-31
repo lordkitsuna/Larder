@@ -37,6 +37,7 @@ mod shared_page;
 mod sharing_api;
 mod shell;
 mod snapshots_page;
+mod spreadsheet_editor;
 mod text_editor;
 mod trash_page;
 mod two_factor;

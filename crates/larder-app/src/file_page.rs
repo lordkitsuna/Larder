@@ -174,6 +174,11 @@ fn FileView(preview: FileShown) -> impl IntoView {
     let editable = (viewer == Viewer::Document && !word && can_write)
         .then(|| html.clone().zip(version))
         .flatten();
+    // OpenDocument spreadsheets open for editing for those who may
+    // change them (D-099).
+    let sheet_editable = (viewer == Viewer::Spreadsheet && can_write && is_ods(&name))
+        .then(|| html.clone().zip(version))
+        .flatten();
     // Text and Markdown up to 1 MiB open in the plain editor, asked for
     // (D-087).
     let editing = source.is_some();
@@ -204,6 +209,10 @@ fn FileView(preview: FileShown) -> impl IntoView {
             }
         });
     let body = match (editable, source.zip(version)) {
+        _ if let Some((html, version)) = sheet_editable => view! {
+            <crate::spreadsheet_editor::SpreadsheetEditor library_id=library.id.clone() path=path.clone() html version/>
+        }
+        .into_any(),
         (Some((html, version)), _) => view! {
             <crate::document_editor::DocumentEditor library_id=library.id.clone() path=path.clone() html version/>
         }
@@ -396,4 +405,11 @@ fn ImageView(source: String, name: String) -> impl IntoView {
             <img class="preview-image" src=source alt=name on:click=toggle/>
         </div>
     }
+}
+
+/// Whether `name` is an OpenDocument spreadsheet's, which the
+/// spreadsheet editor opens (D-099).
+fn is_ods(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ods"))
 }

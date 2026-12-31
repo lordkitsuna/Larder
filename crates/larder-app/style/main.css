@@ -2667,6 +2667,99 @@ tr.selected .star,
   text-align: right;
 }
 
+/* The spreadsheet editor: a formula bar over a window of the sheet,
+   its tabs below (D-099). */
+.formula-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.cell-name {
+  min-width: 72px;
+  padding: 4px 8px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  background: #f7f7f7;
+  font-size: 13px;
+  text-align: center;
+}
+
+.formula-input {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  font-family: monospace;
+  font-size: 13px;
+  line-height: 18px;
+  height: 28px;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.cell-problem {
+  margin: 0 0 6px;
+}
+
+.sheet-edit {
+  width: auto;
+  height: 70vh;
+  outline: none;
+}
+
+.sheet-edit:focus-visible {
+  border-color: var(--accent);
+}
+
+.sheet-edit .sheet-grid {
+  table-layout: fixed;
+  user-select: none;
+  cursor: cell;
+}
+
+.sheet-edit .sheet-grid col {
+  width: 88px;
+}
+
+.sheet-edit .sheet-grid col.sheet-heads {
+  width: 48px;
+}
+
+.sheet-edit .sheet-grid td {
+  height: 20px;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+.sheet-edit .sheet-grid td.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sheet-editor .sheet-tabs {
+  margin: 8px 0 0;
+}
+
+.sheet-tab {
+  padding: 4px 12px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  color: var(--text);
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sheet-tab.shown {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .sheet-note {
   margin: 8px 0 0;
   color: var(--text-muted);

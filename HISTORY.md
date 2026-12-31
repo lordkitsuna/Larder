@@ -1091,3 +1091,11 @@ SUM to VLOOKUP, with LibreOffice's error values. A recalculation works
 every formula out in dependency order, gives cycles `Err:522`, and keeps
 the saved result of any function it doesn't know yet. Checked against
 134 formulas LibreOffice worked out (D-098).
+
+## 16.3a The spreadsheet editor begins (2026-12-30)
+Writers open `.ods` files in an editor: a grid drawn a window at a time
+as it scrolls, cells selected by mouse or keys, and a formula bar where
+values and formulas are typed as LibreOffice takes them (`=SUM(A1:B2)`,
+`12%`, `2024-03-01`). Formulas are worked out again in the browser.
+Changes save a few seconds later, over the version read; if someone
+else saved first, they can go to a copy (D-099).

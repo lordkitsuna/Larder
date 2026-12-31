@@ -518,11 +518,22 @@ impl Spreadsheet {
     /// number format takes them (a date, a duration, a percentage, an
     /// amount), errors as their text.
     fn cell_value(&self, outcome: &recalc::Outcome, format: Option<&str>) -> CellValue {
+        self.typed_value(&outcome.value, format, &outcome.saved)
+    }
+
+    /// `value` as a cell whose data style is `format` holds it, `saved`
+    /// the value it had (for its currency).
+    pub(crate) fn typed_value(
+        &self,
+        value: &Value,
+        format: Option<&str>,
+        saved: &CellValue,
+    ) -> CellValue {
         let kind = format
             .and_then(|name| self.data_styles.get(name))
             .map(|format| format.kind);
         let null_date = self.data_styles.null_date();
-        match &outcome.value {
+        match value {
             Value::Empty => CellValue::Number(0.0),
             Value::Number(n) => match kind {
                 Some(FormatKind::Date) => data_style::serial_text(*n, null_date)
@@ -533,7 +544,7 @@ impl Spreadsheet {
                 Some(FormatKind::Percentage) => CellValue::Percentage(*n),
                 Some(FormatKind::Currency) => CellValue::Currency {
                     amount: *n,
-                    currency: match &outcome.saved {
+                    currency: match saved {
                         CellValue::Currency { currency, .. } => currency.clone(),
                         _ => String::new(),
                     },
@@ -544,6 +555,11 @@ impl Spreadsheet {
             Value::Boolean(yes) => CellValue::Boolean(*yes),
             Value::Error(error) => CellValue::Error(error.text().to_owned()),
         }
+    }
+
+    /// The style sheet the cells' formats are read from.
+    pub(crate) fn style_sheet(&self) -> &StyleSheet {
+        &self.style_sheet
     }
 
     /// The name of a data style showing `format`: an equal one the file

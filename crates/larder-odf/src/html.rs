@@ -712,15 +712,15 @@ fn span_area(blocks: &[Block]) -> u64 {
 
 /// CSS declarations, each value checked as it is added.
 #[derive(Debug, Default)]
-struct Css(String);
+pub(crate) struct Css(pub(crate) String);
 
 impl Css {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
     /// Adds `property: value`, where `value` is already known to be safe.
-    fn push(&mut self, property: &str, value: &str) {
+    pub(crate) fn push(&mut self, property: &str, value: &str) {
         self.0.push_str(property);
         self.0.push(':');
         self.0.push_str(value);
@@ -728,7 +728,7 @@ impl Css {
     }
 
     /// A length of at least zero.
-    fn length(&mut self, property: &str, value: &str) {
+    pub(crate) fn length(&mut self, property: &str, value: &str) {
         if is_length(value) && !value.starts_with('-') {
             self.push(property, value);
         }
@@ -743,7 +743,7 @@ impl Css {
         }
     }
 
-    fn color(&mut self, property: &str, value: &str) {
+    pub(crate) fn color(&mut self, property: &str, value: &str) {
         if is_color(value) {
             self.push(property, value);
         }
@@ -783,7 +783,7 @@ fn paragraph_css(css: &mut Css, properties: &ParagraphProperties) {
     }
 }
 
-fn text_css(css: &mut Css, properties: &TextProperties) {
+pub(crate) fn text_css(css: &mut Css, properties: &TextProperties) {
     if let Some(bold) = properties.bold {
         css.push("font-weight", if bold { "bold" } else { "normal" });
     }

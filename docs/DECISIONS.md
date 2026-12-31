@@ -3465,3 +3465,78 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   allowed formulas worked out on a 1 MiB stack, and 76,000 results
   written in a row group and along one row. Not done yet: array formulas, named ranges, the many other
   functions (each keeps its saved result until added).
+
+## D-099 Spreadsheets: the editor's grid, typing and saving (2026-12-30)
+- Context: 16.3a. Writers need to change `.ods` files in the browser;
+  the sheet model (D-095 to D-097) and formulas (D-098) already build
+  for WASM.
+- Decision:
+  - **Where it runs.** The page shows the server's preview (D-089)
+    first; the browser then fetches the version shown, opens it with
+    `larder-odf` and draws its own grid in its place. Editing, the
+    recalculation and writing the file happen in the browser; the
+    server only stores what it is sent, as for documents (D-078).
+    `.xlsx`, `.csv` and encrypted libraries are not edited yet (16.3e).
+  - **A window at a time.** `Spreadsheet::grid_html` draws at most
+    500 rows by 100 columns (the editor draws 200 by 40) as a table
+    with column letters, row numbers, `data-r`/`data-c` places, widths,
+    heights, hidden rows and columns, merges clipped to the window, and
+    each cell's shown text in its format: every style value checked by
+    the document renderer's helpers, all text escaped, 1,000 characters
+    shown per cell. `Sheet::window` reads it in one walk down to the
+    window's last row, so a window far down a million-row sheet is as
+    quick as the first. Scrolling near an edge moves the window by half
+    and keeps what is on screen where it was.
+  - **Typing** (`read_input`), as LibreOffice reads it in an English
+    locale: `=…` a formula; `'…` text as typed; numbers with commas
+    between groups of three and exponents; `12.5%`; TRUE and FALSE;
+    `2024-03-01` (with a time), and `14:30` or `36:15:05` as times;
+    anything else text. A number typed into a cell formatted as a date,
+    time, percentage or currency becomes one. `cell_input` is what the
+    formula bar shows, and reads back the same (text that would read as
+    something else gets a `'`).
+  - **Formulas as typed** (`formula_from_input`, `formula_input`): the
+    file's bracketed references (`[.A1:.B2]`, `[$'My sheet'.A1]`) are
+    shown as `A1:B2` and `$'My sheet'.A1`; typed, `,` or `;` separate
+    arguments, a sheet is `Sheet2.A1`, `'My sheet'.A1` or `Sheet2!A1`,
+    whole columns `A:A` and rows `1:3` work, function names go to
+    capitals, and the result must pass `Formula::parse`; a formula that
+    doesn't is refused in the formula bar (`SheetError::BadFormula`),
+    which keeps it to be put right. Text in quotes is never rewritten.
+  - **Entering** (`Spreadsheet::enter`) sets the cell and recalculates;
+    on any error the spreadsheet is as it was. A new formula whose
+    function Larder doesn't know shows `#NAME?` until LibreOffice works
+    it out.
+  - **Keys**: arrows, Tab and Enter (Shift back) move; a character
+    types over the cell; F2 or a double click edits it; Delete empties
+    it; Enter or Tab in the formula bar writes it and moves on, Escape
+    puts it back; Ctrl+S saves now.
+  - **Saving** as the other editors (D-075, D-087): a few seconds after
+    the last change, over the version read; a newer version stops the
+    saves and offers a copy; leaving the page saves what is left, a
+    copy included. A cell is written only if the formula bar was typed
+    in, so passing through a cell changes nothing; the bar is a text
+    area, so line breaks are kept (Alt+Enter adds one). During a
+    conflict a change typed in the bar isn't written, and the bar says
+    so.
+  - **Bounds.** A window keeps 300 characters of each cell's shown text
+    and none of a text value (the formula bar reads the cell itself),
+    so a long text repeated over a whole sheet costs no more than a
+    short one. A formula of another namespace (`msoxl:=…`) is shown as
+    stored and can't be edited into text.
+- Consequences: unit tests cover formulas typed and shown (12 forms and
+  8 refused), all 134 formulas of the LibreOffice fixture shown and read
+  back to the same formula, 21 kinds of typed values, the formula bar
+  round trip, entering and recalculating, a number typed into a date
+  cell, the grid's escaping, styles, merges (clipped, and cells a span covers
+  that the file doesn't mark), hidden columns and limits, 500,000
+  characters repeated over a million rows, and a window at
+  the far corner of a 1,048,570-row by 16,384-column sheet. An e2e test
+  edits LibreOffice's budget: a value and what uses it, a formula, a
+  refused formula, a reload, the other sheet, scrolling the window on,
+  a multi-line cell passed through unchanged, and a conflict saved as a
+  copy. Known gaps: a long run of hidden rows can leave a window too
+  short to scroll (keys still move it); the save logic is a near copy
+  of the text editor's, to be shared in its own change. Not done yet: ranges, fill, copy and
+  paste, undo, inserting rows and columns, sheet operations, sorting,
+  the formatting toolbar.

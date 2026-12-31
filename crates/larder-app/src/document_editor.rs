@@ -546,6 +546,7 @@ pub async fn read_sealed(library: &str, path: &str) -> Result<SealedReading, Str
 
 pub(crate) use client::Put;
 pub(crate) use client::copy_name;
+pub(crate) use client::fetch_version;
 pub(crate) use client::put_file;
 pub(crate) use client::stamp;
 
@@ -2335,7 +2336,11 @@ mod client {
     }
 
     /// The bytes of `version` of the file.
-    async fn fetch_version(library: &str, path: &str, version: i64) -> Result<Vec<u8>, String> {
+    pub(crate) async fn fetch_version(
+        library: &str,
+        path: &str,
+        version: i64,
+    ) -> Result<Vec<u8>, String> {
         use wasm_bindgen_futures::JsFuture;
 
         let failed =
