@@ -1199,3 +1199,26 @@ are confirmed. The encrypted libraries still edit alone (D-086), and
 welcome's document, not the version it was drawn from. The browser
 bundle needs the `wasm32-unknown-unknown` Rust target, which was added
 here with `rustup target add`.
+
+## Audit follow-up: a refused undo keeps its step (2027-01-01)
+A correctness audit of Phase 17 found that `TextReplica::undo` and
+`redo` and `SheetReplica::undo` and `redo` popped their step and then
+made it, and when the making failed — a `waiting` list at its cap, or
+an operation that no longer applies — the step was silently lost: not
+back on its stack, not in redo. A refused step now goes back where it
+was, so a later undo or redo can try again; two regression tests fill
+`waiting` to its cap, refuse the undo, drain the waiting changes and
+make the step again. The rest of Phase 17 audited sound: the server
+session's ordering, saves and limits; the replicas' merge maths (the
+randomised convergence tests cover them); both editors' live wiring and
+cleanup; the e2e assertions.
+
+The two live e2e tests had a race of their own. Closing the second tab
+while it still had unsaved changes made the page ask whether to leave;
+the asking blocks a headless close, so the tab's connection stayed
+open, the session never saw it leave, and the first tab's "Also here"
+list never cleared. The documents test failed on this race on the clean
+tree too; the spreadsheet test passed only by luck, its save happening
+to finish first. Both tests now wait for the second tab to save before
+closing it, so the close is clean and the list's clearing means what it
+says.

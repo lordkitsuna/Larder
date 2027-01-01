@@ -1119,25 +1119,35 @@ impl TextReplica {
     }
 
     /// Undoes this copy's last change: `false` if there is none, or it
-    /// can't be made any more.
+    /// can't be made any more. A step that was refused stays, to be
+    /// tried again later.
     #[must_use = "a refused undo is told"]
     pub fn undo(&mut self) -> bool {
         let Some(ops) = self.undo.pop_back() else {
             return false;
         };
-        let ops = ops.into_iter().map(|placed| placed.op).collect();
-        self.edit(ops, Step::Undo).is_ok()
+        let text: Vec<TextOp> = ops.iter().map(|placed| placed.op.clone()).collect();
+        if self.edit(text, Step::Undo).is_ok() {
+            return true;
+        }
+        self.undo.push_back(ops);
+        false
     }
 
     /// Redoes the last change undone: `false` if there is none, or it
-    /// can't be made any more.
+    /// can't be made any more. A step that was refused stays, to be
+    /// tried again later.
     #[must_use = "a refused redo is told"]
     pub fn redo(&mut self) -> bool {
         let Some(ops) = self.redo.pop() else {
             return false;
         };
-        let ops = ops.into_iter().map(|placed| placed.op).collect();
-        self.edit(ops, Step::Redo).is_ok()
+        let text: Vec<TextOp> = ops.iter().map(|placed| placed.op.clone()).collect();
+        if self.edit(text, Step::Redo).is_ok() {
+            return true;
+        }
+        self.redo.push(ops);
+        false
     }
 
     /// The change to send now, with the revision it is made on, unless

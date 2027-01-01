@@ -1006,3 +1006,46 @@ fn undo_keeps_the_last_hundred_changes() {
         "the newest are undone"
     );
 }
+
+#[test]
+fn a_refused_undo_keeps_its_step() {
+    let mut replica = SheetReplica::new(budget(), 0);
+    // Fill the changes waiting to their cap, one cell each.
+    let rows = u32::try_from(larder_odf::MAX_WAITING_OPS).expect("small");
+    for row in 0..rows {
+        let enter = SheetOp::Enter {
+            sheet: 0,
+            row,
+            column: 5,
+            text: format!("{row}"),
+        };
+        replica.edit(vec![enter], NOW, Step::New).expect("made");
+    }
+    // The waiting changes are at the cap: the undo can't be made. Its
+    // step stays, not lost.
+    assert!(!replica.undo(NOW));
+    // Drain the waiting changes, as the server confirms them one batch
+    // at a time.
+    while let Some((revision, ops)) = replica.outgoing() {
+        let change = Confirmed {
+            revision: revision + 1,
+            ops,
+            now: NOW,
+        };
+        replica.confirm(&change, Received::Own).expect("confirmed");
+    }
+    // The step is still there and now it is made: the last cell filled
+    // is empty again, the ones before stay.
+    assert!(replica.undo(NOW));
+    let sheet = replica.view().sheets().next().expect("a sheet");
+    assert_eq!(
+        sheet.cell(rows - 1, 5).value,
+        CellValue::Empty,
+        "the last change is undone"
+    );
+    assert_eq!(
+        sheet.cell(rows - 2, 5).value,
+        CellValue::Number(f64::from(rows - 2)),
+        "the ones before stay"
+    );
+}

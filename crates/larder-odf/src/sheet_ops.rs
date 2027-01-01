@@ -2048,23 +2048,33 @@ impl SheetReplica {
     }
 
     /// Undoes this copy's last change: `false` if there is none, or it
-    /// can't be made any more.
+    /// can't be made any more. A step that was refused stays, to be
+    /// tried again later.
     #[must_use = "a refused undo is told"]
     pub fn undo(&mut self, now: f64) -> bool {
         let Some(ops) = self.undo.pop() else {
             return false;
         };
-        self.edit(ops, now, Step::Undo).is_ok()
+        if self.edit(ops.clone(), now, Step::Undo).is_ok() {
+            return true;
+        }
+        self.undo.push(ops);
+        false
     }
 
     /// Redoes the last change undone: `false` if there is none, or it
-    /// can't be made any more.
+    /// can't be made any more. A step that was refused stays, to be
+    /// tried again later.
     #[must_use = "a refused redo is told"]
     pub fn redo(&mut self, now: f64) -> bool {
         let Some(ops) = self.redo.pop() else {
             return false;
         };
-        self.edit(ops, now, Step::Redo).is_ok()
+        if self.edit(ops.clone(), now, Step::Redo).is_ok() {
+            return true;
+        }
+        self.redo.push(ops);
+        false
     }
 
     /// The change to send now, with the revision it is made on: the

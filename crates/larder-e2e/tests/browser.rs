@@ -1806,7 +1806,11 @@ async fn documents_are_edited_together() {
     .await;
     screenshot(page, "document-together").await;
 
-    // The second tab goes; the first is alone again, and the session saves.
+    // The second tab goes; the first is alone again, and the session
+    // saves. Its changes are saved before it goes: a page with changes
+    // of its own asks before it leaves, and the asking blocks a headless
+    // close, leaving its connection open.
+    wait_for_text(&other, ".editor-status", "All changes saved").await;
     other.close().await.expect("the second page closes");
     wait_until(page, "document.querySelector('.editor-people') === null").await;
     wait_for_text(page, ".editor-status", "All changes saved").await;
@@ -2306,7 +2310,11 @@ async fn spreadsheets_are_edited_together() {
     .await;
     screenshot(page, "spreadsheet-together").await;
 
-    // The second tab goes; the first is alone again, and the session saves.
+    // The second tab goes; the first is alone again, and the session
+    // saves. Its changes are saved before it goes: a page with changes
+    // of its own asks before it leaves, and the asking blocks a headless
+    // close, leaving its connection open.
+    wait_for_text(&other, ".editor-status", "All changes saved").await;
     other.close().await.expect("the second page closes");
     wait_until(page, "document.querySelector('.editor-people') === null").await;
     wait_for_text(page, ".editor-status", "All changes saved").await;

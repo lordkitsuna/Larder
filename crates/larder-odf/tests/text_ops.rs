@@ -894,3 +894,56 @@ fn pictures_that_are_not_pictures_or_too_big_are_refused() {
     );
     assert_eq!(editor.paragraph_count(), 4, "nothing was made");
 }
+
+#[test]
+fn a_refused_undo_keeps_its_step() {
+    let mut replica = TextReplica::new(letter(), 0);
+    // Fill the changes waiting to their cap, one character each, at the
+    // end of the last paragraph.
+    let chars: Vec<String> = (0..larder_odf::MAX_WAITING_OPS)
+        .map(|i| {
+            char::from_u32(0x4E00 + i as u32)
+                .expect("a character")
+                .to_string()
+        })
+        .collect();
+    for ch in &chars {
+        let last = replica.view().paragraph_count() - 1;
+        let end = replica.view().paragraph_text(last).chars().count();
+        replica
+            .edit(
+                vec![TextOp::Insert {
+                    at: caret(last, end),
+                    text: ch.clone(),
+                    format: None,
+                }],
+                Step::New,
+            )
+            .expect("made");
+    }
+    // The waiting changes are at the cap: the undo can't be made. Its
+    // step stays, not lost.
+    assert!(!replica.undo());
+    // Drain the waiting changes, as the server confirms them one batch
+    // at a time.
+    while let Some((revision, ops)) = replica.outgoing() {
+        let change = TextChange {
+            revision: revision + 1,
+            ops: ops.into_iter().map(|placed| placed.op).collect(),
+        };
+        replica.confirm(&change, Received::Own).expect("confirmed");
+    }
+    // The step is still there and now it is made: the last character
+    // inserted is gone, the others stay.
+    assert!(replica.undo());
+    let last = replica.view().paragraph_count() - 1;
+    let mut expected = String::from("Second item");
+    for ch in &chars[..chars.len() - 1] {
+        expected.push_str(ch);
+    }
+    assert_eq!(
+        replica.view().paragraph_text(last),
+        expected,
+        "the last character is undone, the others stay"
+    );
+}

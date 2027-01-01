@@ -122,5 +122,9 @@ live too (17.2b, D-112): its changes are `TextOp`s through a
 selection is drawn on the paragraphs it covers in their colour with an
 "Also here:" list, undo takes back one's own changes only, pictures
 travel with their change and show from their own bytes until the
-session saves, and encrypted libraries still edit alone. Next, the
-limits and the two-browser e2e (17.3).
+session saves, and encrypted libraries still edit alone. A correctness
+audit of Phase 17 followed: the server session, both replicas and both
+editors' live wiring were reviewed, a refused undo or redo now keeps its
+step instead of losing it, and the two live e2e tests wait for the
+second tab to save before closing it (no decisions). Next, the limits
+and the two-browser e2e (17.3).
