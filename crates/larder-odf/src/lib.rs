@@ -126,6 +126,7 @@ pub use limits::MAX_DOCUMENT_BYTES;
 pub use live::Bytes;
 pub use live::LiveAccess;
 pub use live::LiveChange;
+pub use live::LiveCursor;
 pub use live::LiveEnd;
 pub use live::LiveMessageError;
 pub use live::LiveOps;

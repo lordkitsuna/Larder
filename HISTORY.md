@@ -1163,3 +1163,15 @@ over a WebSocket from Larder's own pages. Changes are checked, ordered
 and sent to everyone, and the document is saved as a version every 30
 seconds and when the last person leaves. A browser joins from the
 document as it stands (D-110).
+
+## 17.2a The spreadsheet editor live (2027-01-01)
+The spreadsheet editor edits together (D-111, amending D-108): a
+page's changes are `SheetOp`s through a `SheetReplica`, others'
+changes show as they are typed, and each one's selection is drawn in
+their colour with their name, with an "Also here:" list. Undo takes
+back one's own changes only, and a deleted sheet can be undone
+(`RestoreSheet`, past 20,000 cells it cannot). A page that leaves
+holds its connection until its last changes are confirmed. The
+encrypted libraries still edit alone (D-107). The e2e harness brings
+a page to front before clicking it: a background tab produces no
+frames in headless Chromium, and `Element::click` waits for one.

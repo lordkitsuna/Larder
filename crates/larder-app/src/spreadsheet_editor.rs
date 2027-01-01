@@ -27,7 +27,6 @@ pub fn SpreadsheetEditor(
     library_id: String,
     path: String,
     html: String,
-    version: i64,
     #[prop(optional)] sealed: Option<SealedPlace>,
 ) -> impl IntoView {
     let state = RwSignal::new(SaveState::Loading);
@@ -40,6 +39,7 @@ pub fn SpreadsheetEditor(
     let can_redo = RwSignal::new(false);
     let format = RwSignal::new(larder_odf::CellFormat::default());
     let merged = RwSignal::new(false);
+    let others = RwSignal::new(Vec::<(larder_odf::LivePerson, usize)>::new());
     // The sheet whose tab is being renamed.
     let renaming = RwSignal::new(None::<usize>);
     let rename_input = NodeRef::<leptos::html::Input>::new();
@@ -72,7 +72,6 @@ pub fn SpreadsheetEditor(
                 input,
                 library,
                 path,
-                version,
                 sealed,
                 signals: client::Signals {
                     state,
@@ -85,6 +84,7 @@ pub fn SpreadsheetEditor(
                     can_redo,
                     format,
                     merged,
+                    others,
                 },
             });
         }
@@ -129,6 +129,22 @@ pub fn SpreadsheetEditor(
         }>
             {move || state.get().label()}
         </p>
+        {move || {
+            let others = others.get();
+            (!others.is_empty()).then(|| view! {
+                <p class="editor-people muted">
+                    "Also here: "
+                    {others.into_iter().map(|(person, colour)| {
+                        let watching = person.access == larder_odf::LiveAccess::Watch;
+                        view! {
+                            <span class=format!("peer-name peer-{colour}")>
+                                {person.name}{watching.then_some(" (viewing)")}
+                            </span>
+                        }
+                    }).collect_view()}
+                </p>
+            })
+        }}
         {move || (state.get() == SaveState::Conflict).then(|| view! {
             <div class="editor-conflict">
                 <p>
@@ -469,21 +485,35 @@ mod client {
     use larder_odf::CellFormat;
     use larder_odf::CellRange;
     use larder_odf::CellValue;
-    use larder_odf::Clip;
+    use larder_odf::Confirmed;
     use larder_odf::Fill;
     use larder_odf::Limits;
+    use larder_odf::LiveAccess;
+    use larder_odf::LiveChange;
+    use larder_odf::LiveCursor;
+    use larder_odf::LiveEnd;
+    use larder_odf::LiveOps;
+    use larder_odf::LivePerson;
+    use larder_odf::LiveRefusal;
     use larder_odf::MAX_COLUMNS;
     use larder_odf::MAX_RANGE_EDIT_CELLS;
     use larder_odf::MAX_ROWS;
     use larder_odf::MAX_WINDOW_COLUMNS;
     use larder_odf::MAX_WINDOW_ROWS;
     use larder_odf::NumberFormat;
-    use larder_odf::RangeChange;
+    use larder_odf::Pasted;
+    use larder_odf::Received;
+    use larder_odf::SharedClip;
     use larder_odf::Sheet;
     use larder_odf::SheetError;
+    use larder_odf::SheetOp;
+    use larder_odf::SheetReplica;
     use larder_odf::SortOrder;
     use larder_odf::Span;
     use larder_odf::Spreadsheet;
+    use larder_odf::Step;
+    use larder_odf::ToClient;
+    use larder_odf::ToServer;
     use larder_odf::VerticalAlign;
     use leptos::prelude;
     use leptos::prelude::GetUntracked;
@@ -500,6 +530,7 @@ mod client {
     use crate::document_editor::Sealed;
     use crate::document_editor::SealedPlace;
     use crate::format;
+    use crate::live_link::LiveSocket;
 
     /// The rows a window draws.
     const WINDOW_ROWS: u32 = 200;
@@ -507,16 +538,9 @@ mod client {
     /// The columns a window draws.
     const WINDOW_COLUMNS: u32 = 40;
 
-    /// The most changes undo goes back through: each keeps a copy of the
-    /// spreadsheet.
-    const UNDO_STEPS: usize = 50;
-
-    /// The memory undo's copies may take together, guessed from the
-    /// file's size: a file opened is several times its zipped size.
-    const UNDO_BYTES: usize = 384 << 20;
-
-    /// How many times its zipped size an open file is guessed to take.
-    const OPEN_SIZE_FACTOR: usize = 20;
+    /// How long a page that has gone waits for its last changes to be
+    /// confirmed, in milliseconds.
+    const LEAVING_WAIT: u64 = 20_000;
 
     /// The most HTML a paste reads as a table.
     const MAX_PASTED_HTML: usize = 16 << 20;
@@ -534,6 +558,10 @@ mod client {
         /// Counts starts and stops, so a timer or save that ends after its
         /// page has gone is dropped.
         static GENERATION: RefCell<u64> = const { RefCell::new(0) };
+        /// A live session's page before its first message, by its start.
+        static PENDING: RefCell<Option<(u64, Pending)>> = const { RefCell::new(None) };
+        /// Pages gone whose last changes wait to be confirmed, by start.
+        static LEAVING: RefCell<Vec<(u64, Leaving)>> = const { RefCell::new(Vec::new()) };
     }
 
     /// The signals the page shows.
@@ -550,6 +578,8 @@ mod client {
         /// The selected cell's formatting, and whether it is in a merge.
         pub(super) format: RwSignal<CellFormat>,
         pub(super) merged: RwSignal<bool>,
+        /// Who else edits it live, with their colours, from 0.
+        pub(super) others: RwSignal<Vec<(LivePerson, usize)>>,
     }
 
     /// What the page hands over to start editing.
@@ -558,7 +588,6 @@ mod client {
         pub(super) input: web_sys::HtmlTextAreaElement,
         pub(super) library: String,
         pub(super) path: String,
-        pub(super) version: i64,
         /// For a spreadsheet of an encrypted library: where it is.
         pub(super) sealed: Option<SealedPlace>,
         pub(super) signals: Signals,
@@ -597,9 +626,62 @@ mod client {
         column: u32,
     }
 
+    /// How the page reaches the file.
+    enum Link {
+        /// Alone: an encrypted library's file, saved from here (D-107).
+        Alone,
+        /// In the file's live session (D-111): the server saves.
+        Live {
+            /// The connection.
+            socket: Rc<LiveSocket>,
+            /// The page's number in the session.
+            you: u64,
+            /// Where its selection was last told to be.
+            told: Option<LiveCursor>,
+        },
+        /// The live session ended: nothing more is sent.
+        Ended,
+    }
+
+    /// A live session's page waiting for its first message.
+    struct Pending {
+        grid: web_sys::HtmlDivElement,
+        input: web_sys::HtmlTextAreaElement,
+        library: String,
+        path: String,
+        signals: Signals,
+        /// The live session's connection, if it is edited in one.
+        socket: Option<Rc<LiveSocket>>,
+    }
+
+    /// A page gone, its last changes on their way.
+    struct Leaving {
+        replica: SheetReplica,
+        socket: Rc<LiveSocket>,
+        you: u64,
+    }
+
+    /// Someone else's selection.
+    #[derive(Debug, Clone, Copy)]
+    struct Peer {
+        /// Their number in the session.
+        id: u64,
+        /// The sheet.
+        sheet: usize,
+        /// The cells.
+        range: CellRange,
+    }
+
+    /// How many colours others' selections are drawn in.
+    const PEER_COLOURS: usize = 6;
+
     /// The spreadsheet being edited.
     struct Session {
-        spreadsheet: Spreadsheet,
+        /// The spreadsheet, with this page's changes not yet confirmed.
+        replica: SheetReplica,
+        link: Link,
+        /// Where the others' selections are.
+        peers: Vec<Peer>,
         grid: web_sys::HtmlDivElement,
         input: web_sys::HtmlTextAreaElement,
         library: String,
@@ -614,13 +696,7 @@ mod client {
         dragging: bool,
         /// What was last copied here, and the text it was copied as: a
         /// paste of that text pastes it, formulas and all.
-        clip: Option<(Clip, String)>,
-        /// The spreadsheet before each change, the last last; and before
-        /// each change undone.
-        undo: Vec<Spreadsheet>,
-        redo: Vec<Spreadsheet>,
-        /// How many changes undo keeps, for the file's size.
-        undo_steps: usize,
+        clip: Option<(SharedClip, String)>,
         /// What the formula bar holds was changed there: it is written
         /// to the cell on leaving it.
         bar: Bar,
@@ -713,46 +789,62 @@ mod client {
             input,
             library,
             path,
-            version,
             sealed,
             signals,
         } = start;
+        let Some(place) = sealed else {
+            let socket = LiveSocket::open(
+                &library,
+                &path,
+                move |message| received(started, message),
+                move || closed(started),
+            );
+            let Some(socket) = socket else {
+                signals.state.set(SaveState::Unavailable(
+                    "This browser can't edit spreadsheets together. Reload to try again."
+                        .to_owned(),
+                ));
+                return;
+            };
+            PENDING.with(|pending| {
+                *pending.borrow_mut() = Some((
+                    started,
+                    Pending {
+                        grid,
+                        input,
+                        library,
+                        path,
+                        signals,
+                        socket: Some(Rc::new(socket)),
+                    },
+                ));
+            });
+            return;
+        };
         leptos::task::spawn_local(async move {
-            let sealed = match sealed {
-                Some(place) => {
-                    // The editor closed a moment ago may still be saving
-                    // this file.
-                    while document_editor::saves_under_way() {
-                        crate::encryption::yield_to_browser().await;
-                        if generation() != started {
-                            return;
-                        }
-                    }
-                    let Some(sealed) = Sealed::of(&library, place) else {
-                        signals
-                            .state
-                            .set(SaveState::Unavailable("The library is locked.".to_owned()));
-                        return;
-                    };
-                    Some(sealed)
+            // The editor closed a moment ago may still be saving this
+            // file.
+            while document_editor::saves_under_way() {
+                crate::encryption::yield_to_browser().await;
+                if generation() != started {
+                    return;
                 }
-                None => None,
+            }
+            let Some(sealed) = Sealed::of(&library, place) else {
+                signals
+                    .state
+                    .set(SaveState::Unavailable("The library is locked.".to_owned()));
+                return;
             };
-            let opened = match &sealed {
-                Some(sealed) => crate::sealed_files::open_bytes(
-                    &library,
-                    &path,
-                    &sealed.keys,
-                    larder_odf::MAX_DOCUMENT_BYTES,
-                )
-                .await
-                .map(|file| (file.bytes, file.version)),
-                None => document_editor::fetch_version(&library, &path, version)
-                    .await
-                    .map(|bytes| (bytes, version)),
-            };
-            let (bytes, version) = match opened {
-                Ok(opened) => opened,
+            let opened = crate::sealed_files::open_bytes(
+                &library,
+                &path,
+                &sealed.keys,
+                larder_odf::MAX_DOCUMENT_BYTES,
+            )
+            .await;
+            let file = match opened {
+                Ok(file) => file,
                 Err(message) => {
                     signals.state.set(SaveState::Unavailable(message));
                     return;
@@ -761,98 +853,524 @@ mod client {
             if generation() != started {
                 return;
             }
-            let Ok(spreadsheet) = Spreadsheet::open(&bytes, &Limits::default()) else {
-                signals.state.set(SaveState::Unavailable(
-                    "This spreadsheet can be read here, but not edited.".to_owned(),
-                ));
-                return;
+            let parts = Pending {
+                grid,
+                input,
+                library,
+                path,
+                signals,
+                // An encrypted library's file is edited alone.
+                socket: None,
             };
-            signals.sheets.set(
-                spreadsheet
-                    .sheets()
-                    .map(|sheet| sheet.name().to_owned())
-                    .collect(),
+            begin(
+                parts,
+                &file.bytes,
+                0,
+                file.version,
+                Link::Alone,
+                Some(sealed),
             );
-            SESSION.with(|session| {
-                *session.borrow_mut() = Some(Session {
-                    spreadsheet,
-                    grid,
-                    input,
-                    library,
-                    path,
-                    sealed,
-                    at: Place {
-                        sheet: 0,
-                        row: 0,
-                        column: 0,
-                    },
-                    anchor: Place {
-                        sheet: 0,
-                        row: 0,
-                        column: 0,
-                    },
-                    dragging: false,
-                    clip: None,
-                    undo: Vec::new(),
-                    redo: Vec::new(),
-                    undo_steps: undo_steps_for(bytes.len()),
-                    bar: Bar::AsCell,
-                    top: 0,
-                    left: 0,
-                    base: version,
-                    edits: 0,
-                    saved_edits: 0,
-                    saving: None,
-                    copying: false,
-                    after_save: Rc::default(),
-                    signals,
-                    save_timer: None,
-                });
-            });
-            with_session(|session| {
-                draw(session);
-                select(session, session.at, Reach::Move);
-                // Scrolled to the start, whatever the preview was at.
-                session.grid.set_scroll_top(0);
-                session.grid.set_scroll_left(0);
-            });
-            signals.state.set(SaveState::Saved);
         });
     }
 
-    /// The page is going: changes not yet saved are saved now.
+    /// Starts editing `bytes`, at `revision` of its session and
+    /// `version` of the file.
+    fn begin(
+        parts: Pending,
+        bytes: &[u8],
+        revision: u64,
+        version: i64,
+        link: Link,
+        sealed: Option<Sealed>,
+    ) {
+        let Pending {
+            grid,
+            input,
+            library,
+            path,
+            signals,
+            socket: _,
+        } = parts;
+        let Ok(spreadsheet) = Spreadsheet::open(bytes, &Limits::default()) else {
+            signals.state.set(SaveState::Unavailable(
+                "This spreadsheet can be read here, but not edited.".to_owned(),
+            ));
+            return;
+        };
+        signals.sheets.set(
+            spreadsheet
+                .sheets()
+                .map(|sheet| sheet.name().to_owned())
+                .collect(),
+        );
+        let start = Place {
+            sheet: 0,
+            row: 0,
+            column: 0,
+        };
+        SESSION.with(|session| {
+            *session.borrow_mut() = Some(Session {
+                replica: SheetReplica::new(spreadsheet, revision),
+                link,
+                peers: Vec::new(),
+                grid,
+                input,
+                library,
+                path,
+                sealed,
+                at: start,
+                anchor: start,
+                dragging: false,
+                clip: None,
+                bar: Bar::AsCell,
+                top: 0,
+                left: 0,
+                base: version,
+                edits: 0,
+                saved_edits: 0,
+                saving: None,
+                copying: false,
+                after_save: Rc::default(),
+                signals,
+                save_timer: None,
+            });
+        });
+        with_session(|session| {
+            draw(session);
+            select(session, session.at, Reach::Move);
+            // Scrolled to the start, whatever the preview was at.
+            session.grid.set_scroll_top(0);
+            session.grid.set_scroll_left(0);
+        });
+        signals.state.set(SaveState::Saved);
+    }
+
+    /// The page is going: changes not yet saved are saved now, or in a
+    /// live session sent on their way.
     pub(super) fn stop() {
-        let last = with_session(|session| {
-            clear(&mut session.save_timer);
-            if session.edits == session.saved_edits || session.copying {
-                return None;
-            }
-            let bytes = session.spreadsheet.to_bytes().ok()?;
-            if let Some(saving) = session.saving {
-                if saving != session.edits {
-                    *session.after_save.borrow_mut() = Some(bytes);
-                }
-                return None;
-            }
-            let target = if session.signals.state.get_untracked() == SaveState::Conflict {
-                Target::Copy
-            } else {
-                Target::Over(session.base)
-            };
-            Some(LastSave {
-                bytes,
-                library: session.library.clone(),
-                path: session.path.clone(),
-                sealed: session.sealed.clone(),
-                target,
-            })
-        })
-        .flatten();
+        let started = generation();
         next_generation();
-        SESSION.with(|session| session.borrow_mut().take());
-        if let Some(last) = last {
-            leptos::task::spawn_local(save_on_leaving(last));
+        // Closes a connection that never got its first message.
+        PENDING.with(|pending| pending.borrow_mut().take());
+        let Some(mut session) = SESSION.with(|session| session.borrow_mut().take()) else {
+            return;
+        };
+        clear(&mut session.save_timer);
+        let conflict = session.signals.state.get_untracked() == SaveState::Conflict;
+        if let Link::Live { socket, you, .. } = &session.link {
+            if session.replica.unconfirmed() {
+                LEAVING.with(|leaving| {
+                    leaving.borrow_mut().push((
+                        started,
+                        Leaving {
+                            replica: session.replica,
+                            socket: Rc::clone(socket),
+                            you: *you,
+                        },
+                    ));
+                });
+                // Without a timer the connection stays until its changes
+                // are confirmed or it closes.
+                let _ = prelude::set_timeout_with_handle(
+                    move || forget_leaving(started),
+                    Duration::from_millis(LEAVING_WAIT),
+                );
+            }
+            return;
         }
+        if session.edits == session.saved_edits || session.copying {
+            return;
+        }
+        let Ok(bytes) = session.replica.view().to_bytes() else {
+            return;
+        };
+        if matches!(session.link, Link::Ended) && !conflict {
+            // The session ended for a reason the page told: nowhere to
+            // save.
+            return;
+        }
+        if let Some(saving) = session.saving {
+            if saving != session.edits {
+                *session.after_save.borrow_mut() = Some(bytes);
+            }
+            return;
+        }
+        let target = if conflict {
+            Target::Copy
+        } else {
+            Target::Over(session.base)
+        };
+        leptos::task::spawn_local(save_on_leaving(LastSave {
+            bytes,
+            library: session.library,
+            path: session.path,
+            sealed: session.sealed,
+            target,
+        }));
+    }
+
+    /// Lets the page gone at `started` go, its changes confirmed or not.
+    fn forget_leaving(started: u64) {
+        // Taken out first: the connection closes when it is dropped, not
+        // while the list is borrowed.
+        let gone = LEAVING.with(|leaving| {
+            let mut leaving = leaving.borrow_mut();
+            let at = leaving.iter().position(|(start, _)| *start == started)?;
+            Some(leaving.remove(at))
+        });
+        drop(gone);
+    }
+
+    /// A message for the page gone at `started`: its changes are sent on
+    /// until all are confirmed.
+    fn leaving_received(started: u64, message: ToClient) {
+        let done = LEAVING.with(|leaving| {
+            let mut leaving = leaving.borrow_mut();
+            let Some((_, page)) = leaving.iter_mut().find(|(start, _)| *start == started) else {
+                return false;
+            };
+            let followed = match message {
+                ToClient::Confirmed {
+                    change: LiveChange::Sheet(change),
+                    author,
+                } => {
+                    let whose = if author == page.you {
+                        Received::Own
+                    } else {
+                        Received::Others
+                    };
+                    page.replica.confirm(&change, whose).is_ok()
+                }
+                ToClient::Refused { .. } => {
+                    page.replica.refused(now());
+                    true
+                }
+                ToClient::End { .. } => false,
+                _ => true,
+            };
+            if followed && let Some((revision, ops)) = page.replica.outgoing() {
+                return !page.socket.send(&ToServer::Change {
+                    revision,
+                    ops: LiveOps::Sheet(ops),
+                    now: now(),
+                });
+            }
+            !followed || !page.replica.unconfirmed()
+        });
+        if done {
+            // Not from within the connection's own handler.
+            let _ =
+                prelude::set_timeout_with_handle(move || forget_leaving(started), Duration::ZERO);
+        }
+    }
+
+    /// What a page whose connection dropped is told.
+    fn lost_connection() -> SaveState {
+        SaveState::Unavailable(
+            "The connection to the server was lost: changes not yet saved may be lost. \
+             Reload the page to go on."
+                .to_owned(),
+        )
+    }
+
+    /// Lets go of a connection once its handler has returned.
+    fn drop_later(socket: Rc<LiveSocket>) {
+        socket.close();
+        // A browser without timers drops it now.
+        let _ = prelude::set_timeout_with_handle(move || drop(socket), Duration::ZERO);
+    }
+
+    /// A message from the live session of the page started at
+    /// `started`.
+    fn received(started: u64, message: ToClient) {
+        if generation() != started {
+            leaving_received(started, message);
+            return;
+        }
+        if let ToClient::Welcome {
+            you,
+            revision,
+            version,
+            document,
+        } = message
+        {
+            let parts = PENDING.with(|pending| {
+                let mut pending = pending.borrow_mut();
+                if pending.as_ref().is_some_and(|(start, _)| *start == started) {
+                    pending.take().map(|(_, parts)| parts)
+                } else {
+                    None
+                }
+            });
+            let Some(parts) = parts else {
+                return;
+            };
+            let Some(socket) = parts.socket.clone() else {
+                return;
+            };
+            let link = Link::Live {
+                socket: Rc::clone(&socket),
+                you,
+                told: None,
+            };
+            begin(parts, &document.0, revision, version, link, None);
+            if with_session(|_| ()).is_none() {
+                // It didn't open: nothing is edited.
+                drop_later(socket);
+            }
+            return;
+        }
+        with_session(|session| follow(session, message));
+    }
+
+    /// The connection of the page started at `started` closed.
+    fn closed(started: u64) {
+        if generation() != started {
+            // Not from within the connection's own handler.
+            let _ =
+                prelude::set_timeout_with_handle(move || forget_leaving(started), Duration::ZERO);
+            return;
+        }
+        let pending = PENDING.with(|pending| pending.borrow_mut().take());
+        if let Some((_, parts)) = pending {
+            parts.signals.state.set(SaveState::Unavailable(
+                "The spreadsheet could not be opened for editing. Reload to try again.".to_owned(),
+            ));
+            if let Some(socket) = parts.socket {
+                drop_later(socket);
+            }
+            return;
+        }
+        with_session(|session| end(session, lost_connection()));
+    }
+
+    /// The live session ended for this page: `state` says why.
+    fn end(session: &mut Session, state: SaveState) {
+        if let Link::Live { socket, .. } = std::mem::replace(&mut session.link, Link::Ended) {
+            drop_later(socket);
+        }
+        session.signals.state.set(state);
+        session.signals.others.set(Vec::new());
+        session.peers.clear();
+        mark_peers(session);
+    }
+
+    /// Follows a message of the live session.
+    fn follow(session: &mut Session, message: ToClient) {
+        let Link::Live { you, .. } = session.link else {
+            return;
+        };
+        match message {
+            ToClient::Confirmed {
+                change: LiveChange::Sheet(change),
+                author,
+            } => {
+                let whose = if author == you {
+                    Received::Own
+                } else {
+                    Received::Others
+                };
+                if session.replica.confirm(&change, whose).is_err() {
+                    end(
+                        session,
+                        SaveState::Unavailable(
+                            "This page no longer matches the spreadsheet. Reload the page to \
+                             go on."
+                                .to_owned(),
+                        ),
+                    );
+                    return;
+                }
+                if whose == Received::Others {
+                    moved_by(session, &change.ops);
+                    shown_again(session);
+                }
+                undo_shown(session);
+                send(session);
+                kept(session);
+            }
+            ToClient::Refused { reason } => {
+                session.replica.refused(now());
+                let problem = match reason {
+                    LiveRefusal::Behind => {
+                        end(
+                            session,
+                            SaveState::Unavailable(
+                                "This page fell behind the others editing. Reload the page to \
+                                 go on."
+                                    .to_owned(),
+                            ),
+                        );
+                        return;
+                    }
+                    LiveRefusal::ReadOnly => "You can only view this spreadsheet.",
+                    LiveRefusal::Bad => {
+                        "Someone else changed these cells first: your last change wasn't made."
+                    }
+                };
+                shown_again(session);
+                session.signals.cell_problem.set(Some(problem.to_owned()));
+                undo_shown(session);
+                send(session);
+                kept(session);
+            }
+            ToClient::People { people } => {
+                let watching = people
+                    .iter()
+                    .any(|person| person.id == you && person.access == LiveAccess::Watch);
+                let others: Vec<(LivePerson, usize)> = people
+                    .into_iter()
+                    .filter(|person| person.id != you)
+                    .map(|person| {
+                        let colour = usize::try_from(person.id).unwrap_or_default() % PEER_COLOURS;
+                        (person, colour)
+                    })
+                    .collect();
+                session
+                    .peers
+                    .retain(|peer| others.iter().any(|(person, _)| person.id == peer.id));
+                session.signals.others.set(others);
+                if watching {
+                    session.signals.state.set(SaveState::Unavailable(
+                        "You can view this spreadsheet: others edit it.".to_owned(),
+                    ));
+                }
+                mark_peers(session);
+            }
+            ToClient::Cursor {
+                id,
+                at: LiveCursor::Sheet { sheet, range },
+            } => {
+                session.peers.retain(|peer| peer.id != id);
+                session.peers.push(Peer { id, sheet, range });
+                mark_peers(session);
+            }
+            ToClient::Saved { version, revision } => {
+                session.base = version;
+                if revision == session.replica.revision() && !session.replica.unconfirmed() {
+                    session.saved_edits = session.edits;
+                    if matches!(
+                        session.signals.state.get_untracked(),
+                        SaveState::Unsaved | SaveState::Saving | SaveState::Kept
+                    ) {
+                        session.signals.state.set(SaveState::Saved);
+                    }
+                }
+            }
+            ToClient::End { reason } => {
+                let state = match reason {
+                    LiveEnd::Replaced => SaveState::Conflict,
+                    LiveEnd::Gone => SaveState::Unavailable(
+                        "You can no longer edit this spreadsheet here. Reload the page to see \
+                         it as it is now."
+                            .to_owned(),
+                    ),
+                    LiveEnd::Behind => SaveState::Unavailable(
+                        "This page fell behind the others editing. Reload the page to go on."
+                            .to_owned(),
+                    ),
+                };
+                end(session, state);
+            }
+            // A document's change or cursor, or a second welcome: not
+            // this editor's.
+            ToClient::Welcome { .. } | ToClient::Confirmed { .. } | ToClient::Cursor { .. } => {}
+        }
+    }
+
+    /// Shows whether the session holds changes not yet saved: this
+    /// page's own on their way, or anyone's the server is to save.
+    fn kept(session: &Session) {
+        let state = session.signals.state.get_untracked();
+        if matches!(state, SaveState::Conflict | SaveState::Unavailable(_)) {
+            return;
+        }
+        let now = if session.replica.unconfirmed() {
+            SaveState::Unsaved
+        } else {
+            SaveState::Kept
+        };
+        if state != now {
+            session.signals.state.set(now);
+        }
+    }
+
+    /// Moves the selection and the others' through a change someone else
+    /// made, as its rows, columns and sheets moved.
+    fn moved_by(session: &mut Session, ops: &[SheetOp]) {
+        let one = |place: Place| CellRange {
+            row: place.row,
+            column: place.column,
+            span: Span::ONE,
+        };
+        let through = |sheet: usize, range: CellRange| {
+            larder_odf::ops_after(vec![SheetOp::Clear { sheet, range }], ops)
+                .into_iter()
+                .find_map(|op| match op {
+                    SheetOp::Clear { sheet, range } => Some((sheet, range)),
+                    _ => None,
+                })
+        };
+        let place = |moved: Option<(usize, CellRange)>, was: Place| {
+            moved.map_or(
+                Place {
+                    sheet: was.sheet,
+                    row: 0,
+                    column: 0,
+                },
+                |(sheet, range)| Place {
+                    sheet,
+                    row: range.row,
+                    column: range.column,
+                },
+            )
+        };
+        let (at, anchor) = (session.at, session.anchor);
+        session.at = place(through(at.sheet, one(at)), at);
+        session.anchor = place(through(anchor.sheet, one(anchor)), anchor);
+        if session.anchor.sheet != session.at.sheet {
+            session.anchor = session.at;
+        }
+        session.peers = session
+            .peers
+            .iter()
+            .filter_map(|peer| {
+                let (sheet, range) = through(peer.sheet, peer.range)?;
+                Some(Peer {
+                    id: peer.id,
+                    sheet,
+                    range,
+                })
+            })
+            .collect();
+    }
+
+    /// Shows the spreadsheet again after someone else's change, without
+    /// moving the window or dropping what the formula bar holds.
+    fn shown_again(session: &mut Session) {
+        sheets_shown(session);
+        draw(session);
+        let at = session.at;
+        if session.bar == Bar::AsCell {
+            let text = session
+                .replica
+                .view()
+                .sheets()
+                .nth(at.sheet)
+                .map(|sheet| larder_odf::cell_input(&sheet.cell(at.row, at.column)))
+                .unwrap_or_default();
+            session.input.set_value(&text);
+        }
+        session
+            .signals
+            .merged
+            .set(merge_at(session.replica.view(), at).is_some());
+        session.signals.format.set(
+            session
+                .replica
+                .view()
+                .cell_format(at.sheet, at.row, at.column),
+        );
     }
 
     /// Saves the changes of a page that has gone, where nobody can be
@@ -903,12 +1421,81 @@ mod client {
         let rows = session.top..session.top.saturating_add(WINDOW_ROWS).min(MAX_ROWS);
         let columns = session.left..session.left.saturating_add(WINDOW_COLUMNS).min(MAX_COLUMNS);
         let html = session
-            .spreadsheet
+            .replica
+            .view()
             .grid_html(session.at.sheet, rows, columns)
             .unwrap_or_default();
         session.grid.set_inner_html(&html);
         mark(session, session.at, Mark::Selected);
         mark_range(session);
+        mark_peers(session);
+    }
+
+    /// Marks the drawn cells others have selected, each person in their
+    /// colour, their name on the first cell.
+    fn mark_peers(session: &Session) {
+        if let Ok(marked) = session.grid.query_selector_all("td.peer") {
+            for at in 0..marked.length() {
+                if let Some(cell) = marked
+                    .item(at)
+                    .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+                {
+                    // Plain names and attributes can't be refused.
+                    let _ = cell.set_attribute("class", &cell_classes(&cell));
+                    let _ = cell.remove_attribute("data-peer");
+                }
+            }
+        }
+        let others = session.signals.others.get_untracked();
+        for peer in session
+            .peers
+            .iter()
+            .filter(|peer| peer.sheet == session.at.sheet)
+        {
+            let Some((person, colour)) = others.iter().find(|(person, _)| person.id == peer.id)
+            else {
+                continue;
+            };
+            let range = peer.range;
+            let rows = range.row.max(session.top)
+                ..range
+                    .row
+                    .saturating_add(range.span.rows)
+                    .min(session.top.saturating_add(WINDOW_ROWS));
+            let columns = range.column.max(session.left)
+                ..range
+                    .column
+                    .saturating_add(range.span.columns)
+                    .min(session.left.saturating_add(WINDOW_COLUMNS));
+            let mut named = false;
+            for row in rows {
+                for column in columns.clone() {
+                    let place = Place {
+                        sheet: peer.sheet,
+                        row,
+                        column,
+                    };
+                    let Some(cell) = cell_element(session, place) else {
+                        continue;
+                    };
+                    // Plain names and attributes can't be refused.
+                    let _ = cell.class_list().add_2("peer", &format!("peer-{colour}"));
+                    if !named {
+                        let _ = cell.set_attribute("data-peer", &person.name);
+                        named = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A drawn cell's classes without the marks of others' selections.
+    fn cell_classes(cell: &web_sys::Element) -> String {
+        cell.class_name()
+            .split_whitespace()
+            .filter(|class| *class != "peer" && !class.starts_with("peer-"))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// The selected range: from the anchor to the selected cell.
@@ -1016,7 +1603,8 @@ mod client {
             cell.scroll_into_view_with_scroll_into_view_options(&options);
         }
         let text = session
-            .spreadsheet
+            .replica
+            .view()
             .sheets()
             .nth(at.sheet)
             .map(|sheet| larder_odf::cell_input(&sheet.cell(at.row, at.column)))
@@ -1051,11 +1639,30 @@ mod client {
         session
             .signals
             .merged
-            .set(merge_at(&session.spreadsheet, at).is_some());
-        session
-            .signals
-            .format
-            .set(session.spreadsheet.cell_format(at.sheet, at.row, at.column));
+            .set(merge_at(session.replica.view(), at).is_some());
+        session.signals.format.set(
+            session
+                .replica
+                .view()
+                .cell_format(at.sheet, at.row, at.column),
+        );
+        tell_where(session);
+    }
+
+    /// Tells the others in the live session where the selection is.
+    fn tell_where(session: &mut Session) {
+        let at = LiveCursor::Sheet {
+            sheet: session.at.sheet,
+            range: range(session),
+        };
+        if let Link::Live { socket, told, .. } = &mut session.link
+            && *told != Some(at)
+        {
+            *told = Some(at);
+            // Where someone is matters less than what they change: a
+            // connection that failed is found by the next change.
+            let _ = socket.send(&ToServer::Cursor { at });
+        }
     }
 
     /// The merge `at` is in, if any: its first cell, or one it covers.
@@ -1175,77 +1782,80 @@ mod client {
             let at = session.at;
             let sheet = at.sheet;
             let range = range(session);
-            let current = session.spreadsheet.cell_format(sheet, at.row, at.column);
-            let merged = merge_at(&session.spreadsheet, at);
-            reshape(session, |spreadsheet, now| {
-                let mut format = CellFormat::default();
-                let flip = |on: Option<bool>| Some(!on.unwrap_or(false));
-                match change {
-                    FormatChange::Bold => format.text.bold = flip(current.text.bold),
-                    FormatChange::Italic => format.text.italic = flip(current.text.italic),
-                    FormatChange::Underline => {
-                        format.text.underline = flip(current.text.underline);
-                    }
-                    FormatChange::Strikethrough => {
-                        format.text.strikethrough = flip(current.text.strikethrough);
-                    }
-                    FormatChange::Wrap => format.cell.wrap = flip(current.cell.wrap),
-                    FormatChange::Align(align) => format.align = Some(align),
-                    FormatChange::Vertical(vertical) => format.cell.vertical = Some(vertical),
-                    FormatChange::Size(size) => format.text.font_size = Some(size),
-                    FormatChange::Color(color) => format.text.color = Some(color),
-                    FormatChange::Background(color) => format.cell.background = Some(color),
-                    FormatChange::Borders(BorderChoice::Outline) => {
-                        return outline(spreadsheet, sheet, range);
-                    }
-                    FormatChange::Borders(choice) => {
-                        let line = if choice == BorderChoice::All {
-                            LINE
-                        } else {
-                            "none"
-                        };
-                        let side = Some(line.to_owned());
-                        format.cell.borders = Borders {
-                            top: side.clone(),
-                            right: side.clone(),
-                            bottom: side.clone(),
-                            left: side,
-                        };
-                    }
-                    FormatChange::Number(choice) => {
-                        return spreadsheet
-                            .number_format_range(sheet, range, &choice.format(), now)
-                            .map(|_| ());
-                    }
-                    FormatChange::Merge => {
-                        let grid = spreadsheet
-                            .sheet_mut(sheet)
-                            .ok_or(SheetError::NoSuchSheet)?;
-                        // A merge is split when it or one of its cells is
-                        // selected; a larger selection is merged.
-                        if let Some(merge) =
-                            merged.filter(|merge| range.span == Span::ONE || *merge == range)
-                        {
-                            grid.unmerge(merge.row, merge.column);
-                            return Ok(());
-                        }
-                        return grid.merge(range);
+            let current = session.replica.view().cell_format(sheet, at.row, at.column);
+            let merged = merge_at(session.replica.view(), at);
+            let mut format = CellFormat::default();
+            let flip = |on: Option<bool>| Some(!on.unwrap_or(false));
+            let ops = match change {
+                FormatChange::Borders(BorderChoice::Outline) => outline(sheet, range),
+                FormatChange::Number(choice) => vec![SheetOp::NumberFormat {
+                    sheet,
+                    range,
+                    format: choice.format(),
+                }],
+                // A merge is split when it or one of its cells is
+                // selected; a larger selection is merged.
+                FormatChange::Merge => {
+                    match merged.filter(|merge| range.span == Span::ONE || *merge == range) {
+                        Some(merge) => vec![SheetOp::Unmerge {
+                            sheet,
+                            row: merge.row,
+                            column: merge.column,
+                        }],
+                        None => vec![SheetOp::Merge { sheet, range }],
                     }
                 }
-                spreadsheet.format_range(sheet, range, &format)
-            });
+                other => {
+                    match other {
+                        FormatChange::Bold => format.text.bold = flip(current.text.bold),
+                        FormatChange::Italic => format.text.italic = flip(current.text.italic),
+                        FormatChange::Underline => {
+                            format.text.underline = flip(current.text.underline);
+                        }
+                        FormatChange::Strikethrough => {
+                            format.text.strikethrough = flip(current.text.strikethrough);
+                        }
+                        FormatChange::Wrap => format.cell.wrap = flip(current.cell.wrap),
+                        FormatChange::Align(align) => format.align = Some(align),
+                        FormatChange::Vertical(vertical) => {
+                            format.cell.vertical = Some(vertical);
+                        }
+                        FormatChange::Size(size) => format.text.font_size = Some(size),
+                        FormatChange::Color(color) => format.text.color = Some(color),
+                        FormatChange::Background(color) => format.cell.background = Some(color),
+                        FormatChange::Borders(choice) => {
+                            let line = if choice == BorderChoice::All {
+                                LINE
+                            } else {
+                                "none"
+                            };
+                            let side = Some(line.to_owned());
+                            format.cell.borders = Borders {
+                                top: side.clone(),
+                                right: side.clone(),
+                                bottom: side.clone(),
+                                left: side,
+                            };
+                        }
+                        // Made above.
+                        FormatChange::Number(_) | FormatChange::Merge => {}
+                    }
+                    vec![SheetOp::Format {
+                        sheet,
+                        range,
+                        format,
+                    }]
+                }
+            };
+            edit(session, ops, None);
             // Back to the grid from a list or colour picker; focusing it
             // can't fail.
             let _ = session.grid.focus();
         });
     }
 
-    /// Draws lines round the outside of `range`.
-    fn outline(
-        spreadsheet: &mut Spreadsheet,
-        sheet: usize,
-        range: CellRange,
-    ) -> Result<(), SheetError> {
+    /// Lines round the outside of `range`.
+    fn outline(sheet: usize, range: CellRange) -> Vec<SheetOp> {
         let line = || Some(LINE.to_owned());
         let last_row = range.row + range.span.rows - 1;
         let last_column = range.column + range.span.columns - 1;
@@ -1273,10 +1883,19 @@ mod client {
         left.cell.borders.left = line();
         let mut right = CellFormat::default();
         right.cell.borders.right = line();
-        spreadsheet.format_range(sheet, row_of(range.row), &top)?;
-        spreadsheet.format_range(sheet, row_of(last_row), &bottom)?;
-        spreadsheet.format_range(sheet, column_of(range.column), &left)?;
-        spreadsheet.format_range(sheet, column_of(last_column), &right)
+        [
+            (row_of(range.row), top),
+            (row_of(last_row), bottom),
+            (column_of(range.column), left),
+            (column_of(last_column), right),
+        ]
+        .into_iter()
+        .map(|(range, format)| SheetOp::Format {
+            sheet,
+            range,
+            format,
+        })
+        .collect()
     }
 
     /// Whether the cells can be changed now.
@@ -1293,7 +1912,8 @@ mod client {
         let at = session.at;
         let text = session.input.value();
         let before = session
-            .spreadsheet
+            .replica
+            .view()
             .sheets()
             .nth(at.sheet)
             .map(|sheet| larder_odf::cell_input(&sheet.cell(at.row, at.column)));
@@ -1308,15 +1928,18 @@ mod client {
             ));
             return false;
         }
-        let before = session.spreadsheet.clone();
-        match session
-            .spreadsheet
-            .enter(at.sheet, at.row, at.column, &text, now())
-        {
-            Ok(_) => {
+        let enter = SheetOp::Enter {
+            sheet: at.sheet,
+            row: at.row,
+            column: at.column,
+            text,
+        };
+        match session.replica.edit(vec![enter], now(), Step::New) {
+            Ok(()) => {
                 session.bar = Bar::AsCell;
-                kept_for_undo(session, before);
                 draw(session);
+                undo_shown(session);
+                send(session);
                 changed(session);
                 true
             }
@@ -1336,22 +1959,10 @@ mod client {
         }
     }
 
-    /// How many changes undo keeps for a file of `bytes` bytes: within
-    /// [`UNDO_BYTES`], at least one, at most [`UNDO_STEPS`].
-    fn undo_steps_for(bytes: usize) -> usize {
-        let each = bytes.saturating_mul(OPEN_SIZE_FACTOR).max(1 << 20);
-        (UNDO_BYTES / each).clamp(1, UNDO_STEPS)
-    }
-
-    /// Keeps `before`, the spreadsheet before a change, to undo it.
-    fn kept_for_undo(session: &mut Session, before: Spreadsheet) {
-        while session.undo.len() >= session.undo_steps {
-            session.undo.remove(0);
-        }
-        session.undo.push(before);
-        session.redo.clear();
-        session.signals.can_undo.set(true);
-        session.signals.can_redo.set(false);
+    /// Shows whether there is a change to undo and to redo.
+    fn undo_shown(session: &Session) {
+        session.signals.can_undo.set(session.replica.can_undo());
+        session.signals.can_redo.set(session.replica.can_redo());
     }
 
     /// What the person is told when a change can't be made.
@@ -1379,67 +1990,114 @@ mod client {
         }
     }
 
-    /// Whether a change selects the range it covered.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Select {
-        /// The range pasted over.
-        Covered,
-        /// The selection as it was.
-        Kept,
+    /// Makes `ops` as one step to undo, once the formula bar's change is
+    /// in; the range `covered`, if any, is selected after. False if it
+    /// can't be made: the formula bar says why.
+    fn edit(session: &mut Session, ops: Vec<SheetOp>, covered: Option<CellRange>) -> bool {
+        if !commit(session) || !editable(session) {
+            return false;
+        }
+        if let Err(error) = session.replica.edit(ops, now(), Step::New) {
+            session.signals.cell_problem.set(Some(problem_text(&error)));
+            return false;
+        }
+        if let Some(range) = covered.filter(|range| range.span.rows > 0 && range.span.columns > 0) {
+            session.anchor = Place {
+                sheet: session.at.sheet,
+                row: range.row,
+                column: range.column,
+            };
+            session.at = Place {
+                sheet: session.at.sheet,
+                row: range.row.saturating_add(range.span.rows - 1),
+                column: range.column.saturating_add(range.span.columns - 1),
+            };
+        }
+        made(session);
+        true
     }
 
-    /// Makes `change` to the spreadsheet, once the formula bar's change
-    /// is in, as one step to undo; with [`Select::Covered`], the range it
-    /// covered is selected. A change writing no cell is no step. False if
-    /// it can't be made: the formula bar says why.
-    fn apply(
-        session: &mut Session,
-        select_after: Select,
-        change: impl FnOnce(&mut Spreadsheet, f64) -> Result<RangeChange, SheetError>,
-    ) -> bool {
-        if !commit(session) {
-            return false;
+    /// After a change of this page's own: shown, sent and counted.
+    fn made(session: &mut Session) {
+        sheets_shown(session);
+        draw(session);
+        select(session, session.at, Reach::Extend);
+        undo_shown(session);
+        send(session);
+        changed(session);
+    }
+
+    /// Shows the sheets' names, and keeps the selection on a sheet that
+    /// is still there.
+    fn sheets_shown(session: &mut Session) {
+        let names: Vec<String> = session
+            .replica
+            .view()
+            .sheets()
+            .map(|sheet| sheet.name().to_owned())
+            .collect();
+        if session.at.sheet >= names.len() {
+            let place = Place {
+                sheet: names.len().saturating_sub(1),
+                row: 0,
+                column: 0,
+            };
+            session.at = place;
+            session.anchor = place;
         }
-        if !editable(session) {
-            return false;
+        if session.signals.sheets.get_untracked() != names {
+            session.signals.sheets.set(names);
         }
-        let before = session.spreadsheet.clone();
-        match change(&mut session.spreadsheet, now()) {
-            Ok(done) if done.cells == 0 => true,
-            Ok(done) => {
-                kept_for_undo(session, before);
-                let range = done.range;
-                if select_after == Select::Covered && range.span.rows > 0 && range.span.columns > 0
-                {
-                    session.anchor = Place {
-                        sheet: session.at.sheet,
-                        row: range.row,
-                        column: range.column,
+        if session.signals.shown_sheet.get_untracked() != session.at.sheet {
+            session.signals.shown_sheet.set(session.at.sheet);
+        }
+    }
+
+    /// Sends this page's changes on their way: to the live session, or
+    /// for a page editing alone, made at once.
+    fn send(session: &mut Session) {
+        match &session.link {
+            Link::Alone => {
+                while let Some((revision, ops)) = session.replica.outgoing() {
+                    let change = Confirmed {
+                        revision: revision + 1,
+                        ops,
+                        now: now(),
                     };
-                    session.at = Place {
-                        sheet: session.at.sheet,
-                        row: range.row + range.span.rows - 1,
-                        column: range.column + range.span.columns - 1,
-                    };
+                    if session.replica.confirm(&change, Received::Own).is_err() {
+                        // Made on the view a moment ago, so this doesn't
+                        // happen; if it did, the page can't go on.
+                        session.signals.state.set(SaveState::Unavailable(
+                            "This spreadsheet can't be edited further here. Reload the page."
+                                .to_owned(),
+                        ));
+                        return;
+                    }
                 }
-                draw(session);
-                select(session, session.at, Reach::Extend);
-                changed(session);
-                true
             }
-            Err(error) => {
-                session.signals.cell_problem.set(Some(problem_text(&error)));
-                false
+            Link::Live { socket, .. } => {
+                let socket = Rc::clone(socket);
+                if let Some((revision, ops)) = session.replica.outgoing() {
+                    let message = ToServer::Change {
+                        revision,
+                        ops: LiveOps::Sheet(ops),
+                        now: now(),
+                    };
+                    if !socket.send(&message) {
+                        end(session, lost_connection());
+                    }
+                }
             }
+            Link::Ended => {}
         }
     }
 
-    /// Goes back to the spreadsheet before the last change.
+    /// Goes back to the spreadsheet before this page's last change.
     pub(super) fn undo() {
         with_session(|session| step_back(session, Back::Undo));
     }
 
-    /// Makes the last change undone again.
+    /// Makes this page's last change undone again.
     pub(super) fn redo() {
         with_session(|session| step_back(session, Back::Redo));
     }
@@ -1451,40 +2109,29 @@ mod client {
         Redo,
     }
 
-    /// Undoes or redoes a change.
+    /// Undoes or redoes a change of this page's own.
     fn step_back(session: &mut Session, back: Back) {
         if !editable(session) {
             return;
         }
         // A change in the formula bar is dropped, as LibreOffice drops it.
         session.bar = Bar::AsCell;
-        let (from, to) = match back {
-            Back::Undo => (&mut session.undo, &mut session.redo),
-            Back::Redo => (&mut session.redo, &mut session.undo),
+        let (there, done) = match back {
+            Back::Undo => (session.replica.can_undo(), session.replica.undo(now())),
+            Back::Redo => (session.replica.can_redo(), session.replica.redo(now())),
         };
-        let Some(spreadsheet) = from.pop() else {
+        if !there {
             return;
-        };
-        to.push(std::mem::replace(&mut session.spreadsheet, spreadsheet));
-        session.signals.can_undo.set(!session.undo.is_empty());
-        session.signals.can_redo.set(!session.redo.is_empty());
-        let names: Vec<String> = session
-            .spreadsheet
-            .sheets()
-            .map(|sheet| sheet.name().to_owned())
-            .collect();
-        if session.at.sheet >= names.len() {
-            session.at = Place {
-                sheet: 0,
-                row: 0,
-                column: 0,
-            };
         }
-        session.signals.sheets.set(names);
-        session.signals.shown_sheet.set(session.at.sheet);
-        draw(session);
-        select(session, session.at, Reach::Extend);
-        changed(session);
+        if !done {
+            undo_shown(session);
+            session.signals.cell_problem.set(Some(
+                "That change can't be undone: someone else changed the same cells since."
+                    .to_owned(),
+            ));
+            return;
+        }
+        made(session);
     }
 
     /// Fills the selected range down or right from its first row or
@@ -1504,9 +2151,7 @@ mod client {
                 Fill::Down | Fill::Right => {}
             }
             let sheet = session.at.sheet;
-            apply(session, Select::Kept, |spreadsheet, now| {
-                spreadsheet.fill(sheet, range, fill, now)
-            });
+            edit(session, vec![SheetOp::Fill { sheet, range, fill }], None);
         });
     }
 
@@ -1514,9 +2159,7 @@ mod client {
     fn clear_selected(session: &mut Session) {
         let range = range(session);
         let sheet = session.at.sheet;
-        apply(session, Select::Kept, |spreadsheet, now| {
-            spreadsheet.clear_range(sheet, range, now)
-        });
+        edit(session, vec![SheetOp::Clear { sheet, range }], None);
     }
 
     /// Whether the grid has the keys, so clipboard events are its.
@@ -1529,11 +2172,13 @@ mod client {
     /// Copies the selected range: as text and HTML for other programs,
     /// and whole for pasting here. False if it is too large.
     fn copy_selected(session: &mut Session, data: &web_sys::DataTransfer) -> bool {
-        let clip = match session
-            .spreadsheet
-            .copy_range(session.at.sheet, range(session))
-        {
-            Ok(clip) => clip,
+        let (sheet, range) = (session.at.sheet, range(session));
+        let view = session.replica.view();
+        let copied = view
+            .copy_range(sheet, range)
+            .and_then(|clip| Ok((clip, view.share_range(sheet, range, Pasted::All)?)));
+        let (clip, shared) = match copied {
+            Ok(copied) => copied,
             Err(error) => {
                 session.signals.cell_problem.set(Some(problem_text(&error)));
                 return false;
@@ -1543,7 +2188,7 @@ mod client {
         // A clipboard being written in its own event takes both.
         let _ = data.set_data("text/plain", &text);
         let _ = data.set_data("text/html", &clip.html());
-        session.clip = Some((clip, text));
+        session.clip = Some((shared, text));
         true
     }
 
@@ -1597,9 +2242,14 @@ mod client {
                 .filter(|(_, copied)| same_lines(copied, &text))
                 .map(|(clip, _)| clip.clone());
             if let Some(clip) = ours {
-                apply(session, Select::Covered, |spreadsheet, now| {
-                    spreadsheet.paste(sheet, start.row, start.column, &clip, now)
-                });
+                let covered = covered(start, clip.cells.iter().map(Vec::len));
+                let paste = SheetOp::Paste {
+                    sheet,
+                    row: start.row,
+                    column: start.column,
+                    clip,
+                };
+                edit(session, vec![paste], Some(covered));
                 return;
             }
             let rows = html_table(&html).unwrap_or_else(|| larder_odf::read_tsv(&text));
@@ -1607,10 +2257,30 @@ mod client {
                 // Nothing to paste: a picture, files, or nothing at all.
                 return;
             }
-            apply(session, Select::Covered, |spreadsheet, now| {
-                spreadsheet.paste_text(sheet, start.row, start.column, &rows, now)
-            });
+            let covered = covered(start, rows.iter().map(Vec::len));
+            let paste = SheetOp::PasteText {
+                sheet,
+                row: start.row,
+                column: start.column,
+                rows,
+            };
+            edit(session, vec![paste], Some(covered));
         });
+    }
+
+    /// The range a paste at `start` of rows of these lengths covers.
+    fn covered(start: CellRange, rows: impl ExactSizeIterator<Item = usize>) -> CellRange {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let height = count(rows.len());
+        let width = count(rows.max().unwrap_or(0));
+        CellRange {
+            row: start.row,
+            column: start.column,
+            span: Span {
+                rows: height.min(MAX_ROWS.saturating_sub(start.row)),
+                columns: width.min(MAX_COLUMNS.saturating_sub(start.column)),
+            },
+        }
     }
 
     /// Whether `a` and `b` are the same text, whatever their line ends:
@@ -1723,6 +2393,16 @@ mod client {
     fn changed(session: &mut Session) {
         let started = generation();
         session.edits += 1;
+        if !matches!(session.link, Link::Alone) {
+            // The live session saves.
+            if !matches!(
+                session.signals.state.get_untracked(),
+                SaveState::Conflict | SaveState::Unavailable(_)
+            ) {
+                session.signals.state.set(SaveState::Unsaved);
+            }
+            return;
+        }
         if session.saving.is_none()
             && !matches!(
                 session.signals.state.get_untracked(),
@@ -2012,7 +2692,7 @@ mod client {
 
     /// Shows the sheet at `index`, from its first cell.
     fn show(session: &mut Session, index: usize) {
-        if !commit(session) || session.spreadsheet.sheets().nth(index).is_none() {
+        if !commit(session) || session.replica.view().sheets().nth(index).is_none() {
             return;
         }
         session.top = 0;
@@ -2049,14 +2729,21 @@ mod client {
                 Bands::Columns => (range.column, range.span.columns),
             };
             let sheet = session.at.sheet;
-            reshape(session, |spreadsheet, now| match how {
-                BandChange::Insert => spreadsheet
-                    .insert_bands(sheet, bands, at, count, now)
-                    .map(|_| ()),
-                BandChange::Delete => spreadsheet
-                    .delete_bands(sheet, bands, at, count, now)
-                    .map(|_| ()),
-            });
+            let op = match how {
+                BandChange::Insert => SheetOp::InsertBands {
+                    sheet,
+                    bands,
+                    at,
+                    count,
+                },
+                BandChange::Delete => SheetOp::DeleteBands {
+                    sheet,
+                    bands,
+                    at,
+                    count,
+                },
+            };
+            edit(session, vec![op], None);
         });
     }
 
@@ -2069,7 +2756,7 @@ mod client {
             let key = session.at.column;
             let mut range = range(session);
             if range.span.rows == 1 && range.span.columns == 1 {
-                let Some(shown) = session.spreadsheet.sheets().nth(sheet) else {
+                let Some(shown) = session.replica.view().sheets().nth(sheet) else {
                     return;
                 };
                 let used = shown.used();
@@ -2089,9 +2776,13 @@ mod client {
                     range.span.rows -= 1;
                 }
             }
-            apply(session, Select::Kept, |spreadsheet, now| {
-                spreadsheet.sort_range(sheet, range, key, order, now)
-            });
+            let sort = SheetOp::Sort {
+                sheet,
+                range,
+                key,
+                order,
+            };
+            edit(session, vec![sort], None);
         });
     }
 
@@ -2122,7 +2813,8 @@ mod client {
     pub(super) fn add_sheet() {
         with_session(|session| {
             let names: Vec<String> = session
-                .spreadsheet
+                .replica
+                .view()
                 .sheets()
                 .map(|sheet| sheet.name().to_lowercase())
                 .collect();
@@ -2133,9 +2825,11 @@ mod client {
             else {
                 return;
             };
-            if reshape(session, |spreadsheet, _| {
-                spreadsheet.add_sheet(count, &name).map(|_| ())
-            }) {
+            if edit(
+                session,
+                vec![SheetOp::AddSheet { index: count, name }],
+                None,
+            ) {
                 show(session, count);
             }
         });
@@ -2147,13 +2841,18 @@ mod client {
         let name = name.trim();
         with_session(|session| {
             let same = session
-                .spreadsheet
+                .replica
+                .view()
                 .sheets()
                 .nth(index)
                 .is_some_and(|sheet| sheet.name() == name);
-            same || reshape(session, |spreadsheet, _| {
-                spreadsheet.rename_sheet(index, name)
-            })
+            same || {
+                let rename = SheetOp::RenameSheet {
+                    index,
+                    name: name.to_owned(),
+                };
+                edit(session, vec![rename], None)
+            }
         })
         .unwrap_or(false)
     }
@@ -2161,13 +2860,7 @@ mod client {
     /// Moves the sheet at `index` one place left or right.
     pub(super) fn move_sheet(index: usize, to: usize) {
         with_session(|session| {
-            if reshape(session, |spreadsheet, _| {
-                if spreadsheet.move_sheet(index, to) {
-                    Ok(())
-                } else {
-                    Err(SheetError::NoSuchSheet)
-                }
-            }) {
+            if edit(session, vec![SheetOp::MoveSheet { from: index, to }], None) {
                 show(session, to);
             }
         });
@@ -2177,58 +2870,11 @@ mod client {
     /// brings it back.
     pub(super) fn delete_sheet(index: usize) {
         with_session(|session| {
-            if reshape(session, |spreadsheet, now| {
-                spreadsheet.delete_sheet(index, now).map(|_| ())
-            }) {
-                let last = session.spreadsheet.sheets().count().saturating_sub(1);
+            if edit(session, vec![SheetOp::DeleteSheet { index }], None) {
+                let last = session.replica.view().sheets().count().saturating_sub(1);
                 show(session, index.min(last));
             }
         });
-    }
-
-    /// Makes `change` to the spreadsheet's rows, columns or sheets, once
-    /// the formula bar's change is in, as one step to undo, and draws it
-    /// again. False if it can't be made: the page says why.
-    fn reshape(
-        session: &mut Session,
-        change: impl FnOnce(&mut Spreadsheet, f64) -> Result<(), SheetError>,
-    ) -> bool {
-        if !commit(session) || !editable(session) {
-            return false;
-        }
-        let before = session.spreadsheet.clone();
-        match change(&mut session.spreadsheet, now()) {
-            Ok(()) => {
-                kept_for_undo(session, before);
-                let names: Vec<String> = session
-                    .spreadsheet
-                    .sheets()
-                    .map(|sheet| sheet.name().to_owned())
-                    .collect();
-                if session.at.sheet >= names.len() {
-                    let place = Place {
-                        sheet: names.len().saturating_sub(1),
-                        row: 0,
-                        column: 0,
-                    };
-                    session.at = place;
-                    session.anchor = place;
-                }
-                session.signals.sheets.set(names);
-                session.signals.shown_sheet.set(session.at.sheet);
-                session.signals.cell_problem.set(None);
-                draw(session);
-                select(session, session.at, Reach::Extend);
-                changed(session);
-                true
-            }
-            Err(error) => {
-                // Whatever the change did before it failed is undone.
-                session.spreadsheet = before;
-                session.signals.cell_problem.set(Some(problem_text(&error)));
-                false
-            }
-        }
     }
 
     /// Moves the window on when scrolling nears its end, keeping what is
@@ -2303,14 +2949,15 @@ mod client {
         let started = generation();
         let Some(job) = with_session(|session| {
             clear(&mut session.save_timer);
-            if session.saving.is_some()
+            if !matches!(session.link, Link::Alone)
+                || session.saving.is_some()
                 || session.copying
                 || session.edits == session.saved_edits
                 || session.signals.state.get_untracked() == SaveState::Conflict
             {
                 return None;
             }
-            let Ok(bytes) = session.spreadsheet.to_bytes() else {
+            let Ok(bytes) = session.replica.view().to_bytes() else {
                 session.signals.state.set(SaveState::Failed(
                     "Not saved: the spreadsheet could not be written.".to_owned(),
                 ));
@@ -2404,7 +3051,7 @@ mod client {
             if session.copying {
                 return None;
             }
-            let bytes = session.spreadsheet.to_bytes().ok()?;
+            let bytes = session.replica.view().to_bytes().ok()?;
             session.copying = true;
             session.signals.copy_problem.set(None);
             Some((

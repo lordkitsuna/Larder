@@ -6,8 +6,10 @@ use serde::Deserializer;
 use serde::Serialize;
 use serde::Serializer;
 
+use crate::CellRange;
 use crate::Confirmed;
 use crate::PlacedOp;
+use crate::Selection;
 use crate::SheetOp;
 use crate::TextChange;
 
@@ -49,6 +51,29 @@ pub enum ToServer {
         /// `NOW()` and `TODAY()` take. The server keeps it within a time
         /// zone of its own clock.
         now: f64,
+    },
+    /// Where the browser's selection is now, for the others to see.
+    Cursor {
+        /// The selection.
+        at: LiveCursor,
+    },
+}
+
+/// Where someone's selection is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LiveCursor {
+    /// Cells of a spreadsheet.
+    Sheet {
+        /// The sheet, from 0.
+        sheet: usize,
+        /// The cells.
+        range: CellRange,
+    },
+    /// Text of a document.
+    Text {
+        /// The selection.
+        selection: Selection,
     },
 }
 
@@ -129,6 +154,13 @@ pub enum ToClient {
     People {
         /// Everyone, this browser too.
         people: Vec<LivePerson>,
+    },
+    /// Where someone else's selection is now.
+    Cursor {
+        /// Their number in the session.
+        id: u64,
+        /// The selection.
+        at: LiveCursor,
     },
     /// The document was saved as a new version of the file.
     Saved {

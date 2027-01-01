@@ -27,6 +27,7 @@ wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "AbortSignal",
     "AbstractRange",
+    "BinaryType",
     "BeforeUnloadEvent",
     "Blob",
     "BlobPropertyBag",
@@ -76,6 +77,7 @@ web-sys = { workspace = true, features = [
     "Storage",
     "Text",
     "Url",
+    "WebSocket",
     "Window",
     "Worker",
     "WorkerOptions",

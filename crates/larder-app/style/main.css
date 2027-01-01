@@ -2808,6 +2808,45 @@ tr.selected .star,
   outline-offset: -2px;
 }
 
+/* Others editing live (D-111), each in their colour. */
+.peer-0 { --peer: #1f77b4; }
+.peer-1 { --peer: #2ca02c; }
+.peer-2 { --peer: #9467bd; }
+.peer-3 { --peer: #d62728; }
+.peer-4 { --peer: #17becf; }
+.peer-5 { --peer: #8c564b; }
+
+.sheet-edit .sheet-grid td.peer {
+  box-shadow: inset 0 0 0 2px var(--peer);
+}
+
+.sheet-edit .sheet-grid td[data-peer] {
+  position: relative;
+}
+
+.sheet-edit .sheet-grid td[data-peer]::after {
+  content: attr(data-peer);
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 11px;
+  color: #fff;
+  background: var(--peer);
+  pointer-events: none;
+}
+
+.editor-people {
+  margin: 0 0 6px;
+}
+
+.editor-people .peer-name {
+  margin-right: 8px;
+  padding-left: 14px;
+  background: linear-gradient(var(--peer), var(--peer)) left center / 10px 10px no-repeat;
+}
+
 .sheet-editor .sheet-tabs {
   margin: 8px 0 0;
 }

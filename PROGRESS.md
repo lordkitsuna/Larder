@@ -64,7 +64,7 @@ startup, and opens the chunk store in `data_dir`. What works:
   lossless XML (D-072), paragraph runs and styles (D-073), blocks, new
   styles and new documents (D-074).
 
-Decisions: docs/DECISIONS.md D-001 to D-108.
+Decisions: docs/DECISIONS.md D-001 to D-111.
 
 ## Next
 PLAN.md is finished. A correctness audit followed (D-064), then the
@@ -112,4 +112,9 @@ together, has begun (the owner chose WebSockets, and no live editing in
 encrypted libraries for now): spreadsheet operations, their undo and the
 server-authoritative merge are done (17.1a, D-108), and so are text
 document operations (17.1b, D-109), and live sessions on the server over
-a WebSocket (17.1c, D-110). Next, the spreadsheet editor live (17.2a).
+a WebSocket (17.1c, D-110). The spreadsheet editor is live (17.2a,
+D-111): its changes are `SheetOp`s through a `SheetReplica`, others'
+changes show as they are typed, each one's selection is drawn in
+their colour with an "Also here:" list, undo takes back one's own
+changes only, and a deleted sheet can be undone. Next, the document
+editor live (17.2b).

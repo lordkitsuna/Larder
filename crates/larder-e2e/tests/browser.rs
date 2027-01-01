@@ -2058,6 +2058,134 @@ async fn spreadsheets_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn spreadsheets_are_edited_together() {
+    let harness = Harness::start("sheetlive").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Together").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Together").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-budget.ods");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'budget.ods')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "budget.ods").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    let cell =
+        |row: u32, column: u32| format!(".sheet-edit tr[data-r=\"{row}\"] td[data-c=\"{column}\"]");
+    let input_value = "document.querySelector('.formula-input').value";
+
+    // The same spreadsheet in a second tab: each sees the other.
+    let address = page.url().await.expect("an address").expect("a page");
+    let other = harness
+        .browser
+        .new_page(address.as_str())
+        .await
+        .expect("a second page opens");
+    let mut other_problems = collect_problems(&other).await;
+    wait_until(&other, "document.body.hasAttribute('data-hydrated')").await;
+    wait_for_text(&other, ".editor-status", "All changes saved").await;
+    wait_until(
+        page,
+        "document.querySelector('.editor-people')?.innerText.includes('Alice') === true",
+    )
+    .await;
+    wait_until(
+        &other,
+        "document.querySelector('.editor-people')?.innerText.includes('Alice') === true",
+    )
+    .await;
+
+    // A change on one shows on the other, and what uses it with it.
+    click(page, &cell(1, 1)).await;
+    wait_for_text(page, ".cell-name", "B2").await;
+    let grid = page.find_element(".sheet-edit").await.expect("the grid");
+    let input = page
+        .find_element(".formula-input")
+        .await
+        .expect("the formula bar");
+    grid.type_str("20").await.expect("typing works");
+    input.press_key("Enter").await.expect("Enter works");
+    wait_for_text(&other, &cell(3, 2), "1,254.50").await;
+
+    // Where each one's selection is shows on the other.
+    click(&other, &cell(4, 0)).await;
+    wait_for_text(&other, ".cell-name", "A5").await;
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector({})?.classList.contains('peer') === true",
+            js_string(&cell(4, 0))
+        ),
+    )
+    .await;
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector({})?.dataset.peer === 'Alice'",
+            js_string(&cell(4, 0))
+        ),
+    )
+    .await;
+
+    // Undo takes back one's own change only.
+    let other_grid = other.find_element(".sheet-edit").await.expect("the grid");
+    let other_input = other
+        .find_element(".formula-input")
+        .await
+        .expect("the formula bar");
+    other_grid.type_str("=1+1").await.expect("typing works");
+    other_input.press_key("Enter").await.expect("Enter works");
+    wait_for_text(page, &cell(4, 0), "2").await;
+    click(&other, ".sheet-tools button[aria-label=Undo]").await;
+    wait_until(
+        page,
+        &format!(
+            "document.querySelector({}).innerText.trim() === ''",
+            js_string(&cell(4, 0))
+        ),
+    )
+    .await;
+    wait_for_text(page, &cell(3, 2), "1,254.50").await;
+    wait_until(
+        &other,
+        "document.querySelector('.sheet-tools button[aria-label=Undo]').disabled",
+    )
+    .await;
+    screenshot(page, "spreadsheet-together").await;
+
+    // The second tab goes; the first is alone again, and the session saves.
+    other.close().await.expect("the second page closes");
+    wait_until(page, "document.querySelector('.editor-people') === null").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    click(page, &cell(1, 1)).await;
+    wait_until(page, &format!("{input_value} === '20'")).await;
+    let seen = drain(&mut other_problems);
+    assert!(
+        seen.is_empty(),
+        "the second page reported problems: {seen:#?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn spreadsheet_cells_are_formatted() {
     let harness = Harness::start("sheetformat").await;
     harness.log_in().await;
@@ -5735,6 +5863,14 @@ async fn log_out(page: &Page) {
 
 /// Clicks the element `selector` finds.
 async fn click(page: &Page, selector: &str) {
+    // A background tab produces no frames in headless Chromium, and
+    // `Element::click` waits for an IntersectionObserver before it
+    // clicks, which never fires there: the click would hang for good.
+    // The page being clicked is the one a person would be looking at,
+    // so bring it to front first.
+    page.bring_to_front()
+        .await
+        .unwrap_or_else(|error| panic!("the page cannot come to front: {error}"));
     page.find_element(selector)
         .await
         .unwrap_or_else(|error| panic!("{selector} not found: {error}"))
@@ -5745,6 +5881,11 @@ async fn click(page: &Page, selector: &str) {
 
 /// Focuses the field `selector` finds and types `text`.
 async fn type_into(page: &Page, selector: &str, text: &str) {
+    // As in `click`: the page must be in front for `Element::click` to
+    // finish on a background tab.
+    page.bring_to_front()
+        .await
+        .unwrap_or_else(|error| panic!("the page cannot come to front: {error}"));
     page.find_element(selector)
         .await
         .unwrap_or_else(|error| panic!("{selector} not found: {error}"))

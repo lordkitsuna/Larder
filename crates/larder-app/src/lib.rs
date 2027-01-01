@@ -24,6 +24,7 @@ mod library_page;
 mod link_dialog;
 mod link_page;
 mod links_api;
+mod live_link;
 mod login_page;
 mod markdown;
 mod modal;

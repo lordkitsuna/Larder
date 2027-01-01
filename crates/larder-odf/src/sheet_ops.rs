@@ -212,10 +212,34 @@ pub enum SheetOp {
         /// To where.
         to: usize,
     },
-    /// Deletes a sheet; references to it become errors.
+    /// Deletes a sheet; references to it become errors. Its undo brings
+    /// it back with everything it held ([`SheetOp::RestoreSheet`]), as
+    /// long as it holds no more than [`MAX_RANGE_EDIT_CELLS`] cells or
+    /// [`MAX_BAND_RUNS`] runs of rows or columns; past those a delete
+    /// can't be undone (D-111).
     DeleteSheet {
         /// Which.
         index: usize,
+    },
+    /// Brings back a sheet a [`SheetOp::DeleteSheet`] took away, as its
+    /// undo does: its name and place, its cells with their values,
+    /// formulas and formats, the sizes and formats of its rows and
+    /// columns from the first, and its merges. The formulas elsewhere
+    /// the delete turned into `#REF!` come back as pastes of the same
+    /// undo (D-111).
+    RestoreSheet {
+        /// Where it goes, from 0, at the end if past them.
+        index: usize,
+        /// Its name.
+        name: String,
+        /// Its cells, as a paste puts them back.
+        cells: SharedClip,
+        /// Its rows' runs, from row 0.
+        rows: Vec<SharedBand>,
+        /// Its columns' runs, from column 0.
+        columns: Vec<SharedBand>,
+        /// Its merges.
+        merges: Vec<CellRange>,
     },
 }
 
@@ -506,7 +530,7 @@ impl Spreadsheet {
                 undo.zip(before)
                     .zip(self.formulas())
                     .map(|((mut undo, before), after)| {
-                        undo.extend(broken_formulas(&before, &after, &shift));
+                        undo.extend(broken_formulas(&before, &after, Some(&shift)));
                         // Merges through the bands are made again whole.
                         let back = BandShift {
                             shift: Shift::Insert,
@@ -581,8 +605,39 @@ impl Spreadsheet {
                 }])
             }
             SheetOp::DeleteSheet { index } => {
+                // What the undo needs, as it is before the sheet goes.
+                let undo = self.deleted_sheet(*index)?;
+                let before = self.formulas();
                 self.delete_sheet(*index, now)?;
-                None
+                let after = self.formulas();
+                // The sheet comes back, and with it the formulas
+                // elsewhere the delete broke.
+                undo.zip(before)
+                    .zip(after)
+                    .map(|((mut undo, before), after)| {
+                        undo.extend(broken_formulas(&before, &after, None));
+                        undo
+                    })
+            }
+            SheetOp::RestoreSheet {
+                index,
+                name,
+                cells,
+                rows,
+                columns,
+                merges,
+            } => {
+                let at = self.add_sheet(*index, name)?;
+                if !cells.cells.is_empty() {
+                    self.paste_shared(at, cells.row, cells.column, cells, now)?;
+                }
+                self.set_band_runs(at, Bands::Rows, 0, rows)?;
+                self.set_band_runs(at, Bands::Columns, 0, columns)?;
+                let grid = self.sheet_mut(at).ok_or(SheetError::NoSuchSheet)?;
+                for merge in merges {
+                    grid.merge(*merge)?;
+                }
+                Some(vec![SheetOp::DeleteSheet { index: at }])
             }
         };
         Ok(undo)
@@ -610,6 +665,45 @@ impl Spreadsheet {
             Err(SheetError::TooLarge | SheetError::TooMuchText) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// The operations bringing back the sheet at `index` with everything
+    /// it holds, as its delete's undo; `None` past
+    /// [`MAX_RANGE_EDIT_CELLS`] of its cells or [`MAX_BAND_RUNS`] of its
+    /// runs, past which the delete can't be undone (D-111).
+    fn deleted_sheet(&self, index: usize) -> Result<Option<Vec<SheetOp>>, SheetError> {
+        let grid = self.sheets().nth(index).ok_or(SheetError::NoSuchSheet)?;
+        let name = grid.name().to_owned();
+        let used = grid.used();
+        let merges = grid.merges();
+        let cells = if used.rows == 0 || used.columns == 0 {
+            SharedClip {
+                row: 0,
+                column: 0,
+                what: Pasted::All,
+                cells: Vec::new(),
+            }
+        } else {
+            match self.share_range(index, cell_range(0, 0, used), Pasted::All) {
+                Ok(clip) => clip,
+                Err(SheetError::TooLarge | SheetError::TooMuchText) => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        };
+        let Some(rows) = self.band_runs(index, Bands::Rows, 0, MAX_ROWS)? else {
+            return Ok(None);
+        };
+        let Some(columns) = self.band_runs(index, Bands::Columns, 0, MAX_COLUMNS)? else {
+            return Ok(None);
+        };
+        Ok(Some(vec![SheetOp::RestoreSheet {
+            index,
+            name,
+            cells,
+            rows,
+            columns,
+            merges,
+        }]))
     }
 
     /// The formulas of every sheet, by sheet, row and column, with their
@@ -987,17 +1081,19 @@ type Formulas = HashMap<(usize, u32, u32), (CellValue, String)>;
 
 /// The operations putting back the formulas of `before` that `shift`
 /// broke (they read `#REF!` in `after` where they didn't): each at its
-/// place before the shift, with its value.
-fn broken_formulas(before: &Formulas, after: &Formulas, shift: &BandShift) -> Vec<SheetOp> {
+/// place before the shift, with its value; `None` for a shift moves no
+/// place.
+fn broken_formulas(before: &Formulas, after: &Formulas, shift: Option<&BandShift>) -> Vec<SheetOp> {
     let mut broken: Vec<(usize, u32, u32)> = after
         .iter()
         .filter(|(_, (_, formula))| formula.contains("#REF!"))
         .filter_map(|(&(sheet, row, column), _)| {
-            let back = |bands: Bands, place: u32| match (
-                sheet == shift.sheet && bands == shift.bands,
-                place >= shift.at,
-            ) {
-                (true, true) => place.checked_add(shift.count),
+            let back = |bands: Bands, place: u32| match shift {
+                Some(shift)
+                    if sheet == shift.sheet && bands == shift.bands && place >= shift.at =>
+                {
+                    place.checked_add(shift.count)
+                }
                 _ => Some(place),
             };
             Some((
@@ -1383,6 +1479,54 @@ impl SheetOp {
                     .filter_map(|run| run.cell.as_ref())
                     .try_for_each(shared)
             }
+            Self::RestoreSheet {
+                cells: clip,
+                rows,
+                columns,
+                merges,
+                ..
+            } => {
+                place(clip.row, clip.column)?;
+                cells(
+                    clip.cells
+                        .iter()
+                        .map(Vec::len)
+                        .fold(0, usize::saturating_add),
+                )?;
+                clip.cells
+                    .iter()
+                    .flatten()
+                    .try_for_each(|cell| shared(&cell.format))?;
+                // As for [`SheetOp::BandStyles`], run by run.
+                let band = |runs: &[SharedBand], bands: Bands| {
+                    if runs.len() > MAX_BAND_RUNS {
+                        return Err(SheetError::TooLarge);
+                    }
+                    let total = runs
+                        .iter()
+                        .try_fold(0_u32, |end, run| end.checked_add(run.count))
+                        .ok_or(SheetError::BadRange)?;
+                    if total > limit(bands) {
+                        return Err(SheetError::BadRange);
+                    }
+                    let numbers = runs
+                        .iter()
+                        .filter(|run| run.cell.as_ref().is_some_and(|cell| cell.number.is_some()))
+                        .count();
+                    if numbers > MAX_CLIP_NUMBER_FORMATS {
+                        return Err(SheetError::TooLarge);
+                    }
+                    runs.iter()
+                        .filter_map(|run| run.cell.as_ref())
+                        .try_for_each(shared)
+                };
+                band(rows, Bands::Rows)?;
+                band(columns, Bands::Columns)?;
+                // Every merge covers at least two cells: at most half
+                // the cells a restore carries, the same budget.
+                cells(merges.len().saturating_mul(2))?;
+                merges.iter().try_for_each(range)
+            }
             Self::AddSheet { .. }
             | Self::RenameSheet { .. }
             | Self::MoveSheet { .. }
@@ -1639,6 +1783,23 @@ impl SheetOp {
                 to: sheet(to).unwrap_or(to),
             }),
             Self::DeleteSheet { index } => sheet(index).map(|index| Self::DeleteSheet { index }),
+            Self::RestoreSheet {
+                index,
+                name,
+                cells,
+                rows,
+                columns,
+                merges,
+            } => Some(Self::RestoreSheet {
+                // The sheet isn't there yet to lose or keep its place:
+                // where the gap it waits in goes.
+                index: gap_after(index, done),
+                name,
+                cells,
+                rows,
+                columns,
+                merges,
+            }),
         };
         moved.into_iter().collect()
     }
@@ -1764,7 +1925,8 @@ pub struct SheetReplica {
     /// The confirmed copy with `sent` and `waiting` made on it; `None`
     /// while there are none.
     view: Option<Spreadsheet>,
-    /// Steps undoing this copy's own changes, the last last.
+    /// Steps undoing this copy's own changes, the last last; at most
+    /// [`crate::MAX_LIVE_UNDO`].
     undo: Vec<Vec<SheetOp>>,
     /// Steps redoing changes undone.
     redo: Vec<Vec<SheetOp>>,
@@ -1868,6 +2030,9 @@ impl SheetReplica {
         match (step, undone) {
             (Step::New, Some(undone)) => {
                 self.undo.push(undone);
+                if self.undo.len() > crate::MAX_LIVE_UNDO {
+                    self.undo.remove(0);
+                }
                 self.redo.clear();
             }
             (Step::New, None) => {

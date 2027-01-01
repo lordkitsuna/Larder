@@ -5,14 +5,15 @@
 //! `GET /api/v1/libraries/{library}/live?path=/a/b.ods` upgrades to a
 //! WebSocket of CBOR messages ([`larder_odf::ToServer`],
 //! [`larder_odf::ToClient`]). The first message is the document as it
-//! stands. A session saves every [`SAVE_EVERY`] while it changed, and
-//! when the last person leaves.
+//! stands. A session saves [`SAVE_AFTER`] the last change, at least every
+//! [`SAVE_EVERY`] while changes go on, and when the last person leaves.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use std::time::Instant;
 use std::time::SystemTime;
 
 use axum::body::Bytes;
@@ -33,6 +34,7 @@ use larder_odf::Editor;
 use larder_odf::Limits;
 use larder_odf::LiveAccess;
 use larder_odf::LiveChange;
+use larder_odf::LiveCursor;
 use larder_odf::LiveEnd;
 use larder_odf::LiveOps;
 use larder_odf::LivePerson;
@@ -57,9 +59,19 @@ use crate::api::ApiError;
 use crate::api::SignedIn;
 use crate::app_state::AppState;
 
-/// How often a session that changed is saved, and its people's access
-/// checked again.
+/// How long after the last change a session saves, as the browser
+/// editors did.
+pub const SAVE_AFTER: Duration = Duration::from_secs(2);
+
+/// The longest a session that keeps changing goes unsaved; also how
+/// often its people's sign-ins and access are checked again.
 pub const SAVE_EVERY: Duration = Duration::from_secs(30);
+
+/// How long after a failed save the next is tried.
+const RETRY_AFTER: Duration = Duration::from_secs(15);
+
+/// How often a session looks whether to save.
+const TICK: Duration = Duration::from_secs(1);
 
 /// The most connections in one session.
 pub const MAX_LIVE_PEOPLE: usize = 50;
@@ -74,6 +86,9 @@ pub const MAX_TO_SERVER: usize = 8 << 20;
 
 /// How long a browser has to take a message before it is let go.
 const SEND_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The largest message a watcher sends: where their selection is.
+const MAX_CURSOR_MESSAGE: usize = 1024;
 
 /// How many messages a slow browser may fall behind before it is let go.
 const BACKLOG: usize = 64;
@@ -107,12 +122,35 @@ struct Session {
 /// A message for a session's browsers.
 #[derive(Debug, Clone)]
 struct Event {
-    /// Everyone, or one connection.
-    to: Option<u64>,
+    /// Who it is for.
+    to: To,
     /// The CBOR message.
     frame: Bytes,
     /// Whether the connection ends after it.
     ends: Ends,
+}
+
+/// Who an [`Event`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum To {
+    /// Everyone.
+    All,
+    /// One connection.
+    One(u64),
+    /// Everyone but one connection.
+    Others(u64),
+}
+
+impl To {
+    /// Whether connection `id` takes it.
+    #[must_use]
+    fn takes(self, id: u64) -> bool {
+        match self {
+            Self::All => true,
+            Self::One(one) => one == id,
+            Self::Others(other) => other != id,
+        }
+    }
 }
 
 /// Whether a connection ends after an [`Event`].
@@ -146,6 +184,12 @@ struct SessionState {
     people: Vec<Member>,
     /// Who made the last change: the new version is saved as theirs.
     last_editor: Option<Place>,
+    /// When the last change was made.
+    changed_at: Instant,
+    /// When it was last saved, or opened.
+    saved_at: Instant,
+    /// When its people were last checked.
+    checked_at: Instant,
     /// Whether it is over.
     over: Over,
 }
@@ -390,7 +434,7 @@ async fn connection(
             biased;
             event = events.recv() => {
                 open = match event {
-                    Ok(event) if event.to.is_none_or(|to| to == id) => {
+                    Ok(event) if event.to.takes(id) => {
                         send(&mut socket, event.frame).await && event.ends == Ends::No
                     }
                     Ok(_) => true,
@@ -492,6 +536,9 @@ async fn join(
                         saved: 0,
                         people: Vec::new(),
                         last_editor: None,
+                        changed_at: Instant::now(),
+                        saved_at: Instant::now(),
+                        checked_at: Instant::now(),
                         over: Over::No,
                     });
                 }
@@ -587,14 +634,23 @@ async fn load(state: &AppState, place: &Place, kind: LiveKind) -> Option<(LiveDo
 /// Makes a change connection `id` sent: the reply for it alone, if any.
 async fn changed(session: &Session, id: u64, access: LiveAccess, bytes: Bytes) -> Option<Bytes> {
     let refused = |reason| Some(frame(&ToClient::Refused { reason }));
-    if access == LiveAccess::Watch {
+    // A watcher sends where they are, and nothing larger.
+    if access == LiveAccess::Watch && bytes.len() > MAX_CURSOR_MESSAGE {
         return refused(LiveRefusal::ReadOnly);
     }
     let decoded =
         tokio::task::spawn_blocking(move || larder_odf::decode_live::<ToServer>(&bytes)).await;
-    let Ok(Ok(ToServer::Change { revision, ops, now })) = decoded else {
-        return refused(LiveRefusal::Bad);
+    let (revision, ops, now) = match decoded {
+        Ok(Ok(ToServer::Change { revision, ops, now })) => (revision, ops, now),
+        Ok(Ok(ToServer::Cursor { at })) => {
+            moved(session, id, at).await;
+            return None;
+        }
+        _ => return refused(LiveRefusal::Bad),
     };
+    if access == LiveAccess::Watch {
+        return refused(LiveRefusal::ReadOnly);
+    }
     let mut guard = session.state.lock().await;
     let open = guard.as_mut()?;
     // Someone let go may still have changes on their way.
@@ -610,15 +666,32 @@ async fn changed(session: &Session, id: u64, access: LiveAccess, bytes: Bytes) -
     match open.document.receive(revision, ops, browser_now(now)) {
         Ok(change) => {
             open.last_editor = Some(place);
+            open.changed_at = Instant::now();
             // Nobody listening is no one to tell.
             let _ = session.events.send(Event {
-                to: None,
+                to: To::All,
                 frame: frame(&ToClient::Confirmed { change, author: id }),
                 ends: Ends::No,
             });
             None
         }
         Err(reason) => refused(reason),
+    }
+}
+
+/// Tells the others in the session where connection `id`'s selection is.
+async fn moved(session: &Session, id: u64, at: LiveCursor) {
+    let guard = session.state.lock().await;
+    // Someone let go is no longer anywhere.
+    if guard.as_ref().is_some_and(|open| {
+        open.over == Over::No && open.people.iter().any(|member| member.person.id == id)
+    }) {
+        // Nobody listening is no one to tell.
+        let _ = session.events.send(Event {
+            to: To::Others(id),
+            frame: frame(&ToClient::Cursor { id, at }),
+            ends: Ends::No,
+        });
     }
 }
 
@@ -631,7 +704,7 @@ fn tell_people(session: &Session, open: &SessionState) {
         .collect();
     // Nobody listening is no one to tell.
     let _ = session.events.send(Event {
-        to: None,
+        to: To::All,
         frame: frame(&ToClient::People { people }),
         ends: Ends::No,
     });
@@ -642,7 +715,7 @@ fn end(session: &Session, open: &mut SessionState, reason: LiveEnd) {
     open.over = Over::Yes;
     // Nobody listening is no one to tell.
     let _ = session.events.send(Event {
-        to: None,
+        to: To::All,
         frame: frame(&ToClient::End { reason }),
         ends: Ends::Yes,
     });
@@ -671,10 +744,11 @@ async fn leave(state: &AppState, session: &Arc<Session>, id: u64) {
     state.live.forget(session).await;
 }
 
-/// Saves the session every [`SAVE_EVERY`] while it changed, and checks
+/// Saves the session [`SAVE_AFTER`] its last change, or every
+/// [`SAVE_EVERY`] while changes go on, and checks every [`SAVE_EVERY`]
 /// that its people may still be in it, until it ends.
 async fn keep_saving(state: AppState, session: Arc<Session>) {
-    let mut ticks = tokio::time::interval(SAVE_EVERY);
+    let mut ticks = tokio::time::interval(TICK);
     // The first tick is at once.
     ticks.tick().await;
     loop {
@@ -686,9 +760,16 @@ async fn keep_saving(state: AppState, session: Arc<Session>) {
         if open.over == Over::Yes {
             return;
         }
-        check_people(&state, &session, open).await;
-        // A failure is told in the log, and tried again next time.
-        let _ = save(&state, &session, open).await;
+        if open.checked_at.elapsed() >= SAVE_EVERY {
+            check_people(&state, &session, open).await;
+            open.checked_at = Instant::now();
+        }
+        let due = open.changed_at.elapsed() >= SAVE_AFTER || open.saved_at.elapsed() >= SAVE_EVERY;
+        if due && open.over == Over::No && save(&state, &session, open).await == Saved::Failed {
+            // Told in the log; tried again a while later, not every tick.
+            open.changed_at = Instant::now() + RETRY_AFTER;
+            open.saved_at = Instant::now();
+        }
     }
 }
 
@@ -720,7 +801,7 @@ async fn check_people(state: &AppState, session: &Session, open: &mut SessionSta
     for id in gone {
         // Nobody listening is no one to tell.
         let _ = session.events.send(Event {
-            to: Some(id),
+            to: To::One(id),
             frame: frame(&ToClient::End {
                 reason: LiveEnd::Gone,
             }),
@@ -780,9 +861,10 @@ async fn save(state: &AppState, session: &Session, open: &mut SessionState) -> S
             Ok(committed) => {
                 open.version = committed.file_version_id;
                 open.saved = revision;
+                open.saved_at = Instant::now();
                 // Nobody listening is no one to tell.
                 let _ = session.events.send(Event {
-                    to: None,
+                    to: To::All,
                     frame: frame(&ToClient::Saved {
                         version: open.version,
                         revision,

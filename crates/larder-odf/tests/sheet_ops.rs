@@ -10,10 +10,14 @@ use larder_odf::CellValue;
 use larder_odf::Confirmed;
 use larder_odf::Fill;
 use larder_odf::Limits;
+use larder_odf::MAX_BAND_RUNS;
+use larder_odf::MAX_RANGE_EDIT_CELLS;
 use larder_odf::NumberFormat;
 use larder_odf::Pasted;
 use larder_odf::Received;
 use larder_odf::Refusal;
+use larder_odf::SharedBand;
+use larder_odf::SharedClip;
 use larder_odf::SheetAuthority;
 use larder_odf::SheetOp;
 use larder_odf::SheetReplica;
@@ -204,6 +208,7 @@ fn each_operation_is_undone_by_what_it_gives_back() {
             name: "Thoughts".to_owned(),
         },
         SheetOp::MoveSheet { from: 0, to: 1 },
+        SheetOp::DeleteSheet { index: 1 },
     ];
     for op in ops {
         let mut book = budget();
@@ -220,12 +225,92 @@ fn each_operation_is_undone_by_what_it_gives_back() {
             "{op:?} undone"
         );
     }
-    // A deleted sheet isn't brought back.
+    // A delete's undo carries the sheet back where it was (D-111
+    // amends D-108).
     let mut book = budget();
+    let undo = book
+        .apply(&[SheetOp::DeleteSheet { index: 1 }], NOW)
+        .expect("deleted")
+        .expect("a delete can be undone");
+    assert!(
+        undo.first()
+            .is_some_and(|op| matches!(op, SheetOp::RestoreSheet { index: 1, .. })),
+        "{undo:?} restores the sheet"
+    );
+    // A sheet too big to carry: its delete can't be undone, as before.
+    // Two columns of the most a fill takes, past the most a copy takes.
+    let mut big = budget();
+    big.apply(
+        &[
+            SheetOp::Enter {
+                sheet: 1,
+                row: 0,
+                column: 0,
+                text: "x".to_owned(),
+            },
+            SheetOp::Fill {
+                sheet: 1,
+                range: range(0, 0, MAX_RANGE_EDIT_CELLS as u32, 1),
+                fill: Fill::Down,
+            },
+            SheetOp::Enter {
+                sheet: 1,
+                row: 0,
+                column: 1,
+                text: "y".to_owned(),
+            },
+            SheetOp::Fill {
+                sheet: 1,
+                range: range(0, 1, MAX_RANGE_EDIT_CELLS as u32, 1),
+                fill: Fill::Down,
+            },
+        ],
+        NOW,
+    )
+    .expect("filled");
     assert_eq!(
-        book.apply(&[SheetOp::DeleteSheet { index: 1 }], NOW),
+        big.apply(&[SheetOp::DeleteSheet { index: 1 }], NOW),
         Ok(None)
     );
+}
+
+#[test]
+fn a_restore_too_big_to_carry_is_refused() {
+    let empty = SharedClip {
+        row: 0,
+        column: 0,
+        what: Pasted::All,
+        cells: vec![],
+    };
+    let restore = |rows: Vec<SharedBand>, merges: Vec<CellRange>| SheetOp::RestoreSheet {
+        index: 0,
+        name: "Back".to_owned(),
+        cells: empty.clone(),
+        rows,
+        columns: vec![],
+        merges,
+    };
+    let mut server = SheetAuthority::new(budget());
+    // More runs than bands hold.
+    let runs = (0..=MAX_BAND_RUNS)
+        .map(|_| SharedBand {
+            count: 0,
+            size: None,
+            cell: None,
+        })
+        .collect();
+    assert!(matches!(
+        server.receive(0, vec![restore(runs, vec![])], NOW),
+        Err(Refusal::Failed(_))
+    ));
+    // More merges than the cells a restore carries allow: every merge
+    // covers at least two of them.
+    let most = u32::try_from(MAX_RANGE_EDIT_CELLS / 2).expect("small");
+    let merges = (0..=most).map(|row| range(row, 0, 2, 1)).collect();
+    assert!(matches!(
+        server.receive(0, vec![restore(vec![], merges)], NOW),
+        Err(Refusal::Failed(_))
+    ));
 }
 
 #[test]
@@ -314,6 +399,34 @@ fn places_follow_rows_columns_and_sheets() {
         enter(1, 0, 0).after(&SheetOp::MoveSheet { from: 0, to: 2 }),
         [enter(0, 0, 0)]
     );
+    // A restore waits for its gap: it moves with the sheets around it,
+    // and a delete never takes it away.
+    let restore = |index: usize| SheetOp::RestoreSheet {
+        index,
+        name: "Old".to_owned(),
+        cells: SharedClip {
+            row: 0,
+            column: 0,
+            what: Pasted::All,
+            cells: vec![],
+        },
+        rows: vec![],
+        columns: vec![],
+        merges: vec![],
+    };
+    assert_eq!(restore(2).after(&add), [restore(3)]);
+    assert_eq!(
+        restore(2).after(&SheetOp::DeleteSheet { index: 0 }),
+        [restore(1)]
+    );
+    assert_eq!(
+        restore(2).after(&SheetOp::DeleteSheet { index: 2 }),
+        [restore(2)]
+    );
+    assert_eq!(
+        restore(2).after(&SheetOp::MoveSheet { from: 0, to: 2 }),
+        [restore(1)]
+    );
     // Through several, in order.
     assert_eq!(
         ops_after(vec![enter(0, 5, 0)], &[insert(0, 0, 1), delete(0, 0, 3)]),
@@ -327,7 +440,7 @@ fn operations_round_trip_as_cbor() {
     let clip = book
         .share_range(0, range(0, 0, 4, 4), Pasted::All)
         .expect("copied");
-    let ops = vec![
+    let mut ops = vec![
         SheetOp::Paste {
             sheet: 0,
             row: 3,
@@ -346,6 +459,13 @@ fn operations_round_trip_as_cbor() {
             count: 2,
         },
     ];
+    // A delete's undo, carrying the sheet back with everything it held.
+    let mut gone = budget();
+    let undo = gone
+        .apply(&[SheetOp::DeleteSheet { index: 1 }], NOW)
+        .expect("deleted")
+        .expect("a delete can be undone");
+    ops.extend(undo);
     let mut bytes = Vec::new();
     ciborium::into_writer(&ops, &mut bytes).expect("written");
     let back: Vec<SheetOp> = ciborium::from_reader(bytes.as_slice()).expect("read");
@@ -854,4 +974,35 @@ fn a_merge_whose_first_row_is_deleted_comes_back_whole() {
         .expect("undoable");
     book.apply(&undo, NOW).expect("undone");
     assert_eq!(differences(&book, &start), Vec::<String>::new());
+}
+
+#[test]
+fn undo_keeps_the_last_hundred_changes() {
+    let mut replica = SheetReplica::new(budget(), 0);
+    let steps = u32::try_from(larder_odf::MAX_LIVE_UNDO).expect("small") + 20;
+    for row in 0..steps {
+        let enter = SheetOp::Enter {
+            sheet: 0,
+            row,
+            column: 5,
+            text: format!("{row}"),
+        };
+        replica.edit(vec![enter], NOW, Step::New).expect("made");
+    }
+    let mut undone = 0;
+    while replica.undo(NOW) {
+        undone += 1;
+    }
+    assert_eq!(undone, larder_odf::MAX_LIVE_UNDO);
+    let sheet = replica.view().sheets().next().expect("a sheet");
+    assert_eq!(
+        sheet.cell(19, 5).value,
+        CellValue::Number(19.0),
+        "the oldest stay"
+    );
+    assert_eq!(
+        sheet.cell(20, 5).value,
+        CellValue::Empty,
+        "the newest are undone"
+    );
 }

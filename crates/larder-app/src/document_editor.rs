@@ -45,6 +45,9 @@ pub enum SaveState {
     Unsaved,
     /// A save is on its way.
     Saving,
+    /// Every edit is with the live session, which saves it shortly
+    /// (D-111): leaving loses nothing.
+    Kept,
     /// Someone saved a newer version: this one won't save over it.
     Conflict,
     /// The last save failed; it is tried again.
@@ -68,7 +71,7 @@ impl SaveState {
             Self::Loading => "Opening for editing…".to_owned(),
             Self::Saved => "All changes saved".to_owned(),
             Self::Unsaved => "Unsaved changes".to_owned(),
-            Self::Saving => "Saving…".to_owned(),
+            Self::Saving | Self::Kept => "Saving…".to_owned(),
             Self::Conflict => "Not saved: someone else saved a newer version".to_owned(),
             Self::Failed(message) | Self::Unavailable(message) => message.clone(),
         }
@@ -594,7 +597,6 @@ pub(crate) use client::Saving;
 pub(crate) use client::Sealed;
 pub(crate) use client::copy_name;
 pub(crate) use client::copy_path;
-pub(crate) use client::fetch_version;
 pub(crate) use client::put;
 pub(crate) use client::put_file;
 pub(crate) use client::saves_under_way;
@@ -2417,7 +2419,7 @@ mod client {
     }
 
     /// The bytes of `version` of the file.
-    pub(crate) async fn fetch_version(
+    pub(super) async fn fetch_version(
         library: &str,
         path: &str,
         version: i64,

@@ -510,3 +510,43 @@ async fn a_document_that_does_not_open_has_no_session(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrator = "larder_db::MIGRATOR")]
+async fn where_someone_is_goes_to_the_others(pool: PgPool) {
+    let site = site(pool).await;
+    let mut first = Socket::open(&site, &site.origin()).await.expect("opened");
+    let Some(ToClient::Welcome { you: me, .. }) = first.next().await else {
+        panic!("a welcome first");
+    };
+    let mut second = Socket::open(&site, &site.origin()).await.expect("opened");
+    assert!(matches!(
+        second.next().await,
+        Some(ToClient::Welcome { .. })
+    ));
+    let caret = Position {
+        paragraph: 0,
+        offset: 0,
+    };
+    let at = larder_odf::LiveCursor::Text {
+        selection: Selection {
+            anchor: caret,
+            focus: caret,
+        },
+    };
+    first.send(&ToServer::Cursor { at }).await;
+    assert_eq!(second.next().await, Some(ToClient::Cursor { id: me, at }));
+    // Not back to its sender: the next message it gets is its change.
+    first
+        .send(&ToServer::Change {
+            revision: 0,
+            ops: typed(0, "Hi"),
+            now: 46_000.0,
+        })
+        .await;
+    assert!(matches!(
+        first.next().await,
+        Some(ToClient::Confirmed { .. })
+    ));
+    first.close().await;
+    second.close().await;
+}

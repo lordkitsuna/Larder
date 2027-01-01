@@ -3998,10 +3998,15 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
       and default cell formats by value (`BandStyles`), their cells,
       the formulas elsewhere they turned into `#REF!`, and the merges
       through them;
-    - the old name, place or merge for sheets and merges.
-    A deleted sheet can't be undone, nor can a change past 20,000
-    cells. Undo steps move through others' changes like unconfirmed
-    ones.
+    - the old name, place or merge for sheets and merges;
+    - for a deleted sheet (amended by D-111 at the owner's decision —
+      as recorded here, a deleted sheet could not be undone): the
+      sheet at its index with its name, cells, band sizes and
+      formats, merges and number formats by value, and the formulas
+      elsewhere it turned into `#REF!`.
+    A change past 20,000 cells can't be undone, nor can deleting a
+    sheet too big to carry back (D-111). Undo steps move through
+    others' changes like unconfirmed ones.
   - **Every operation is checked before anything is done with it**
     (`SheetOp::check`): places on the sheet, ranges not empty, sizes
     under the limits (20,000 cells, cell text, 8 conditions a number
@@ -4226,3 +4231,75 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
     the session; a person who may only read watches, and a stranger
     gets no session; a file that doesn't open has no session;
   - the clamped `now`.
+
+## D-111 The spreadsheet editor edits live (2027-01-01)
+- Context: Phase 17, step 17.2a. D-110 gave each file a live session
+  on the server. The spreadsheet editor still edited its own copy and
+  saved whole files over a base version, so two people editing one
+  spreadsheet ended in a conflict.
+- Decision:
+  - **The editor edits through a `SheetReplica`** (D-108). Each
+    change, from typing a cell to deleting a sheet, is one or more
+    `SheetOp`s. The spreadsheet shown is the replica's view.
+  - **A file of a library that isn't encrypted is edited in its live
+    session.** The page opens the WebSocket and starts from the
+    welcome's document, not the version the page was drawn from, so
+    the `version` property of `SpreadsheetEditor` is gone. Its changes
+    go out one at a time and the others' changes are made as they
+    come. The server saves (D-110), so the page never saves itself.
+  - **A file of an encrypted library is edited alone**, as before
+    (D-107), through the same replica: each change is confirmed on the
+    page at once, then saved from the browser as before.
+  - **Undo covers one's own changes only**: the replica's undo, moved
+    through others' changes. A step that can no longer be made, for
+    example because its cells were deleted, is refused and the page
+    says so. Undo keeps the last 100 steps (`MAX_LIVE_UNDO`), not the
+    spreadsheet copies of before.
+  - **Deleting a sheet can be undone**, amending D-108 (the owner's
+    decision): `DeleteSheet`'s undo is a `RestoreSheet` carrying the
+    sheet's cells, band sizes and formats, number formats and merges
+    by value, plus pastes for the formulas it turned into `#REF!`.
+    Every major spreadsheet undoes a sheet delete, and deleting is
+    one unconfirmed click; the operations already carry content by
+    value. A sheet too big to carry — past 20,000 cells, or past the
+    band-run, number-format or merge limits — has no undo: its
+    delete leaves the undo stack empty, as D-108 recorded.
+  - **Who is here and where**: `ToServer::Cursor` and
+    `ToClient::Cursor` carry a selection (`LiveCursor`). The server
+    passes it to everyone else, and only from someone still in the
+    session. A watcher's message is decoded only if it is at most 1 KiB,
+    the size of a cursor. The page lists the others ("Also here"), each
+    in one of six colours. It outlines the cells they have selected and
+    shows their name on the first cell. Others' selections, and one's
+    own, move with rows, columns and sheets inserted or deleted, by
+    moving a probe `Clear` operation through the change.
+  - **Someone else's change doesn't move the window or drop what the
+    formula bar holds.**
+  - **Saving is shown from the session**: `Unsaved` while one's own
+    changes are on their way, and the new `Kept` ("Saving…") once the
+    server has them, so leaving the page warns of nothing. `Saved`
+    comes when the server saves the revision the page is at.
+  - **A page that goes with changes still on their way** keeps its
+    connection for up to 20 seconds, until they are confirmed.
+  - The session now saves 2 seconds after its last change, as the
+    editors did, and at least every 30 seconds while changes go on. A
+    failed save is tried again 15 seconds later.
+  - **A save from elsewhere** ends the session with `Replaced`, and the
+    page shows the conflict box it showed before, which saves a copy.
+    A session that is gone, or a page fallen behind, says to reload.
+  - A connection's handlers never drop their own connection: the drop
+    waits for a timeout of 0.
+- Gaps:
+  - A dropped connection isn't reconnected: the page says to reload,
+    and its changes not yet confirmed are lost.
+  - The document editor is still single-person (17.2b), so its saves
+    can still beat a session's unsaved changes (D-110).
+  - Rate limits on changes and cursors come in 17.3.
+- Tests:
+  - the replica's undo keeps the last 100 changes;
+  - a cursor goes to the others and not back to its sender (database);
+  - e2e: two tabs on one spreadsheet see each other's changes, cursors
+    and names; undo takes back one's own change only; when one tab
+    goes the other is alone again and the session saves;
+  - the existing spreadsheet e2e tests pass through the live session,
+    the conflict and its copy included.

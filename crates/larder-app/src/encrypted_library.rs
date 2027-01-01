@@ -685,7 +685,7 @@ fn SealedDocument(
         .into_any(),
         (OfficeKind::Text, false) => view! { <SealedReader id path/> }.into_any(),
         (OfficeKind::Spreadsheet, true) => view! {
-            <crate::spreadsheet_editor::SpreadsheetEditor library_id=id path html=String::new() version=0 sealed/>
+            <crate::spreadsheet_editor::SpreadsheetEditor library_id=id path html=String::new() sealed/>
         }
         .into_any(),
         (OfficeKind::Spreadsheet, false) => view! { <SealedSheets id path/> }.into_any(),

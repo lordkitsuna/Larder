@@ -241,8 +241,8 @@ fn FileView(preview: FileShown) -> impl IntoView {
             }
         });
     let body = match (editable, source.zip(version)) {
-        _ if let Some((html, version)) = sheet_editable => view! {
-            <crate::spreadsheet_editor::SpreadsheetEditor library_id=library.id.clone() path=path.clone() html version/>
+        _ if let Some((html, _)) = sheet_editable => view! {
+            <crate::spreadsheet_editor::SpreadsheetEditor library_id=library.id.clone() path=path.clone() html/>
         }
         .into_any(),
         (Some((html, version)), _) => view! {
