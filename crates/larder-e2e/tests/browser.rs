@@ -1685,6 +1685,143 @@ async fn documents_are_edited_and_saved() {
 }
 
 #[tokio::test]
+async fn documents_are_edited_together() {
+    let harness = Harness::start("doclive").await;
+    harness.log_in().await;
+    let page = &harness.page;
+    click(page, ".pane-title .toolbar button").await;
+    type_into(page, ".modal input[name=name]", "Together").await;
+    click(page, ".modal button[type=submit]").await;
+    click_text(page, "a.item-name", "Together").await;
+    wait_for_text(page, ".empty-state p", "This folder is empty.").await;
+    wait_until(page, "document.body.hasAttribute('data-hydrated')").await;
+    page.evaluate(UPLOAD_HELPERS)
+        .await
+        .expect("the helpers load");
+    let bytes = include_bytes!("../../larder-odf/tests/fixtures/libreoffice-text.odt");
+    let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    page.evaluate(format!(
+        "pick('.upload-menu input[multiple]', [new File([new Uint8Array([{}])], 'plan.odt')])",
+        list.join(",")
+    ))
+    .await
+    .expect("the file is picked");
+    wait_until(
+        page,
+        "document.querySelectorAll('.item-table tbody tr').length === 1",
+    )
+    .await;
+    click_text(page, "a.item-name", "plan.odt").await;
+    let editable = "document.querySelector('article.odt-editable')?.isContentEditable === true";
+    wait_until(page, editable).await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    // The caret at the end of paragraph `paragraph`, where typing goes.
+    let caret_at_end = |paragraph: usize| {
+        format!(
+            "(() => {{
+                const article = document.querySelector('article.odt-editable');
+                article.focus();
+                const p = article.querySelector('[data-p=\"{paragraph}\"]');
+                const range = document.createRange();
+                range.selectNodeContents(p);
+                range.collapse(false);
+                const selection = getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }})()"
+        )
+    };
+
+    // The same document in a second tab: each sees the other.
+    let address = page.url().await.expect("an address").expect("a page");
+    let other = harness
+        .browser
+        .new_page(address.as_str())
+        .await
+        .expect("a second page opens");
+    let mut other_problems = collect_problems(&other).await;
+    wait_until(&other, "document.body.hasAttribute('data-hydrated')").await;
+    wait_until(&other, editable).await;
+    wait_for_text(&other, ".editor-status", "All changes saved").await;
+    wait_until(
+        page,
+        "document.querySelector('.editor-people')?.innerText.includes('Alice') === true",
+    )
+    .await;
+    wait_until(
+        &other,
+        "document.querySelector('.editor-people')?.innerText.includes('Alice') === true",
+    )
+    .await;
+
+    // A change on one shows on the other.
+    page.evaluate(caret_at_end(0))
+        .await
+        .expect("the caret is placed");
+    let article = page
+        .find_element("article.odt-editable")
+        .await
+        .expect("the page is there");
+    article.type_str(" together").await.expect("typing works");
+    wait_for_text(&other, "[data-p=\"0\"]", "Quarterly plan together").await;
+
+    // Where the other one's selection is shows here, in their colour.
+    other
+        .evaluate(caret_at_end(1))
+        .await
+        .expect("the caret is placed");
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"1\"]')?.classList.contains('peer') === true",
+    )
+    .await;
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"1\"]')?.dataset.peer === 'Alice'",
+    )
+    .await;
+
+    // Undo takes back the other tab's change, and its own alone.
+    let other_article = other
+        .find_element("article.odt-editable")
+        .await
+        .expect("the page is there");
+    other_article.type_str("!").await.expect("typing works");
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"1\"]')?.innerText.endsWith('!') === true",
+    )
+    .await;
+    click(&other, ".editor-bar button[aria-label=\"Undo\"]").await;
+    wait_until(
+        page,
+        "document.querySelector('[data-p=\"1\"]')?.innerText.endsWith('!') === false",
+    )
+    .await;
+    wait_for_text(page, "[data-p=\"0\"]", "Quarterly plan together").await;
+    wait_until(
+        &other,
+        "document.querySelector('.editor-bar button[aria-label=\"Undo\"]').disabled",
+    )
+    .await;
+    screenshot(page, "document-together").await;
+
+    // The second tab goes; the first is alone again, and the session saves.
+    other.close().await.expect("the second page closes");
+    wait_until(page, "document.querySelector('.editor-people') === null").await;
+    wait_for_text(page, ".editor-status", "All changes saved").await;
+    page.reload().await.expect("the page reloads");
+    wait_until(page, editable).await;
+    wait_for_text(page, "[data-p=\"0\"]", "Quarterly plan together").await;
+    let seen = drain(&mut other_problems);
+    assert!(
+        seen.is_empty(),
+        "the second page reported problems: {seen:#?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn word_files_show_and_open_in_the_editor() {
     let harness = Harness::start("wordfile").await;
     harness.log_in().await;

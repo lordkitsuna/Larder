@@ -116,7 +116,11 @@ a WebSocket (17.1c, D-110). The spreadsheet editor is live (17.2a,
 D-111): its changes are `SheetOp`s through a `SheetReplica`, others'
 changes show as they are typed, each one's selection is drawn in
 their colour with an "Also here:" list, undo takes back one's own
-changes only, and a deleted sheet can be undone. The document editor's
-first half is done: picture operations, and picture parts that follow
-what the text shows (D-112); its live wiring is next. Next, the
-document editor live (17.2b).
+changes only, and a deleted sheet can be undone. The document editor is
+live too (17.2b, D-112): its changes are `TextOp`s through a
+`TextReplica`, others' changes show as they are typed, each one's
+selection is drawn on the paragraphs it covers in their colour with an
+"Also here:" list, undo takes back one's own changes only, pictures
+travel with their change and show from their own bytes until the
+session saves, and encrypted libraries still edit alone. Next, the
+limits and the two-browser e2e (17.3).

@@ -680,7 +680,7 @@ fn SealedDocument(
     };
     let body = match (kind, writable) {
         (OfficeKind::Text, true) => view! {
-            <crate::document_editor::DocumentEditor library_id=id path html=String::new() version=0 sealed/>
+            <crate::document_editor::DocumentEditor library_id=id path html=String::new() sealed/>
         }
         .into_any(),
         (OfficeKind::Text, false) => view! { <SealedReader id path/> }.into_any(),

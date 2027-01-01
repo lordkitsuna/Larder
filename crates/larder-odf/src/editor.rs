@@ -824,8 +824,9 @@ impl Editor {
     }
 
     /// Whether every character `selection` covers has `get` on (at a
-    /// caret, the character before it).
-    fn all_have(&self, selection: Selection, get: fn(&TextProperties) -> Option<bool>) -> bool {
+    /// caret, the character before it). The editors' toggle buttons
+    /// ask it to know whether they turn a setting on or off.
+    pub fn all_have(&self, selection: Selection, get: fn(&TextProperties) -> Option<bool>) -> bool {
         if selection.is_caret() {
             return get(&self.format_at(selection)) == Some(true);
         }

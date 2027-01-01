@@ -390,7 +390,8 @@ impl Region {
     /// `selection` after the change: its ends go inside what was made at
     /// them (a caret before it), or for `Bias::After` around it (a caret
     /// becomes a selection of what was made there).
-    fn map_selection(&self, selection: Selection, outside: Bias) -> Selection {
+    #[must_use]
+    pub fn map_selection(&self, selection: Selection, outside: Bias) -> Selection {
         if selection.is_caret() && outside == Bias::Before {
             return Selection::caret(self.map(selection.focus, Bias::Before));
         }
@@ -1202,6 +1203,16 @@ impl TextReplica {
     pub fn refused(&mut self) {
         self.sent = None;
         self.rebuild();
+    }
+
+    /// Shows the picture `part`, not saved yet, from `url` (a `blob:`
+    /// URL the page made for it), until the session saves it: on the
+    /// confirmed copy and on the view the page draws from.
+    pub fn show_picture(&mut self, part: &str, url: &str) {
+        self.confirmed.show_local_picture(part, url);
+        if let Some(view) = &mut self.view {
+            view.show_local_picture(part, url);
+        }
     }
 
     /// Makes the view again: the confirmed copy with the changes not yet

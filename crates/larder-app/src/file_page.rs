@@ -204,7 +204,7 @@ fn FileView(preview: FileShown) -> impl IntoView {
     });
     // Documents open for editing for those who may change them (D-078).
     let editable = (viewer == Viewer::Document && !word && can_write)
-        .then(|| html.clone().zip(version))
+        .then(|| html.clone())
         .flatten();
     // OpenDocument spreadsheets open for editing for those who may
     // change them (D-099).
@@ -245,8 +245,8 @@ fn FileView(preview: FileShown) -> impl IntoView {
             <crate::spreadsheet_editor::SpreadsheetEditor library_id=library.id.clone() path=path.clone() html/>
         }
         .into_any(),
-        (Some((html, version)), _) => view! {
-            <crate::document_editor::DocumentEditor library_id=library.id.clone() path=path.clone() html version/>
+        (Some(html), _) => view! {
+            <crate::document_editor::DocumentEditor library_id=library.id.clone() path=path.clone() html/>
         }
         .into_any(),
         (None, Some((source, version))) => view! {

@@ -4304,17 +4304,43 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
   - the existing spreadsheet e2e tests pass through the live session,
     the conflict and its copy included.
 
-## D-112 Pictures in live documents (2027-01-01)
-- Context: Phase 17, step 17.2b. The document editor goes live through
-  a `TextReplica` (D-109), so every change must be an operation. D-109's
-  operations have none for pictures, but the editor inserts them (the
-  toolbar button, a picture on the clipboard), and the e2e tests do too.
-- Decision (the owner's, 2027-01-01):
-  - **`TextOp::Picture`** puts the picture of its bytes in place of the
-    selection, the bytes and the title travelling by value like a
-    paste's. Like a table it is not undone: the undo steps before it
-    go (D-109's gaps already record that picture changes are not
-    undone).
+## D-112 The document editor edits live (2027-01-01)
+- Context: Phase 17, step 17.2b. D-110 gave each file a live session on
+  the server and D-111 made the spreadsheet editor use it. The document
+  editor still edited its own copy and saved whole files over a base
+  version, so two people editing one document ended in a conflict. Its
+  changes also had to become operations (D-109), and D-109's operations
+  had none for pictures, which the editor inserts.
+- Decision:
+  - **The editor edits through a `TextReplica`** (D-109). Each change,
+    from typing to a table or a picture, is one or more `TextOp`s. The
+    document shown is the replica's view.
+  - **A file of a library that isn't encrypted is edited in its live
+    session.** The page opens the WebSocket and starts from the welcome's
+    document, not the version the page was drawn from, so the `version`
+    property of `DocumentEditor` is gone. Its changes go out one at a
+    time and the others' changes are made as they come. The server saves
+    (D-110), so the page never saves itself.
+  - **A file of an encrypted library is edited alone**, as before
+    (D-086), through the same replica: each change is confirmed on the
+    page at once, then saved from the browser as before.
+  - **Undo covers one's own changes only**: the replica's undo, moved
+    through others' changes. A step that can no longer be made is
+    refused and the page says so. Undo keeps the last 100 steps
+    (`MAX_LIVE_UNDO`).
+  - **Who is here and where**: `ToServer::Cursor` and `ToClient::Cursor`
+    carry a `LiveCursor::Text` selection. The page lists the others
+    ("Also here"), each in one of six colours, and marks the paragraphs
+    they have selected with a bar in their colour, their name on the
+    first one.
+  - **A picture's bytes travel with its change** (the owner's, the
+    option it chose, 2027-01-01): `TextOp::Picture` puts the picture of
+    its bytes in place of the selection, the bytes and the title by
+    value. Like a table it is not undone: the undo steps before it go
+    (D-109's gaps already record that picture changes are not undone).
+    Each copy shows a picture from a `blob:` URL of its own bytes until
+    the session saves, then from the saved version's picture links
+    (D-081).
   - **A picture's part follows what the text shows.** A `Pictures/larder-`
     part the text no longer shows leaves a copy's memory when a picture
     next goes in, and leaves a save unless the text shows it. The file
@@ -4327,9 +4353,16 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
 - Gaps:
   - Two pictures going in at the same place in two copies can take the
     same part name: the server's order decides whose bytes stay.
+  - Rate limits on changes and cursors come in 17.3. This closes
+    D-111's gap of the document editor still being single-person.
 - Tests:
   - a picture goes in place, as the object replacement character, and
     clears the undo steps;
   - pictures that are not pictures or too big are refused;
   - the randomised convergence test makes pictures among its
-    operations.
+    operations;
+  - e2e: two tabs on one document see each other's changes, cursors and
+    names; undo takes back one's own change only; when one tab goes the
+    other is alone again and the session saves;
+  - the existing document e2e tests pass through the live session, the
+    conflict and its copy included.

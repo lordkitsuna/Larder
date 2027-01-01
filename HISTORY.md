@@ -1185,3 +1185,17 @@ memory and a save on every copy, so the file a save writes depends only
 on what the text shows and copies edited together stay byte-identical;
 the list of the parts an editor added is gone. The randomised
 convergence test makes pictures among its operations.
+
+## 17.2b The document editor live (2027-01-01)
+The document editor edits together (D-112): a page's changes are
+`TextOp`s through a `TextReplica`, others' changes show as they are
+typed, and each one's selection is drawn on the paragraphs it covers in
+their colour with their name, with an "Also here:" list. Undo takes
+back one's own changes only. A picture's bytes travel with its change,
+and each copy shows it from a `blob:` URL of its own until the session
+saves. A page that leaves holds its connection until its last changes
+are confirmed. The encrypted libraries still edit alone (D-086), and
+`DocumentEditor`'s `version` property is gone: a page starts from the
+welcome's document, not the version it was drawn from. The browser
+bundle needs the `wasm32-unknown-unknown` Rust target, which was added
+here with `rustup target add`.
