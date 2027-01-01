@@ -190,8 +190,6 @@ pub struct Editor {
     recording: Recording,
     /// Where the page loads pictures from (D-081).
     pictures: crate::PictureLinks,
-    /// The parts of the pictures added here (D-082).
-    added_pictures: Vec<String>,
 }
 
 /// Whether an [`Editor`] records changes for undo.
@@ -255,7 +253,6 @@ impl Editor {
             paused: false,
             recording: Recording::On,
             pictures: crate::PictureLinks::default(),
-            added_pictures: Vec::new(),
             paths: paragraph_paths(&blocks),
             document,
             blocks,

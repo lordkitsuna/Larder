@@ -1175,3 +1175,13 @@ holds its connection until its last changes are confirmed. The
 encrypted libraries still edit alone (D-107). The e2e harness brings
 a page to front before clicking it: a background tab produces no
 frames in headless Chromium, and `Element::click` waits for one.
+
+## 17.2b first half: Picture operations for editing together (2027-01-01)
+`TextOp::Picture` puts a picture in place of a selection, its bytes and
+title travelling by value like a paste's; like a table it is not
+undone, and the undo steps before it go (the owner's decision, D-112).
+A `Pictures/larder-` part the text no longer shows now leaves a copy's
+memory and a save on every copy, so the file a save writes depends only
+on what the text shows and copies edited together stay byte-identical;
+the list of the parts an editor added is gone. The randomised
+convergence test makes pictures among its operations.

@@ -4303,3 +4303,33 @@ the whole table (`Editor::insert_table`, `Editor::change_table`).
     goes the other is alone again and the session saves;
   - the existing spreadsheet e2e tests pass through the live session,
     the conflict and its copy included.
+
+## D-112 Pictures in live documents (2027-01-01)
+- Context: Phase 17, step 17.2b. The document editor goes live through
+  a `TextReplica` (D-109), so every change must be an operation. D-109's
+  operations have none for pictures, but the editor inserts them (the
+  toolbar button, a picture on the clipboard), and the e2e tests do too.
+- Decision (the owner's, 2027-01-01):
+  - **`TextOp::Picture`** puts the picture of its bytes in place of the
+    selection, the bytes and the title travelling by value like a
+    paste's. Like a table it is not undone: the undo steps before it
+    go (D-109's gaps already record that picture changes are not
+    undone).
+  - **A picture's part follows what the text shows.** A `Pictures/larder-`
+    part the text no longer shows leaves a copy's memory when a picture
+    next goes in, and leaves a save unless the text shows it. The file
+    a save writes therefore depends only on what the text shows, on
+    every copy, and copies edited together stay byte-identical; the
+    list of the parts an editor added (D-082's memory) is gone.
+  - A picture past the change limit (4 MiB) is refused while editing
+    together although it saves alone (up to 10 MiB): the page says it
+    is too large.
+- Gaps:
+  - Two pictures going in at the same place in two copies can take the
+    same part name: the server's order decides whose bytes stay.
+- Tests:
+  - a picture goes in place, as the object replacement character, and
+    clears the undo steps;
+  - pictures that are not pictures or too big are refused;
+  - the randomised convergence test makes pictures among its
+    operations.

@@ -22,6 +22,7 @@ use crate::Editor;
 use crate::ListKind;
 use crate::MAX_PASTED_BYTES;
 use crate::MAX_PASTED_PARAGRAPHS;
+use crate::MAX_PICTURE_BYTES;
 use crate::MAX_TABLE_SIDE;
 use crate::ParagraphKind;
 use crate::PastedParagraph;
@@ -170,6 +171,17 @@ pub enum TextOp {
         at: Selection,
         /// The change.
         change: TableChange,
+    },
+    /// A picture in place of the selection ([`Editor::insert_picture`]).
+    /// Its bytes travel by value, like a paste's; like a table, it is
+    /// not undone: the undo steps before it go.
+    Picture {
+        /// Where.
+        at: Selection,
+        /// The picture's bytes.
+        bytes: Vec<u8>,
+        /// The title to show it.
+        title: String,
     },
 }
 
@@ -423,7 +435,8 @@ impl TextOp {
             | Self::Indent { at }
             | Self::Outdent { at }
             | Self::Table { at, .. }
-            | Self::ChangeTable { at, .. } => *at,
+            | Self::ChangeTable { at, .. }
+            | Self::Picture { at, .. } => *at,
         }
     }
 
@@ -445,7 +458,8 @@ impl TextOp {
             | Self::Indent { at }
             | Self::Outdent { at }
             | Self::Table { at, .. }
-            | Self::ChangeTable { at, .. } => at,
+            | Self::ChangeTable { at, .. }
+            | Self::Picture { at, .. } => at,
         }
     }
 
@@ -523,6 +537,15 @@ impl TextOp {
             Self::Table { rows, columns, .. } => {
                 fits(*rows <= MAX_TABLE_SIDE && *columns <= MAX_TABLE_SIDE)
             }
+            Self::Picture { bytes, .. } => {
+                if bytes.len() > MAX_PICTURE_BYTES {
+                    return Err(TextError::TooLarge);
+                }
+                if crate::picture_type(bytes).is_none() {
+                    return Err(TextError::BadOp);
+                }
+                Ok(())
+            }
             Self::Delete { .. }
             | Self::Split { .. }
             | Self::ClearFormat { .. }
@@ -578,6 +601,7 @@ impl TextOp {
                 paragraphs: held, ..
             } => paragraphs(held),
             Self::Link { href, .. } => href.as_ref().map_or(0, String::len),
+            Self::Picture { bytes, .. } => bytes.len(),
             _ => 0,
         };
         held.saturating_add(128)
@@ -721,7 +745,7 @@ impl Editor {
                 }
             }
             let undoing = back.as_ref().and_then(|_| self.undoing(op));
-            self.apply_one(op);
+            self.apply_one(op)?;
             let now = self.paragraph_texts();
             let region = Region::around(&texts, &now, Some(within));
             back = back.zip(undoing).map(|(mut back, mut undoing)| {
@@ -771,7 +795,9 @@ impl Editor {
                     Position::new(end.paragraph, self.paragraph_len(end.paragraph)),
                 )
             }
-            TextOp::Table { .. } | TextOp::ChangeTable { .. } => return None,
+            TextOp::Table { .. } | TextOp::ChangeTable { .. } | TextOp::Picture { .. } => {
+                return None;
+            }
             _ => (self.clamp(start), self.clamp(end)),
         };
         let paragraphs = self.copy_out(start, end)?;
@@ -785,7 +811,7 @@ impl Editor {
     }
 
     /// Makes `op`.
-    fn apply_one(&mut self, op: &TextOp) {
+    fn apply_one(&mut self, op: &TextOp) -> Result<(), TextError> {
         match op {
             TextOp::Insert { at, text, format } => {
                 self.insert_text(*at, text, format.as_ref());
@@ -820,7 +846,22 @@ impl Editor {
                 // Outside a table it changes nothing, on every copy.
                 let _ = self.change_table(*at, *change);
             }
+            TextOp::Picture { at, bytes, title } => {
+                self.insert_picture(*at, bytes.clone(), title)
+                    .map_err(picture_refused)?;
+            }
         }
+        Ok(())
+    }
+}
+
+/// Why [`Editor::insert_picture`] refused, as an operation's error.
+fn picture_refused(refused: crate::PictureRefused) -> TextError {
+    match refused {
+        crate::PictureRefused::TooLarge | crate::PictureRefused::DocumentFull => {
+            TextError::TooLarge
+        }
+        crate::PictureRefused::NotAPicture | crate::PictureRefused::Unwritable => TextError::BadOp,
     }
 }
 

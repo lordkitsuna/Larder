@@ -451,7 +451,7 @@ impl Random {
 fn random_change(random: &mut Random, view: &Editor) -> Vec<TextOp> {
     let here = Selection::caret(random.place(view));
     let range = span(random.place(view), random.place(view));
-    let op = match random.below(14) {
+    let op = match random.below(15) {
         0..=3 => TextOp::Insert {
             at: here,
             text: ["a", "bc", "é😀", "x y"][random.below(4)].to_owned(),
@@ -483,6 +483,11 @@ fn random_change(random: &mut Random, view: &Editor) -> Vec<TextOp> {
         12 => TextOp::Lines {
             at: range,
             text: "one\ntwo".to_owned(),
+        },
+        14 => TextOp::Picture {
+            at: range,
+            bytes: png(40),
+            title: "A box".to_owned(),
         },
         _ => {
             let (start, end) = range.ordered();
@@ -816,4 +821,76 @@ fn places_past_the_end_keep_their_order() {
         server.take(server.revision(), vec![op]).expect("made");
     }
     assert_eq!(server.editor().paragraph_count(), 4);
+}
+
+/// The 40 × 20 PNG of the picture fixture, and the same claiming to be
+/// `width` pixels wide (only its header is read for its size).
+fn png(width: u32) -> Vec<u8> {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/libreoffice-picture.odt"
+    ))
+    .expect("the fixture reads");
+    let mut png = larder_odf::Package::read_entry(
+        &bytes,
+        &Limits::default(),
+        "Pictures/100000000000002800000014E8C38C47.png",
+    )
+    .expect("it reads")
+    .expect("the picture is there");
+    png[16..20].copy_from_slice(&width.to_be_bytes());
+    png
+}
+
+#[test]
+fn a_picture_goes_in_place_and_clears_the_undo_steps() {
+    let mut editor = letter();
+    let applied = editor
+        .apply_ops(&[TextOp::Picture {
+            at: span(at(1, 0), at(1, 4)),
+            bytes: png(40),
+            title: "A box".to_owned(),
+        }])
+        .expect("made");
+    // The covered text is gone; the picture takes its place, as the
+    // object replacement character, and the paragraph keeps its rest.
+    assert_eq!(editor.paragraph_text(1), "￼plan is simple.");
+    // The region takes in the operation's selection, so the places
+    // after it shift on every copy.
+    assert!(applied.regions[0].is_some());
+    // Like a table, it is not undone: the undo steps before it go.
+    assert!(applied.undo.is_none());
+    let replica = TextReplica::new(editor, 0);
+    assert!(!replica.can_undo());
+}
+
+#[test]
+fn pictures_that_are_not_pictures_or_too_big_are_refused() {
+    let mut editor = letter();
+    assert_eq!(
+        editor
+            .apply_ops(&[TextOp::Picture {
+                at: caret(0, 0),
+                bytes: b"<svg/>".to_vec(),
+                title: String::new(),
+            }])
+            .map(|_| ()),
+        Err(TextError::BadOp)
+    );
+    let too_big: Vec<u8> = png(40)
+        .into_iter()
+        .cycle()
+        .take(larder_odf::MAX_PICTURE_BYTES + 1)
+        .collect();
+    assert_eq!(
+        editor
+            .apply_ops(&[TextOp::Picture {
+                at: caret(0, 0),
+                bytes: too_big,
+                title: String::new(),
+            }])
+            .map(|_| ()),
+        Err(TextError::TooLarge)
+    );
+    assert_eq!(editor.paragraph_count(), 4, "nothing was made");
 }

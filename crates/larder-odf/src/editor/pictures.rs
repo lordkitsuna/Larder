@@ -82,7 +82,6 @@ impl Editor {
         self.document
             .set_part(&part, bytes, media_type)
             .map_err(|_| PictureRefused::Unwritable)?;
-        self.added_pictures.push(part.clone());
         let frame = self.new_frame(&part, title, size);
 
         self.record(ChangeKind::Other, selection);
@@ -120,9 +119,6 @@ impl Editor {
     /// Drops the parts this editor added that neither the document nor any
     /// undo or redo step shows: nothing can bring them back.
     fn forget_unreachable_pictures(&mut self) {
-        if self.added_pictures.is_empty() {
-            return;
-        }
         let mut shown = HashSet::new();
         let steps = self.undo.iter().chain(&self.redo).map(|step| &step.blocks);
         for blocks in std::iter::once(&self.blocks).chain(steps) {
@@ -130,16 +126,20 @@ impl Editor {
                 collect_pictures_in_block(block, &mut shown);
             }
         }
-        let shown: HashSet<String> = shown.into_iter().map(str::to_owned).collect();
-        let (kept, gone): (Vec<String>, Vec<String>) = std::mem::take(&mut self.added_pictures)
-            .into_iter()
-            .partition(|part| shown.contains(part));
-        self.added_pictures = kept;
+        let shown: HashSet<&str> = shown.into_iter().collect();
+        let gone: Vec<String> = self
+            .document
+            .package()
+            .entries()
+            .iter()
+            .filter(|entry| {
+                entry.path.starts_with("Pictures/larder-") && !shown.contains(entry.path.as_str())
+            })
+            .map(|entry| entry.path.clone())
+            .collect();
         for part in gone {
             // A manifest that won't change keeps it: only memory is lost.
-            if self.document.remove_part(&part).is_err() {
-                self.added_pictures.push(part);
-            }
+            let _ = self.document.remove_part(&part);
         }
     }
 
@@ -263,20 +263,26 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// The parts this editor added that nothing shows any more (their
-    /// picture was deleted, or undone): left out when saving.
+    /// The parts of Larder's own naming that nothing shows any more (a
+    /// picture was deleted, or undone): left out when saving, so the
+    /// file a save writes depends only on what the text shows, on
+    /// every copy. A picture still reachable through undo or redo is
+    /// not shown by the text, and goes: the saved document shows it no
+    /// more, and redoing brings the part back from the copy's memory.
     pub(super) fn unused_pictures(&self) -> Vec<&str> {
-        if self.added_pictures.is_empty() {
-            return Vec::new();
-        }
         let mut shown = HashSet::new();
         for block in &self.blocks {
             collect_pictures_in_block(block, &mut shown);
         }
-        self.added_pictures
+        let shown: HashSet<&str> = shown.into_iter().collect();
+        self.document
+            .package()
+            .entries()
             .iter()
-            .filter(|part| !shown.contains(part.as_str()))
-            .map(String::as_str)
+            .filter(|entry| {
+                entry.path.starts_with("Pictures/larder-") && !shown.contains(entry.path.as_str())
+            })
+            .map(|entry| entry.path.as_str())
             .collect()
     }
 }
